@@ -176,7 +176,7 @@ typedef struct describe_refusal {
     char *message;
 } describe_refusal;
 
-/** weivel/standard's own names: weivel_status, weivel_standard_service_refusal, weivel_standard_value and _tree. */
+/** The standard's own names: weivel_status, weivel_standard_service_refusal, weivel_standard_value and _tree. */
 describe_names describe_names_of_the_standard(void);
 
 void describe_model_release(describe_model *model);
