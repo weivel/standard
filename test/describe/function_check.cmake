@@ -1,4 +1,4 @@
-# -DSTANDARD=<weivel/standard> -DCORE=<core checkout> -DWORK=<scratch directory> -DGENERATOR=<generator>
+# -DSTANDARD=<the standard checkout> -DCORE=<core checkout> -DWORK=<scratch directory> -DGENERATOR=<generator>
 # [-DPLATFORM=<generator platform>] [-DTOOLSET=<generator toolset>] [-DCOMPILER=<C compiler>]
 #
 # Configures test/describe/elsewhere, which calls weivel_describe from a directory below the one defining its target,

@@ -1,15 +1,18 @@
 {
-  "format": 1,
-  "importName": "standard",
+  "format": 2,
+  "name": "standard",
   "description": "The defaults weivel ships in C: the JSON manifest and its validation, identities, layout and discovery, and the mirror list.",
   "topics": [
     "weivel"
   ],
   "dependencies": [
     {
-      "id": "github:1455223370",
-      "importName": "core",
-      "commit": "fa3f251b9b5e07060c786b49803fceb91b8a08bc"
+      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
+      "at": [
+        "github:1455223370"
+      ],
+      "commit": "fa3f251b9b5e07060c786b49803fceb91b8a08bc",
+      "path": "siblings/core"
     }
   ]
 }

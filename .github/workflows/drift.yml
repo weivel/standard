@@ -7,10 +7,9 @@ permissions:
 
 jobs:
   drift:
-    uses: intisy/workflows/.github/workflows/drift.yml@main
+    uses: naula/workflows/.github/workflows/drift.yml@main
     with:
-      kit_repository: weivel/conformance
-      kit_ref: c0fa305065737c9c237f7202460cf4c744ecd634
+      kit: '{"id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba", "at": ["github:1426141679"], "commit": "438ebc40ad3fdc862baee5856a4f837c2a09107e"}'
       role: standard
       checks: purity names vectors
       runners: '["ubuntu-latest","windows-latest","macos-latest"]'

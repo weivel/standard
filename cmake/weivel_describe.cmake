@@ -11,7 +11,7 @@
 # field NULL, as a description only ever nested does. A function answers one definition, so no two services name the
 # same one. PREFIX begins every other name a generated source declares. EXPORT is the macro SYMBOL is declared with,
 # such as the library's export macro.
-# STATUS, REFUSAL, VALUE and TREE name the types the headers use in those roles, defaulting to weivel/standard's own.
+# STATUS, REFUSAL, VALUE and TREE name the types the headers use in those roles, defaulting to the standard's own.
 # The value and tree types are known by name alone, so the header declaring them is not one of HEADERS, which would
 # refuse it; the headers that use them include it.
 # DESCRIBED_ELSEWHERE names definitions another library describes, known by name alone in the same way: a pointer to
@@ -19,7 +19,7 @@
 # A definition HEADERS also declare is still described elsewhere. The source calls each such description once through
 # pthread_once off Windows, so on glibc older than 2.34 <target> also links Threads::Threads (find_package(Threads)).
 # A relative header is read from the calling directory. The generated sources include weivel/description.h and each
-# header by its absolute path, so <target> is given weivel/standard's include directories.
+# header by its absolute path, so <target> is given the standard's include directories.
 # It is called from the directory that defines <target>: a generated source is known as generated only to its own
 # directory under the policies of the standard's minimum CMake (CMP0118 OLD), so a call from elsewhere is refused.
 # weivel-describe runs on the build machine, so a cross-compiled library cannot be described.
@@ -31,7 +31,7 @@ function(weivel_describe target)
         message(FATAL_ERROR "weivel_describe: ${target} is not a target")
     endif()
     if(NOT TARGET weivel-describe OR NOT TARGET weivel_standard)
-        message(FATAL_ERROR "weivel_describe: add weivel/standard first, which builds weivel-describe")
+        message(FATAL_ERROR "weivel_describe: add the standard first, which builds weivel-describe")
     endif()
     get_target_property(defined_in ${target} SOURCE_DIR)
     if(NOT defined_in STREQUAL CMAKE_CURRENT_SOURCE_DIR)
