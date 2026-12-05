@@ -6,7 +6,7 @@
  * A neutral C library of two definition services, described by weivel-describe, that every weivel language binds
  * generically in its tests: the mirror, which answers what it is handed in every member kind and copies an outline of
  * nodes holding nodes, and the walker, which answers handles, lends a counter, a definition of its own, and declares
- * one operation that blocks. It is a test target only, built by a plain configure of weivel/standard, never linked
+ * one operation that blocks. It is a test target only, built by a plain configure of the standard, never linked
  * into the standard and exported by nothing the standard ships.
  *
  * Every operation answers from its input alone, so a binding's round trip is checkable value for value. The two

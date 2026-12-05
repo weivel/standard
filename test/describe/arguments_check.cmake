@@ -1,4 +1,4 @@
-# -DSCENARIO=<answered_twice|answered_for_two> -DSTANDARD=<weivel/standard> -DWORK=<scratch directory>
+# -DSCENARIO=<answered_twice|answered_for_two> -DSTANDARD=<the standard checkout> -DWORK=<scratch directory>
 # -DGENERATOR=<generator>
 #
 # Configures test/describe/arguments, which calls weivel_describe with the arguments SCENARIO names and stand-ins for
