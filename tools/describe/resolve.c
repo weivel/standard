@@ -797,8 +797,8 @@ static describe_outcome describe_one(resolving *state, describe_item *items, siz
                                    : DESCRIBE_OUT_OF_MEMORY;
     if (outcome == DESCRIBE_DONE && describing == NULL) {
         outcome = describe_refuse(state->refusal, item->where.file, item->where.line,
-                                  "`%s` is a definition known only when it is answered, and no description beside it "
-                                  "describes it, named `%s` or `%s`",
+                                  "`%s` is a `const void *`: a definition described beside it needs a member `%s` or "
+                                  "`%s`, and a context is `void *context`",
                                   item->name, candidates[0], candidates[1]);
     }
     if (outcome == DESCRIBE_DONE) {
