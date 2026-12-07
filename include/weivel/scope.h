@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "weivel/core.h"
+#include "weivel/description.h"
 #include "weivel/services.h"
 #include "weivel/standard_api.h"
 
@@ -24,8 +25,26 @@
 WEIVEL_STANDARD_API const char *weivel_standard_service_scope(void);
 
 /**
+ * A further service a scope answers its plugin, under an id the provider names: a `definition` made for that plugin
+ * alone, of a struct the standard does not know, and the `description` describing it, without which no language but
+ * the provider's could bind it.
+ */
+typedef struct weivel_standard_scope_service {
+    const char *id;
+    const void *definition;
+    const weivel_standard_description *description;
+} weivel_standard_scope_service;
+
+/**
  * One plugin's own services, as scopes' `open` answers them: each definition is the plugin's alone, or NULL where the
  * provider offers that plugin none, and each is valid until the scope is released. First shape ends at `storage`.
+ *
+ * `services` lists the further services the provider answers that plugin beside the four, appended after the first
+ * shape, so a consumer reads them only when WEIVEL_STANDARD_HOLDS says the scope's `size` covers `service_count`, and
+ * a scope of the first shape offers none. A host program offers each to that plugin alone under its `id`, once
+ * weivel_standard_description_check passed its `description` (its `answered_by` is not read), and refuses the plugin,
+ * offering it nothing of the scope, when an id is one of the standard's own services, when two share an id, when one
+ * has no description, or when the check refuses one.
  */
 typedef struct weivel_standard_scope {
     uint32_t size;
@@ -34,6 +53,8 @@ typedef struct weivel_standard_scope {
     const weivel_standard_paths *paths;
     const weivel_standard_log *log;
     void *storage;
+    const weivel_standard_scope_service *services;
+    size_t service_count;
 } weivel_standard_scope;
 
 /**

@@ -44,6 +44,15 @@ manifest path, a scope holding that plugin's own config, secrets, paths and log,
 that plugin none. The plugin is chosen when the scope is opened and never again in a call, so the rule that no
 operation names a plugin still holds.
 
+A scope may also answer that plugin further services of the provider's own, beyond the four: `services` lists each as
+an id the provider names, a definition made for that plugin alone, and the description of that definition. The
+standard knows nothing of what such a service does; it only lets a provider hand one plugin a definition no other
+plugin holds, which is the one way a definition can refuse what that plugin alone may not do. The description is
+required, since it is what lets a host program in any language bind a definition a provider in another made, with no
+code for that service; it is checked as a nested description is, by `weivel_standard_description_check` alone, and its
+`answered_by` is never read, since no function answers a definition made for one plugin. The list is appended past the
+scope's first shape, so a provider built before it answers none.
+
 ## Host: what a program runs
 
 **`weivel.host`** (`host.h`) is how a program asks its provider what to run and tells it what happened. The program
@@ -59,7 +68,9 @@ whichever library the program loaded serves a described `weivel.scope`, the libr
 two do, the first loaded wins, the library it was started with first, and a program none of them serves opens none and
 offers the plugin nothing. The program offers each definition the scope answers to that plugin alone, under the
 standard's id for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope
-stands behind them. A program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one
+stands behind them, and each further service under its own id, once its description passed the check. It refuses the
+plugin, offering it nothing of the scope, when a further service's id is one of the standard's own six, when two share
+an id, when one has no description, or when the check refuses one. A program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one
 plugin and handed to no other, and a library serving `weivel.scope` offers config, secrets, paths and log through the
 scope alone.
 

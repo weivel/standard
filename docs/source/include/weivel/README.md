@@ -9,7 +9,7 @@ The public headers, each one a part of the standard: the declarations, and in th
 - [layout.h](../../../../include/weivel/layout.h) - discovery: the plugins and failures one scan of a directory answers
 - [library.h](../../../../include/weivel/library.h) - the library declaration: services, functions, their kinds and the contracts it publishes
 - [mirrors.h](../../../../include/weivel/mirrors.h) - the mirror list, expanding a template for a hash
-- [scope.h](../../../../include/weivel/scope.h) - the scope service: one plugin's own config, secrets, paths and log
+- [scope.h](../../../../include/weivel/scope.h) - the scope service: one plugin's own config, secrets, paths and log, and further services of the provider's own
 - [services.h](../../../../include/weivel/services.h) - the config, secrets, paths and log definitions, the service refusal and the conventions of every definition
 - [sha256.h](../../../../include/weivel/sha256.h) - SHA-256, and the check that a download is the file that was asked for
 - [standard.h](../../../../include/weivel/standard.h) - the refusal, the manifest read and its validation, the conventions every declaration follows

@@ -69,6 +69,13 @@ WEIVEL_STANDARD_API const char *weivel_standard_service_log(void);
      (definition)->operation != NULL)
 
 /**
+ * Whether `sized`, a pointer to a size-prefixed `type` of the standard, holds `member`: its `size` reaches past it. A
+ * member appended after the first shape is read only once this holds, so a struct of an older shape reads as holding
+ * none of it.
+ */
+#define WEIVEL_STANDARD_HOLDS(type, sized, member)     ((sized)->size >= offsetof(type, member) + sizeof(((type *)0)->member))
+
+/**
  * Why a provider declined, as English UTF-8 the provider owns: `detail` says what happened and `fix` what would make
  * the call succeed. An empty refusal has its `size` set and NULL texts and storage, as WEIVEL_INIT leaves it. Its
  * first shape ends at `storage`.
