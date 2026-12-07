@@ -824,8 +824,8 @@ static void an_older_definition_offers_only_what_its_size_covers(void) {
     CHECK(!WEIVEL_STANDARD_OFFERS(weivel_standard_config, &definition, release_refusal));
 }
 
-/** A scope answered into a struct of the first shape holds no list, so a consumer reads it as offering none. */
-static void a_scope_of_the_first_shape_offers_no_further_services(void) {
+/** WEIVEL_STANDARD_HOLDS answers whether a scope's `size` reaches the list, never reading past it. */
+static void holds_answers_whether_a_scope_reaches_its_list(void) {
     static const weivel_standard_scope_service echo = {"probe.echo", &echo, NULL};
     weivel_standard_scope scope;
     memset(&scope, 0, sizeof scope);
@@ -911,7 +911,7 @@ int main(void) {
     answers_follow_the_size_convention();
     paths_answer_their_directories();
     an_older_definition_offers_only_what_its_size_covers();
-    a_scope_of_the_first_shape_offers_no_further_services();
+    holds_answers_whether_a_scope_reaches_its_list();
     the_published_numbers_and_shapes_hold();
     return check_summary("services_test");
 }

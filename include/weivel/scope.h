@@ -40,11 +40,14 @@ typedef struct weivel_standard_scope_service {
  * provider offers that plugin none, and each is valid until the scope is released. First shape ends at `storage`.
  *
  * `services` lists the further services the provider answers that plugin beside the four, appended after the first
- * shape, so a consumer reads them only when WEIVEL_STANDARD_HOLDS says the scope's `size` covers `service_count`, and
- * a scope of the first shape offers none. A host program offers each to that plugin alone under its `id`, once
+ * shape: the provider writes the list only within the `size` the consumer handed in (WEIVEL_STANDARD_HOLDS on
+ * `service_count`), and a program built against the standard's version 2 or later reads it. The list, its ids and its
+ * descriptions live until the scope is released, and each further service is held to the Threads rule of
+ * `weivel/services.h` as every definition is. A host program offers each to that plugin alone under its `id`, once
  * weivel_standard_description_check passed its `description` (its `answered_by` is not read), and refuses the plugin,
- * offering it nothing of the scope, when an id is one of the standard's own services, when two share an id, when one
- * has no description, or when the check refuses one.
+ * withdrawing every offer already made, when an id is NULL, empty, one of the standard's own services, given twice,
+ * declared by a loaded library or provided by another plugin of the plan; when a definition is NULL; when a service has
+ * no description or the check refuses it; and when `services` is NULL beside a `service_count` above zero.
  */
 typedef struct weivel_standard_scope {
     uint32_t size;
