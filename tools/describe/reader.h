@@ -26,6 +26,9 @@
  * - as a member only, `const D *`, D a definition of the scanned headers or one named as described elsewhere, a
  *   DEFINITION; a parameter answers one as `const D **`, and is refused for taking one as an input;
  * - as a member only: `void *context` in a definition and `void *storage`;
+ * - as a member only, `const weivel_standard_description *` a DESCRIPTION, known by name as the value type is, and
+ *   `const void *` a DESCRIBED_DEFINITION, a definition known only when it is answered, described by the DESCRIPTION
+ *   beside it (see Descriptions below); a parameter taking either is refused;
  * - as a parameter only: `void *context` first; a non-const `S *`, S a struct, an answer, or the refusal when S is the
  *   refusal type, which only the last parameter may be (an operation whose last parameter is not of the refusal
  *   type, as weivel_standard_paths' are, has no refusal); `<tree> *` a value answer; `const char **` a text answer;
@@ -43,6 +46,10 @@
  * refused, and a size_t counts one thing at most. A size_t named `<x>_count` or `<x>_length` that counts nothing is
  * refused, so a name that misses its array never passes as an unrelated size, unless it is `<x>_length` beside a
  * text `<x>` or a parameter answered through `size_t *`, which counts nothing beside it by design.
+ *
+ * Descriptions. A DESCRIBED_DEFINITION named N is described by the DESCRIPTION beside it named `N_description` or
+ * `description`. Exactly one may exist, a candidate that is not a DESCRIPTION is refused, and a DESCRIPTION describes
+ * one definition at most.
  *
  * Enums. A uint32_t holds an enum E of the scanned headers when its own doc names E, a parameter's own doc being its
  * `@param` paragraph. Otherwise, the doc of its struct, or of its operation up to the first `@` tag, is split into

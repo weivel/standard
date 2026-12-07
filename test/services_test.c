@@ -824,6 +824,24 @@ static void an_older_definition_offers_only_what_its_size_covers(void) {
     CHECK(!WEIVEL_STANDARD_OFFERS(weivel_standard_config, &definition, release_refusal));
 }
 
+/** WEIVEL_STANDARD_HOLDS answers whether a scope's `size` reaches the list, never reading past it. */
+static void holds_answers_whether_a_scope_reaches_its_list(void) {
+    static const weivel_standard_scope_service echo = {"probe.echo", &echo, NULL};
+    weivel_standard_scope scope;
+    memset(&scope, 0, sizeof scope);
+    scope.services = &echo;
+    scope.service_count = 1;
+    scope.size = (uint32_t)sizeof scope;
+    CHECK(WEIVEL_STANDARD_HOLDS(weivel_standard_scope, &scope, services));
+    CHECK(WEIVEL_STANDARD_HOLDS(weivel_standard_scope, &scope, service_count));
+    scope.size = (uint32_t)FIRST_SHAPE(weivel_standard_scope, storage);
+    CHECK(WEIVEL_STANDARD_HOLDS(weivel_standard_scope, &scope, storage));
+    CHECK(!WEIVEL_STANDARD_HOLDS(weivel_standard_scope, &scope, services));
+    CHECK(!WEIVEL_STANDARD_HOLDS(weivel_standard_scope, &scope, service_count));
+    scope.size = (uint32_t)FIRST_SHAPE(weivel_standard_scope, services);
+    CHECK(!WEIVEL_STANDARD_HOLDS(weivel_standard_scope, &scope, service_count));
+}
+
 /** A published number read through a table, so a compiler that warns on a constant condition still builds it. */
 typedef struct published_number {
     const char *name;
@@ -893,6 +911,7 @@ int main(void) {
     answers_follow_the_size_convention();
     paths_answer_their_directories();
     an_older_definition_offers_only_what_its_size_covers();
+    holds_answers_whether_a_scope_reaches_its_list();
     the_published_numbers_and_shapes_hold();
     return check_summary("services_test");
 }

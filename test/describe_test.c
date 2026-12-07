@@ -290,7 +290,7 @@ static void records_where_each_item_is_declared(void) {
     check_where(mode->entries[1].where, FIXTURE("every_form.h"), 23, "PROBE_SLOW");
     check_where(describe_model_handle(&model, "probe_handle")->where, FIXTURE("every_form.h"), 20, "probe_handle");
     check_where(describe_model_type(&model, "weivel_standard_service_refusal")->where,
-                WEIVEL_DESCRIBE_SERVICES_HEADER, 76, "weivel_standard_service_refusal");
+                WEIVEL_DESCRIBE_SERVICES_HEADER, 84, "weivel_standard_service_refusal");
     describe_model_release(&model);
 }
 
@@ -870,6 +870,17 @@ static const refused_case REFUSED_CASES[] = {
     {REFUSED("blocking_release.h"), 13, "the release `release_answer` is tagged `@blocking`"},
     {REFUSED("definition_input.h"), 12, "the parameter `counter` points at the definition `probe_counter` as an "
                                         "input"},
+    {REFUSED("described_definition_alone.h"), 3, "`definition` is a `const void *`: a definition described beside it "
+                                                 "needs a member `definition_description` or `description`, and a "
+                                                 "context is `void *context`"},
+    {REFUSED("described_by_a_text.h"), 4, "`description` would describe `definition` by its name and is not a "
+                                          "`const weivel_standard_description *`"},
+    {REFUSED("described_twice.h"), 2, "`definition` could be described by both `definition_description` and "
+                                      "`description`; keep one"},
+    {REFUSED("description_described_twice.h"), 3, "`description` describes both `first` and `second`, and a "
+                                                  "description describes one definition"},
+    {REFUSED("description_parameter.h"), 5, "the parameter `description` takes a description, which only a member "
+                                            "holds, beside the definition it describes"},
     {REFUSED("missing.h"), 0, "the header cannot be read"}};
 
 static void refuses_each_form_outside_the_grammar_at_its_line(void) {
@@ -1035,6 +1046,28 @@ static void refuses_a_struct_named_as_described_elsewhere(void) {
     describe_refusal_release(&refusal);
 }
 
+static void reads_a_definition_described_beside_it(void) {
+    describe_model model;
+    const char *paths[] = {FIXTURE("described_beside.h")};
+    describe_names names = describe_names_of_the_standard();
+    static const expected_item offer[] = {
+        {"id", K(TEXT), MEMBER, NO, NULL, NULL, NULL},
+        {"definition", K(DESCRIBED_DEFINITION), MEMBER, NO, "description", NULL, NULL},
+        {"description", K(DESCRIPTION), MEMBER, NO, NULL, NULL, NULL}};
+    static const expected_item pair[] = {
+        {"left", K(DESCRIBED_DEFINITION), MEMBER, NO, "left_description", NULL, NULL},
+        {"left_description", K(DESCRIPTION), MEMBER, NO, NULL, NULL, NULL},
+        {"right", K(DESCRIBED_DEFINITION), MEMBER, NO, "right_description", NULL, NULL},
+        {"right_description", K(DESCRIPTION), MEMBER, NO, NULL, NULL, NULL}};
+    if (read_all(&model, paths, COUNT_OF(paths), &names) != DESCRIBE_DONE) {
+        check_failures++;
+        return;
+    }
+    check_members(&model, "probe_offer", offer, COUNT_OF(offer));
+    check_members(&model, "probe_pair", pair, COUNT_OF(pair));
+    describe_model_release(&model);
+}
+
 static void reads_a_header_in_memory(void) {
     describe_model model;
     describe_refusal refusal;
@@ -1153,6 +1186,7 @@ int main(void) {
     reads_a_definition_held_and_answered_and_an_operation_that_blocks();
     reads_a_definition_both_scanned_and_described_elsewhere();
     refuses_a_struct_named_as_described_elsewhere();
+    reads_a_definition_described_beside_it();
     reads_a_header_in_memory();
     reads_a_header_with_crlf_line_ends();
     keeps_a_doc_only_for_the_declaration_it_precedes();

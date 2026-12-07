@@ -175,12 +175,18 @@ static void print_service_layouts(void) {
     FIELD(weivel_standard_log, write);
     FIELD(weivel_standard_log, release_refusal);
     SIZE(weivel_standard_log);
+    FIELD(weivel_standard_scope_service, id);
+    FIELD(weivel_standard_scope_service, definition);
+    FIELD(weivel_standard_scope_service, description);
+    SIZE(weivel_standard_scope_service);
     FIELD(weivel_standard_scope, size);
     FIELD(weivel_standard_scope, config);
     FIELD(weivel_standard_scope, secrets);
     FIELD(weivel_standard_scope, paths);
     FIELD(weivel_standard_scope, log);
     FIELD(weivel_standard_scope, storage);
+    FIELD(weivel_standard_scope, services);
+    FIELD(weivel_standard_scope, service_count);
     SIZE(weivel_standard_scope);
     FIELD(weivel_standard_scopes, size);
     FIELD(weivel_standard_scopes, context);
