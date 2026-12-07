@@ -608,11 +608,80 @@ static void refuses_through_a_definition(probe_description *probe) {
     probe->borrow[1].role = WEIVEL_STANDARD_DESCRIBED_REFUSAL;
 }
 
-#define NESTED_NINE_DEEP                                                                                       \
+enum { INPUT_LABEL = 4, INPUT_DELTA = 2, INPUT_BEST = 10 };
+
+/** Makes probe_input carry `best` as a definition described by `label`, both pointer-sized members already. */
+static void carries_a_described_definition(probe_description *probe) {
+    weivel_standard_described_member *description = &probe->input[INPUT_LABEL];
+    weivel_standard_described_member *definition = &probe->input[INPUT_BEST];
+    description->kind = WEIVEL_STANDARD_DESCRIBED_DESCRIPTION;
+    definition->kind = WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
+    definition->element = WEIVEL_STANDARD_DESCRIBED_NONE;
+    definition->type = description->name;
+}
+
+static void accepts_a_definition_described_beside_it(void) {
+    probe_description probe;
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    probe_describe(&probe);
+    carries_a_described_definition(&probe);
+    CHECK(weivel_standard_description_check(&probe.description, &refusal) == WEIVEL_STATUS_OK);
+    CHECK(refusal.code == WEIVEL_STANDARD_REFUSAL_NONE && refusal.storage == NULL);
+}
+
+static void describes_by_no_member(probe_description *probe) {
+    carries_a_described_definition(probe);
+    probe->input[INPUT_BEST].type = "nothing";
+}
+
+static void describes_by_a_member_no_description(probe_description *probe) {
+    carries_a_described_definition(probe);
+    probe->input[INPUT_BEST].type = probe->input[INPUT_DELTA].name;
+}
+
+static void describes_by_nothing_named(probe_description *probe) {
+    carries_a_described_definition(probe);
+    probe->input[INPUT_BEST].type = NULL;
+}
+
+static void types_a_description(probe_description *probe) {
+    carries_a_described_definition(probe);
+    probe->input[INPUT_LABEL].type = "probe_item";
+}
+
+static void releases_a_described_definition(probe_description *probe) {
+    carries_a_described_definition(probe);
+    probe->input[INPUT_BEST].release = "release_answer";
+}
+
+static void takes_a_description_as_a_parameter(probe_description *probe) {
+    probe->get[1].kind = WEIVEL_STANDARD_DESCRIBED_DESCRIPTION;
+}
+
+static void answers_a_described_definition(probe_description *probe) {
+    probe->borrow[1].kind = WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
+    probe->borrow[1].type = NULL;
+}
+
+#define NESTED_NINE_DEEP                                                                                     \
     "definitions[0].definitions[0].definitions[0].definitions[0].definitions[0].definitions[0].definitions[0]." \
     "definitions[0].definitions[0]"
 
 static const refused_case REFUSED[] = {
+    {"a described definition naming no member", describes_by_no_member, INVALID, "types[1].members[10].type",
+     "names no member beside it"},
+    {"a described definition naming a member that is no description", describes_by_a_member_no_description,
+     INVALID, "types[1].members[10].type", "is not of kind DESCRIPTION"},
+    {"a described definition naming nothing", describes_by_nothing_named, MISSING, "types[1].members[10].type",
+     "is NULL, and a description requires it"},
+    {"a type on a description", types_a_description, INVALID, "types[1].members[4].type",
+     "its kind leaves it unused"},
+    {"a release on a described definition", releases_a_described_definition, INVALID,
+     "types[1].members[10].release", "its kind leaves it unused"},
+    {"a description as a parameter", takes_a_description_as_a_parameter, INVALID, "operations[1].parameters[1].kind",
+     "which only a member holds"},
+    {"a described definition as a parameter", answers_a_described_definition, INVALID,
+     "operations[8].parameters[1].kind", "which only a member holds"},
     {"a struct holding itself by value", holds_itself_by_value, INVALID, "types[0].members[0].type",
      "names a struct that is, or holds by value, the struct holding it"},
     {"two structs holding each other by value", holds_by_value_one_holding_it, INVALID, "types[0].members[0].type",
@@ -973,6 +1042,7 @@ int main(void) {
     accepts_a_description_of_every_kind();
     accepts_a_struct_reaching_itself_through_a_pointer();
     accepts_a_struct_filled_by_another_holding_it_nowhere();
+    accepts_a_definition_described_beside_it();
     checks_chains_of_structs_held_by_value();
     reads_a_newer_description_up_to_what_it_knows();
     reads_an_older_description_as_holding_no_blocking_and_no_definitions();
