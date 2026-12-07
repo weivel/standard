@@ -870,9 +870,9 @@ static const refused_case REFUSED_CASES[] = {
     {REFUSED("blocking_release.h"), 13, "the release `release_answer` is tagged `@blocking`"},
     {REFUSED("definition_input.h"), 12, "the parameter `counter` points at the definition `probe_counter` as an "
                                         "input"},
-    {REFUSED("described_definition_alone.h"), 3, "`definition` is a definition known only when it is answered, and no "
-                                                 "description beside it describes it, named `definition_description` "
-                                                 "or `description`"},
+    {REFUSED("described_definition_alone.h"), 3, "`definition` is a `const void *`: a definition described beside it "
+                                                 "needs a member `definition_description` or `description`, and a "
+                                                 "context is `void *context`"},
     {REFUSED("described_by_a_text.h"), 4, "`description` would describe `definition` by its name and is not a "
                                           "`const weivel_standard_description *`"},
     {REFUSED("described_twice.h"), 2, "`definition` could be described by both `definition_description` and "
