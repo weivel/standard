@@ -161,6 +161,10 @@ typedef enum weivel_standard_described_return {
  * TEXTS, BYTES and an ARRAY, the SIZE member of the same struct counting it, and is NULL otherwise. `release` names,
  * for a HANDLE, the operation that frees it, and is NULL otherwise.
  *
+ * A TEXTS, BYTES or ARRAY that is NULL beside a count of zero is empty. NULL beside a count above zero is the
+ * provider's fault, never read as empty: a binding reading such a member of an answer refuses the whole answer, and
+ * releases it as it releases any answer it could not read.
+ *
  * A POINTER or an ARRAY of STRUCT may name the struct holding it, or one that reaches it, as a tree of blocks holds
  * its blocks: a binding following one walks a struct it may already be inside. A STRUCT never does, since a struct
  * holding itself by value has no finite size.
