@@ -22,6 +22,11 @@ One header per way a header can fall outside the description grammar, each of wh
 - [definition_extra.h](../../../../../test/describe/refused/definition_extra.h) - a data member in a definition
 - [definition_input.h](../../../../../test/describe/refused/definition_input.h) - a definition taken as an input
 - [definition_unsized.h](../../../../../test/describe/refused/definition_unsized.h) - a definition with no size
+- [described_by_a_text.h](../../../../../test/describe/refused/described_by_a_text.h) - a definition known only when answered whose description is named as one and is a text
+- [described_definition_alone.h](../../../../../test/describe/refused/described_definition_alone.h) - a definition known only when answered with no description beside it
+- [described_twice.h](../../../../../test/describe/refused/described_twice.h) - a definition known only when answered that two descriptions beside it could describe
+- [description_described_twice.h](../../../../../test/describe/refused/description_described_twice.h) - one description beside two definitions known only when answered
+- [description_parameter.h](../../../../../test/describe/refused/description_parameter.h) - a description taken as a parameter
 - [enum_array.h](../../../../../test/describe/refused/enum_array.h) - an array of uint32 documented as an enum
 - [enum_beside_status.h](../../../../../test/describe/refused/enum_beside_status.h) - a doc naming an enum and the status together
 - [enum_by_value.h](../../../../../test/describe/refused/enum_by_value.h) - an enum held by value rather than as a uint32

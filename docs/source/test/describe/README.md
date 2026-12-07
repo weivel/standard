@@ -1,10 +1,11 @@
-The headers and scripts the `weivel-describe` tests read: headers that must be described a certain way (`clauses.h`, `cycles.h`, `enums.h`, `every_form.h`, `nested.h` and its remote, `plurals_and_owners.h`, `restated.h`, `self_reference.h`, `skipped.h`, `status_named.h`), the expected output in `golden/`, the headers that must be refused in `refused/`, a hand-written description (`remote.c`) standing in for one another library exports, and the CMake scripts that run the program and the CMake function as a user would and check what they print and leave. The grammar they hold the program to is stated at the head of `tools/describe/reader.h`.
+The headers and scripts the `weivel-describe` tests read: headers that must be described a certain way (`clauses.h`, `cycles.h`, `described_beside.h`, `enums.h`, `every_form.h`, `nested.h` and its remote, `plurals_and_owners.h`, `restated.h`, `self_reference.h`, `skipped.h`, `status_named.h`), the expected output in `golden/`, the headers that must be refused in `refused/`, a hand-written description (`remote.c`) standing in for one another library exports, and the CMake scripts that run the program and the CMake function as a user would and check what they print and leave. The grammar they hold the program to is stated at the head of `tools/describe/reader.h`.
 
 <!-- generated: source-children -->
 - [arguments/](arguments/) - a project whose calls to the function must be refused for their arguments
 - [arguments_check.cmake](../../../../test/describe/arguments_check.cmake) - configures the arguments project once per scenario and checks the refusal
 - [clauses.h](../../../../test/describe/clauses.h) - a header whose docs bind enums to fields clause by clause
 - [cycles.h](../../../../test/describe/cycles.h) - structs that point at themselves and at each other in rings
+- [described_beside.h](../../../../test/describe/described_beside.h) - definitions known only when answered, each beside the description that describes it
 - [elsewhere/](elsewhere/) - a project that must be refused for calling the function from the wrong directory
 - [enums.h](../../../../test/describe/enums.h) - enums numbered in every way the grammar reads
 - [every_form.h](../../../../test/describe/every_form.h) - a member of every kind and an operation of every parameter form
