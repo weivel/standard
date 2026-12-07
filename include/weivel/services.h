@@ -73,7 +73,8 @@ WEIVEL_STANDARD_API const char *weivel_standard_service_log(void);
  * member appended after the first shape is read only once this holds, so a struct of an older shape reads as holding
  * none of it.
  */
-#define WEIVEL_STANDARD_HOLDS(type, sized, member)     ((sized)->size >= offsetof(type, member) + sizeof(((type *)0)->member))
+#define WEIVEL_STANDARD_HOLDS(type, sized, member) \
+    ((sized)->size >= offsetof(type, member) + sizeof(((type *)0)->member))
 
 /**
  * Why a provider declined, as English UTF-8 the provider owns: `detail` says what happened and `fix` what would make

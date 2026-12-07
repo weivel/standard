@@ -44,14 +44,16 @@ manifest path, a scope holding that plugin's own config, secrets, paths and log,
 that plugin none. The plugin is chosen when the scope is opened and never again in a call, so the rule that no
 operation names a plugin still holds.
 
-A scope may also answer that plugin further services of the provider's own, beyond the four: `services` lists each as
-an id the provider names, a definition made for that plugin alone, and the description of that definition. The
-standard knows nothing of what such a service does; it only lets a provider hand one plugin a definition no other
-plugin holds, which is the one way a definition can refuse what that plugin alone may not do. The description is
-required, since it is what lets a host program in any language bind a definition a provider in another made, with no
-code for that service; it is checked as a nested description is, by `weivel_standard_description_check` alone, and its
-`answered_by` is never read, since no function answers a definition made for one plugin. The list is appended past the
-scope's first shape, so a provider built before it answers none.
+A scope may also answer that plugin further services of the provider's own, beyond the four: `services` lists each as an
+id the provider names, a definition made for that plugin alone, and the description of that definition. The standard
+knows nothing of what such a service does; it only lets a provider hand one plugin a definition no other plugin holds,
+which is the one way a definition can refuse what that plugin alone may not do. The description is required, since it is
+what lets a host program in any language bind a definition a provider in another made, with no code for that service; it
+is checked by `weivel_standard_description_check` alone, and its `answered_by` is never read, since no function answers
+a definition made for one plugin. The list is appended past the scope's first shape: a provider writes it only within
+the `size` the consumer handed in, and a program built against the standard's version 2 or later reads it, the oldest
+version the standard supports. The list, its ids and its descriptions live until the scope is released, and a further
+service is held to the Threads rule of `services.h` as every definition is.
 
 ## Host: what a program runs
 
@@ -67,12 +69,13 @@ opening its scope, so a plugin whose manifest cannot be read gets no scope and i
 whichever library the program loaded serves a described `weivel.scope`, the library it was started with included; when
 two do, the first loaded wins, the library it was started with first, and a program none of them serves opens none and
 offers the plugin nothing. The program offers each definition the scope answers to that plugin alone, under the
-standard's id for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope
-stands behind them, and each further service under its own id, once its description passed the check. It refuses the
-plugin, offering it nothing of the scope, when a further service's id is one of the standard's own six, when two share
-an id, when one has no description, or when the check refuses one. A program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one
-plugin and handed to no other, and a library serving `weivel.scope` offers config, secrets, paths and log through the
-scope alone.
+standard's id for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope stands
+behind them, and each further service under its own id, once its description passed the check. It refuses the plugin,
+withdrawing every offer already made, when a further service's id is NULL, empty, one of the standard's own six, given
+twice, declared by a loaded library or provided by another plugin of the plan; when its definition is NULL; when it has
+no description, or the check refuses its description; and when `services` is NULL beside a `service_count` above zero. A
+program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one plugin and handed to no
+other, and a library serving `weivel.scope` offers config, secrets, paths and log through the scope alone.
 
 An action run calls either an action the plugin's entry offers, by name, or a method of a service the plugin itself
 provides, as the plan names it (`action_service` and `action_method`, both set or both unset; one without the other
