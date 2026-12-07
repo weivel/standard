@@ -6,6 +6,7 @@
 
 #define GRAMMAR " is not in weivel's description grammar"
 #define KIND(name) WEIVEL_STANDARD_DESCRIBED_##name
+#define DESCRIPTION_TYPE "weivel_standard_description"
 
 enum { STORAGE_UNKNOWN = 0, STORAGE_HELD = 1, STORAGE_NOT_HELD = 2 };
 
@@ -29,7 +30,8 @@ typedef enum referent {
     REFERENT_TREE,
     REFERENT_HANDLE,
     REFERENT_ENUM,
-    REFERENT_DEFINITION
+    REFERENT_DEFINITION,
+    REFERENT_DESCRIPTION
 } referent;
 
 /** A run of text: a doc or a part of one. */
@@ -111,6 +113,9 @@ static referent referent_of(const resolving *state, const char *base) {
     }
     if (strcmp(base, state->names->tree) == 0) {
         return REFERENT_TREE;
+    }
+    if (strcmp(base, DESCRIPTION_TYPE) == 0) {
+        return REFERENT_DESCRIPTION;
     }
     if (is_elsewhere(state->names, base)) {
         return REFERENT_DEFINITION;
@@ -227,6 +232,19 @@ static describe_outcome resolve_pointed(resolving *state, describe_item *item, u
                                    what, item->name, base, GRAMMAR);
         }
         return set_kind(item, KIND(DEFINITION), role, KIND(NONE), base);
+    case REFERENT_DESCRIPTION:
+        if (role != KIND(NO_ROLE)) {
+            return describe_refuse(state->refusal, item->where.file, item->where.line,
+                                   "the %s `%s` takes a description, which only a member holds, beside the "
+                                   "definition it describes%s",
+                                   what, item->name, GRAMMAR);
+        }
+        return set_kind(item, KIND(DESCRIPTION), role, KIND(NONE), NULL);
+    case REFERENT_VOID:
+        if (role != KIND(NO_ROLE)) {
+            return refuse_spelled(state, item, what);
+        }
+        return set_kind(item, KIND(DESCRIBED_DEFINITION), role, KIND(NONE), NULL);
     default:
         return refuse_spelled(state, item, what);
     }
@@ -733,6 +751,89 @@ static describe_outcome refuse_counting_nothing(resolving *state, const describe
         }
     }
     return DESCRIBE_DONE;
+}
+
+/** Every member that could describe the definition `item`, by the naming rule of reader.h, NULL-terminated. */
+static int description_names(const describe_item *item, char *candidates[CANDIDATES]) {
+    size_t at = 0;
+    memset(candidates, 0, CANDIDATES * sizeof *candidates);
+    return add_candidate(candidates, &at, item->name, strlen(item->name), "_description") &&
+           add_candidate(candidates, &at, "", 0, "description");
+}
+
+static describe_outcome find_description(resolving *state, describe_item *items, size_t count,
+                                         const describe_item *item, char *candidates[CANDIDATES],
+                                         const describe_item **describing) {
+    size_t candidate;
+    size_t at;
+    *describing = NULL;
+    for (candidate = 0; candidate < CANDIDATES && candidates[candidate] != NULL; candidate++) {
+        for (at = 0; at < count; at++) {
+            const describe_item *other = &items[at];
+            if (other == item || strcmp(other->name, candidates[candidate]) != 0) {
+                continue;
+            }
+            if (other->kind != KIND(DESCRIPTION)) {
+                return describe_refuse(state->refusal, other->where.file, other->where.line,
+                                       "`%s` would describe `%s` by its name and is not a `const %s *`", other->name,
+                                       item->name, DESCRIPTION_TYPE);
+            }
+            if (*describing != NULL) {
+                return describe_refuse(state->refusal, item->where.file, item->where.line,
+                                       "`%s` could be described by both `%s` and `%s`; keep one", item->name,
+                                       (*describing)->name, other->name);
+            }
+            *describing = other;
+        }
+    }
+    return DESCRIBE_DONE;
+}
+
+static describe_outcome describe_one(resolving *state, describe_item *items, size_t count, describe_item *item) {
+    char *candidates[CANDIDATES];
+    const describe_item *describing = NULL;
+    describe_outcome outcome = description_names(item, candidates)
+                                   ? find_description(state, items, count, item, candidates, &describing)
+                                   : DESCRIBE_OUT_OF_MEMORY;
+    if (outcome == DESCRIBE_DONE && describing == NULL) {
+        outcome = describe_refuse(state->refusal, item->where.file, item->where.line,
+                                  "`%s` is a definition known only when it is answered, and no description beside it "
+                                  "describes it, named `%s` or `%s`",
+                                  item->name, candidates[0], candidates[1]);
+    }
+    if (outcome == DESCRIBE_DONE) {
+        outcome = set_name(&item->type, describing->name);
+    }
+    release_names(candidates);
+    return outcome;
+}
+
+static describe_outcome refuse_described_twice(resolving *state, const describe_item *items, size_t count) {
+    size_t at;
+    size_t other;
+    for (at = 0; at < count; at++) {
+        for (other = at + 1; items[at].kind == KIND(DESCRIBED_DEFINITION) && other < count; other++) {
+            if (items[other].kind == KIND(DESCRIBED_DEFINITION) && strcmp(items[at].type, items[other].type) == 0) {
+                return describe_refuse(state->refusal, items[other].where.file, items[other].where.line,
+                                       "`%s` describes both `%s` and `%s`, and a description describes one "
+                                       "definition",
+                                       items[at].type, items[at].name, items[other].name);
+            }
+        }
+    }
+    return DESCRIBE_DONE;
+}
+
+/** Binds each definition known only when answered to the description member beside it. */
+static describe_outcome resolve_descriptions(resolving *state, describe_item *items, size_t count) {
+    describe_outcome outcome = DESCRIBE_DONE;
+    size_t at;
+    for (at = 0; outcome == DESCRIBE_DONE && at < count; at++) {
+        if (items[at].kind == KIND(DESCRIBED_DEFINITION)) {
+            outcome = describe_one(state, items, count, &items[at]);
+        }
+    }
+    return outcome == DESCRIBE_DONE ? refuse_described_twice(state, items, count) : outcome;
 }
 
 static describe_outcome resolve_counts(resolving *state, describe_item *items, size_t count) {
@@ -1247,6 +1348,9 @@ static describe_outcome resolve_kinds(resolving *state, describe_type *type) {
 
 static describe_outcome resolve_type_counts_and_enums(resolving *state, describe_type *type) {
     describe_outcome outcome = resolve_counts(state, type->members, type->member_count);
+    if (outcome == DESCRIBE_DONE) {
+        outcome = resolve_descriptions(state, type->members, type->member_count);
+    }
     size_t at;
     if (outcome == DESCRIBE_DONE) {
         outcome = resolve_type_enums(state, type);
