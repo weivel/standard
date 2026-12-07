@@ -31,6 +31,11 @@ definition through it, and never reads its `answered_by`: no function can answer
 pairing the right description with the definition is the provider's, as putting the right definition in a DEFINITION
 member is. Both kinds are members only, never parameters.
 
+A counted member, TEXTS, BYTES or an ARRAY, that is NULL is empty beside a count of zero. NULL beside a count above
+zero is the provider's fault and never read as empty: a binding reading such a member of an answer refuses the whole
+answer and releases it as any answer it could not read, so a consumer never mistakes a provider's broken list for an
+empty one.
+
 A struct may point at its own type, or at one reaching it, through a pointer or an array, as a tree of blocks holds its
 blocks, so a binding following one walks a struct it may already be inside. A struct holding itself by value has no
 finite size and is refused.
