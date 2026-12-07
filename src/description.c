@@ -379,6 +379,23 @@ static int check_kind(checking *state, const reference *slot, const field_path *
     return 1;
 }
 
+/** A DESCRIBED_DEFINITION's `type` names the DESCRIPTION member beside it that describes it. */
+static int names_its_description(checking *state, const reference *slot, const field_path *parent) {
+    field_path type = {parent, "type", 0};
+    uint32_t named;
+    if (!require_text(state, slot->type, parent, "type")) {
+        return 0;
+    }
+    named = slot->count_kind(slot->siblings, slot->type);
+    if (named == WEIVEL_STANDARD_DESCRIBED_NONE) {
+        return refuse_invalid(state, &type, "%s names no member beside it",
+                              "name in %s the member beside it holding its description");
+    }
+    return named == WEIVEL_STANDARD_DESCRIBED_DESCRIPTION ||
+           refuse_invalid(state, &type, "%s names a member beside it that is not of kind DESCRIPTION",
+                          "name in %s the member beside it holding its description");
+}
+
 static int check_type_name(checking *state, const reference *slot, const field_path *parent) {
     field_path type = {parent, "type", 0};
     if (names_a_struct(slot)) {
@@ -401,6 +418,9 @@ static int check_type_name(checking *state, const reference *slot, const field_p
         return defines_a_nested(state->description, slot->type) ||
                refuse_invalid(state, &type, "%s names a definition no description of `definitions` defines",
                               "add the description of the definition %s names to the description's definitions");
+    }
+    if (slot->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
+        return names_its_description(state, slot, parent);
     }
     return slot->kind != WEIVEL_STANDARD_DESCRIBED_HANDLE || require_text(state, slot->type, parent, "type");
 }
@@ -484,6 +504,31 @@ static int check_member(checking *state, const described_type *type, const descr
            check_member_bounds(state, type, member, path);
 }
 
+/** A DESCRIPTION describes one definition, so no two DESCRIBED_DEFINITIONs of a struct name the same one. */
+static int describes_each_once(checking *state, const described_type *type, const field_path *parent) {
+    field_path members = {parent, "members", 0};
+    size_t at;
+    size_t before;
+    for (at = 0; at < type->member_count; at++) {
+        const described_member *member = &type->members[at];
+        field_path item = {&members, NULL, at};
+        field_path named = {&item, "type", 0};
+        if (member->kind != WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
+            continue;
+        }
+        for (before = 0; before < at; before++) {
+            const described_member *earlier = &type->members[before];
+            if (earlier->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION &&
+                strcmp(earlier->type, member->type) == 0) {
+                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &named,
+                              "%s names a description another member already names",
+                              "give each described definition a DESCRIPTION member of its own, and name it in %s");
+            }
+        }
+    }
+    return 1;
+}
+
 static int check_type(checking *state, const described_type *type, const field_path *parent) {
     field_path first_shape = {parent, "first_shape", 0};
     field_path members = {parent, "members", 0};
@@ -498,7 +543,7 @@ static int check_type(checking *state, const described_type *type, const field_p
             return 0;
         }
     }
-    return 1;
+    return describes_each_once(state, type, parent);
 }
 
 /** A STRUCT member as large as its struct, the only kind of member a struct holding itself by value can lie on. */
@@ -599,12 +644,21 @@ static int is_published_return(uint32_t returns) {
     return returns > WEIVEL_STANDARD_DESCRIBED_NO_RETURN && returns <= WEIVEL_STANDARD_DESCRIBED_RETURN_LAST;
 }
 
+static int is_member_only(uint32_t kind) {
+    return kind == WEIVEL_STANDARD_DESCRIBED_DESCRIPTION || kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
+}
+
 static int check_parameter(checking *state, const described_operation *operation,
                            const described_parameter *parameter, const field_path *path) {
     field_path role = {path, "role", 0};
     reference slot = {parameter->kind,    parameter->element, parameter->type, parameter->count,
                       parameter->release, parameter_kind,     operation};
     field_path kind = {path, "kind", 0};
+    if (is_member_only(parameter->kind)) {
+        return refuse_invalid(state, &kind, "%s is DESCRIPTION or DESCRIBED_DEFINITION, which only a member holds",
+                              "describe %s by another kind, or carry the definition and its description in a "
+                              "struct the operation takes or answers");
+    }
     if (!check_reference(state, &slot, path)) {
         return 0;
     }
@@ -650,7 +704,8 @@ static int reaches_an_element(uint32_t kind) {
 
 static int may_name_a_type(const reference *slot) {
     return names_a_struct(slot) || slot->kind == WEIVEL_STANDARD_DESCRIBED_U32 ||
-           slot->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE || slot->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION;
+           slot->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE || slot->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION ||
+           slot->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
 }
 
 static int refuse_unused(checking *state, const field_path *parent, const char *key, const char *fix) {
@@ -667,7 +722,7 @@ static int leaves_unused_fields_empty(checking *state, const reference *slot, in
     if (!may_name_a_type(slot) && slot->type != NULL) {
         return refuse_unused(state, parent, "type",
                              "set %s to NULL: only a struct, a U32 holding an enum, a handle or a definition names a "
-                             "type");
+                             "type, and a described definition its description");
     }
     if (!is_counted(slot->kind) && slot->count != NULL) {
         return refuse_unused(state, parent, "count", "set %s to NULL: only texts, bytes or an array is counted");

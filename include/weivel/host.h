@@ -79,8 +79,9 @@ typedef struct weivel_standard_host_plugin {
  *
  * A library serving `weivel.scope` declares none of `weivel.config`, `weivel.secrets`, `weivel.paths` and
  * `weivel.log`, and offers them through the scope alone. When a loaded library declares one of them and a plugin's
- * scope answers it, that scope cannot be offered: the program offers the plugin none of it, releases the scope, and
- * tells the plugin as REFUSED, the detail saying why.
+ * scope answers it, or a further service the scope answers is one `weivel/scope.h` refuses, as one under an id a
+ * loaded library declares or another plugin of the plan provides, that scope cannot be offered: the program offers
+ * the plugin none of it, releases the scope, and tells the plugin as REFUSED, the detail saying why.
  *
  * The program reads and checks a plugin's manifest before it opens that plugin's scope: a plugin whose manifest cannot
  * be read, or is refused, gets no scope and is told as REFUSED. In ACTION mode it then runs one action of the plugin

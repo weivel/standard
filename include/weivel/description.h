@@ -26,6 +26,8 @@
  * - Trust. A binding calls weivel_standard_description_check before it reads anything else of a description, and
  *   binds nothing of one the check refuses. A host then calls weivel_standard_description_answers with the definition
  *   the service's definition symbol answered, and loads no service whose description describes another definition.
+ *   The one exception is a DESCRIPTION carried beside a DESCRIBED_DEFINITION: no function answers a definition made at
+ *   run time, so it is checked by weivel_standard_description_check alone and its `answered_by` is never read.
  */
 
 #include <stddef.h>
@@ -95,11 +97,26 @@ typedef enum weivel_standard_described_kind {
      * long as the library, and one carried in a struct as long as that struct, so a definition made for one call is
      * answered only inside a struct its release frees.
      */
-    WEIVEL_STANDARD_DESCRIBED_DEFINITION = 16
+    WEIVEL_STANDARD_DESCRIBED_DEFINITION = 16,
+    /**
+     * `const weivel_standard_description *`: the description of a DESCRIBED_DEFINITION beside it, made by the
+     * provider, or NULL for none. A binding passes it to weivel_standard_description_check before it reads anything
+     * of it, and never reads its `answered_by`. Nothing releases it: it lives as long as the struct holding it. A
+     * member only.
+     */
+    WEIVEL_STANDARD_DESCRIBED_DESCRIPTION = 17,
+    /**
+     * `const void *`: a definition whose struct is known only when it is answered, described by the DESCRIPTION
+     * member of the same struct its `type` names, or NULL for none. A binding binds it through that description once
+     * the check passed it, and only when the member is read, never while binding the struct holding it, so a
+     * definition reaching itself through such members never recurses at bind time. Nothing releases it: it lives as
+     * long as the struct holding it. A member only.
+     */
+    WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION = 18
 } weivel_standard_described_kind;
 
 /** The highest kind published, moved to each kind as it is appended. */
-#define WEIVEL_STANDARD_DESCRIBED_LAST WEIVEL_STANDARD_DESCRIBED_DEFINITION
+#define WEIVEL_STANDARD_DESCRIBED_LAST WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION
 
 /** What a parameter is to its operation. 0 is no role. The roles are append-only. */
 typedef enum weivel_standard_described_role {
@@ -139,7 +156,8 @@ typedef enum weivel_standard_described_return {
  *
  * `type` names, for a STRUCT, a POINTER or an ARRAY of STRUCT elements, a struct of the description; for a U32, an
  * enum of the description when the member holds that enum's value, or NULL; for a HANDLE, the opaque type; for a
- * DEFINITION, the `definition` of one of the description's `definitions`; and is NULL otherwise. `count` names, for
+ * DEFINITION, the `definition` of one of the description's `definitions`; for a DESCRIBED_DEFINITION, the DESCRIPTION
+ * member of the same struct describing it; and is NULL otherwise. `count` names, for
  * TEXTS, BYTES and an ARRAY, the SIZE member of the same struct counting it, and is NULL otherwise. `release` names,
  * for a HANDLE, the operation that frees it, and is NULL otherwise.
  *
@@ -193,7 +211,8 @@ typedef struct weivel_standard_described_enum {
  * keeps, and for an input that is no handle.
  *
  * An input takes the context, a scalar, a text, texts, bytes, a POINTER, an ARRAY or a HANDLE; an answer a scalar, a
- * text, a POINTER of STRUCT, a VALUE, a HANDLE or a DEFINITION; a refusal a POINTER of STRUCT alone.
+ * text, a POINTER of STRUCT, a VALUE, a HANDLE or a DEFINITION; a refusal a POINTER of STRUCT alone. A DESCRIPTION
+ * and a DESCRIBED_DEFINITION are members only: a definition known only when it is answered travels in a struct.
  */
 typedef struct weivel_standard_described_parameter {
     const char *name;
@@ -283,10 +302,11 @@ typedef struct weivel_standard_description {
  * else; each role takes only the kinds weivel_standard_described_parameter lists for it; an operation answering a
  * STATUS takes no REFUSAL but as its last parameter; a release takes exactly two parameters; every REFUSAL's
  * struct carries `detail` and `fix` TEXT members; and a DEFINITION is a member or an answer, never an input or a
- * refusal, names no release, and is no parameter of a release. Last, it checks each of `definitions` as a whole
- * description in the same way, refusing one that is a description holding it and one nested deeper than
- * WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT, so a cycle of descriptions is refused rather than followed. It reads only,
- * and stops at the first fault.
+ * refusal, names no release, and is no parameter of a release; a DESCRIPTION or a DESCRIBED_DEFINITION is no
+ * parameter at all, a DESCRIBED_DEFINITION's `type` names a DESCRIPTION member beside it, and no two of a struct
+ * name the same one. Last, it checks each of `definitions` as a whole description in the same way, refusing one that
+ * is a description holding it and one nested deeper than WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT, so a cycle of
+ * descriptions is refused rather than followed. It reads only, and stops at the first fault.
  *
  * @param description Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on WEIVEL_STATUS_MALFORMED with the fault's
