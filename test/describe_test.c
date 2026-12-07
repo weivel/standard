@@ -290,7 +290,7 @@ static void records_where_each_item_is_declared(void) {
     check_where(mode->entries[1].where, FIXTURE("every_form.h"), 23, "PROBE_SLOW");
     check_where(describe_model_handle(&model, "probe_handle")->where, FIXTURE("every_form.h"), 20, "probe_handle");
     check_where(describe_model_type(&model, "weivel_standard_service_refusal")->where,
-                WEIVEL_DESCRIBE_SERVICES_HEADER, 76, "weivel_standard_service_refusal");
+                WEIVEL_DESCRIBE_SERVICES_HEADER, 83, "weivel_standard_service_refusal");
     describe_model_release(&model);
 }
 

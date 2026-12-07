@@ -419,9 +419,16 @@ static const expected_member SCOPE_MEMBERS[] = {
     MEMBER(weivel_standard_scope, secrets, DEFINITION, NONE, "weivel_standard_secrets", NULL),
     MEMBER(weivel_standard_scope, paths, DEFINITION, NONE, "weivel_standard_paths", NULL),
     MEMBER(weivel_standard_scope, log, DEFINITION, NONE, "weivel_standard_log", NULL),
-    MEMBER(weivel_standard_scope, storage, STORAGE, NONE, NULL, NULL)};
+    MEMBER(weivel_standard_scope, storage, STORAGE, NONE, NULL, NULL),
+    MEMBER(weivel_standard_scope, services, ARRAY, STRUCT, "weivel_standard_scope_service", "service_count"),
+    MEMBER(weivel_standard_scope, service_count, SIZE, NONE, NULL, NULL)};
+static const expected_member SCOPE_SERVICE_MEMBERS[] = {
+    MEMBER(weivel_standard_scope_service, id, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_scope_service, definition, DESCRIBED_DEFINITION, NONE, "description", NULL),
+    MEMBER(weivel_standard_scope_service, description, DESCRIPTION, NONE, NULL, NULL)};
 static const expected_type SCOPES_TYPES[] = {
     TYPE(weivel_standard_scopes, FIELD_END(weivel_standard_scopes, release_refusal), SCOPES_MEMBERS), REFUSAL_TYPE,
+    TYPE(weivel_standard_scope_service, sizeof(weivel_standard_scope_service), SCOPE_SERVICE_MEMBERS),
     TYPE(weivel_standard_scope, FIELD_END(weivel_standard_scope, storage), SCOPE_MEMBERS)};
 static const expected_parameter SCOPES_OPEN[] = {
     CONTEXT_PARAMETER, PARAMETER("manifest_path", TEXT, INPUT, NONE, NULL, NULL, NULL),
