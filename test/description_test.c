@@ -608,7 +608,7 @@ static void refuses_through_a_definition(probe_description *probe) {
     probe->borrow[1].role = WEIVEL_STANDARD_DESCRIBED_REFUSAL;
 }
 
-enum { INPUT_LABEL = 4, INPUT_DELTA = 2, INPUT_BEST = 10 };
+enum { INPUT_LABEL = 4, INPUT_DELTA = 2, INPUT_BEST = 10, INPUT_EXTRA = 15 };
 
 /** Makes probe_input carry `best` as a definition described by `label`, both pointer-sized members already. */
 static void carries_a_described_definition(probe_description *probe) {
@@ -644,6 +644,14 @@ static void describes_by_nothing_named(probe_description *probe) {
     probe->input[INPUT_BEST].type = NULL;
 }
 
+static void describes_two_by_one_description(probe_description *probe) {
+    weivel_standard_described_member *second = &probe->input[INPUT_EXTRA];
+    carries_a_described_definition(probe);
+    second->kind = WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
+    second->element = WEIVEL_STANDARD_DESCRIBED_NONE;
+    second->type = probe->input[INPUT_LABEL].name;
+}
+
 static void types_a_description(probe_description *probe) {
     carries_a_described_definition(probe);
     probe->input[INPUT_LABEL].type = "probe_item";
@@ -674,6 +682,8 @@ static const refused_case REFUSED[] = {
      INVALID, "types[1].members[10].type", "is not of kind DESCRIPTION"},
     {"a described definition naming nothing", describes_by_nothing_named, MISSING, "types[1].members[10].type",
      "is NULL, and a description requires it"},
+    {"one description named by two described definitions", describes_two_by_one_description, DUPLICATE,
+     "types[1].members[15].type", "names a description another member already names"},
     {"a type on a description", types_a_description, INVALID, "types[1].members[4].type",
      "its kind leaves it unused"},
     {"a release on a described definition", releases_a_described_definition, INVALID,

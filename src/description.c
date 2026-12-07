@@ -504,6 +504,31 @@ static int check_member(checking *state, const described_type *type, const descr
            check_member_bounds(state, type, member, path);
 }
 
+/** A DESCRIPTION describes one definition, so no two DESCRIBED_DEFINITIONs of a struct name the same one. */
+static int describes_each_once(checking *state, const described_type *type, const field_path *parent) {
+    field_path members = {parent, "members", 0};
+    size_t at;
+    size_t before;
+    for (at = 0; at < type->member_count; at++) {
+        const described_member *member = &type->members[at];
+        field_path item = {&members, NULL, at};
+        field_path named = {&item, "type", 0};
+        if (member->kind != WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
+            continue;
+        }
+        for (before = 0; before < at; before++) {
+            const described_member *earlier = &type->members[before];
+            if (earlier->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION &&
+                strcmp(earlier->type, member->type) == 0) {
+                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &named,
+                              "%s names a description another member already names",
+                              "give each described definition a DESCRIPTION member of its own, and name it in %s");
+            }
+        }
+    }
+    return 1;
+}
+
 static int check_type(checking *state, const described_type *type, const field_path *parent) {
     field_path first_shape = {parent, "first_shape", 0};
     field_path members = {parent, "members", 0};
@@ -518,7 +543,7 @@ static int check_type(checking *state, const described_type *type, const field_p
             return 0;
         }
     }
-    return 1;
+    return describes_each_once(state, type, parent);
 }
 
 /** A STRUCT member as large as its struct, the only kind of member a struct holding itself by value can lie on. */
