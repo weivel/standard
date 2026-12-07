@@ -72,8 +72,8 @@ offers the plugin nothing. The program offers each definition the scope answers 
 standard's id for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope stands
 behind them, and each further service under its own id, once its description passed the check. It refuses the plugin,
 withdrawing every offer already made, when a further service's id is NULL, empty, one of the standard's own six, given
-twice, declared by a loaded library or provided by another plugin of the plan; when its definition is NULL; when it has
-no description, or the check refuses its description; and when `services` is NULL beside a `service_count` above zero. A
+twice, declared by a loaded library or registered by another plugin when the scope opens; when its definition is NULL; when it has
+no description, or the check refuses its description; and when `services` is NULL beside a `service_count` above zero. The first claim holds: an id is judged against what is registered when the scope opens, so a plugin later in the plan that registers an id a scope already offered fails its own activation. A
 program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one plugin and handed to no
 other, and a library serving `weivel.scope` offers config, secrets, paths and log through the scope alone.
 
