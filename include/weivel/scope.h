@@ -46,8 +46,10 @@ typedef struct weivel_standard_scope_service {
  * `weivel/services.h` as every definition is. A host program offers each to that plugin alone under its `id`, once
  * weivel_standard_description_check passed its `description` (its `answered_by` is not read), and refuses the plugin,
  * withdrawing every offer already made, when an id is NULL, empty, one of the standard's own services, given twice,
- * declared by a loaded library or provided by another plugin of the plan; when a definition is NULL; when a service has
- * no description or the check refuses it; and when `services` is NULL beside a `service_count` above zero.
+ * declared by a loaded library or registered by another plugin when the scope opens; when a definition is NULL; when a
+ * service has no description or the check refuses it; and when `services` is NULL beside a `service_count` above zero.
+ * The first claim holds: an id is judged against what is registered when the scope opens, so a plugin later in
+ * the plan that registers an id a scope already offered fails its own activation.
  */
 typedef struct weivel_standard_scope {
     uint32_t size;
