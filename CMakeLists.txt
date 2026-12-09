@@ -32,6 +32,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/allocation.c
     src/c_locale.c
     src/description.c
+    src/event_bus.c
     src/file_names.c
     src/identity.c
     src/json.c
@@ -44,11 +45,12 @@ set(WEIVEL_STANDARD_SOURCES
     src/services.c
     src/sha256.c
     src/sized.c
-    src/validate.c)
+    src/validate.c
+    src/value_copy.c)
 if(WIN32)
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c)
 else()
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c)
 endif()
 
 function(standard_target target)
@@ -64,6 +66,10 @@ set_target_properties(weivel_standard_objects PROPERTIES POSITION_INDEPENDENT_CO
 # weivel-describe links this one, since weivel_standard holds the descriptions weivel-describe generates.
 add_library(weivel_standard_undescribed STATIC EXCLUDE_FROM_ALL $<TARGET_OBJECTS:weivel_standard_objects>)
 standard_target(weivel_standard_undescribed)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(weivel_standard_undescribed PUBLIC ${CMAKE_THREAD_LIBS_INIT})
+endif()
 
 add_library(weivel_standard STATIC $<TARGET_OBJECTS:weivel_standard_objects>)
 standard_target(weivel_standard)
@@ -90,21 +96,19 @@ include(cmake/weivel_describe.cmake)
 function(standard_descriptions target)
     set(headers ${PROJECT_SOURCE_DIR}/include/weivel)
     weivel_describe(${target}
-        HEADERS ${headers}/services.h ${headers}/descriptions.h
+        HEADERS ${headers}/services.h ${headers}/events.h ${headers}/descriptions.h
         PREFIX standard_services_
         EXPORT WEIVEL_STANDARD_API
         SERVICE weivel_standard_config SYMBOL weivel_standard_config_description
         SERVICE weivel_standard_secrets SYMBOL weivel_standard_secrets_description
         SERVICE weivel_standard_paths SYMBOL weivel_standard_paths_description
-        SERVICE weivel_standard_log SYMBOL weivel_standard_log_description)
+        SERVICE weivel_standard_log SYMBOL weivel_standard_log_description
+        SERVICE weivel_standard_events SYMBOL weivel_standard_events_description)
     if(NOT WIN32)
         target_link_libraries(${target} PUBLIC ${CMAKE_THREAD_LIBS_INIT})
     endif()
 endfunction()
 
-if(NOT WIN32)
-    find_package(Threads REQUIRED)
-endif()
 foreach(described weivel_standard weivel_standard_testing weivel_standard_shared)
     standard_descriptions(${described})
 endforeach()

@@ -824,7 +824,8 @@ static int lays_out_the_definition(checking *state, const weivel_standard_descri
 
 static int is_input_kind(uint32_t kind) {
     return kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT || is_scalar(kind) || kind == WEIVEL_STANDARD_DESCRIBED_TEXT ||
-           is_counted(kind) || kind == WEIVEL_STANDARD_DESCRIBED_POINTER || kind == WEIVEL_STANDARD_DESCRIBED_HANDLE;
+           is_counted(kind) || kind == WEIVEL_STANDARD_DESCRIBED_POINTER || kind == WEIVEL_STANDARD_DESCRIBED_HANDLE ||
+           kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION;
 }
 
 static int is_answer_kind(uint32_t kind) {
@@ -842,7 +843,7 @@ static int takes_its_kind_in_its_role(checking *state, const described_parameter
         return is_input_kind(parameter->kind) ||
                refuse_invalid(state, &kind, "%s is a kind an input does not take",
                               "describe the input in %s as the context, a scalar, a text, texts, bytes, a pointer, "
-                              "an array or a handle");
+                              "an array, a handle or a definition");
     }
     if (parameter->role == WEIVEL_STANDARD_DESCRIBED_ANSWER) {
         if (!is_answer_kind(parameter->kind)) {

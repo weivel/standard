@@ -84,11 +84,13 @@ void weivel_standard_sha256(const void *bytes, size_t length, uint8_t out[WEIVEL
     size_t at;
     uint8_t tail[2 * BLOCK_BYTES];
     size_t tail_length;
+    const uint8_t *rest;
     memcpy(state, INITIAL_STATE, sizeof state);
     for (at = 0; at < whole_blocks; at++) {
         compress(state, cursor + at * BLOCK_BYTES);
     }
-    tail_length = build_tail(cursor + whole_blocks * BLOCK_BYTES, length % BLOCK_BYTES, (uint64_t)length * 8, tail);
+    rest = whole_blocks == 0 ? cursor : cursor + whole_blocks * BLOCK_BYTES;
+    tail_length = build_tail(rest, length % BLOCK_BYTES, (uint64_t)length * 8, tail);
     for (at = 0; at < tail_length; at += BLOCK_BYTES) {
         compress(state, tail + at);
     }

@@ -20,7 +20,7 @@ One header per way a header can fall outside the description grammar, each of wh
 - [defined_after_forward.h](../../../../../test/describe/refused/defined_after_forward.h) - an opaque handle later given a body
 - [definition_cycle.h](../../../../../test/describe/refused/definition_cycle.h) - a definition that answers itself
 - [definition_extra.h](../../../../../test/describe/refused/definition_extra.h) - a data member in a definition
-- [definition_input.h](../../../../../test/describe/refused/definition_input.h) - a definition taken as an input
+- [definition_input_mutable.h](../../../../../test/describe/refused/definition_input_mutable.h) - a definition handed in through a pointer that is not const
 - [definition_unsized.h](../../../../../test/describe/refused/definition_unsized.h) - a definition with no size
 - [described_by_a_text.h](../../../../../test/describe/refused/described_by_a_text.h) - a definition known only when answered whose description is named as one and is a text
 - [described_definition_alone.h](../../../../../test/describe/refused/described_definition_alone.h) - a definition known only when answered with no description beside it

@@ -21,6 +21,8 @@ static const pattern_binding PATTERN_BINDINGS[] = {
     {"/properties/entry/pattern", weivel_standard_matches_entry},
     {"/properties/capabilities/properties/provides/items/pattern", weivel_standard_matches_capability_id},
     {"/properties/capabilities/properties/consumes/items/pattern", weivel_standard_matches_capability_id},
+    {"/properties/events/properties/publishes/items/pattern", weivel_standard_matches_capability_id},
+    {"/properties/events/properties/subscribes/items/pattern", weivel_standard_matches_capability_id},
     {"/properties/services/properties/consumes/items/anyOf/1/properties/provider/pattern",
      weivel_standard_matches_repository_id},
     {"/properties/dependencies/items/properties/id/pattern", weivel_standard_matches_repository_id},
