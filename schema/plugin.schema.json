@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://weivel.com/schema/plugin.schema.json",
   "title": "weivel plugin manifest",
-  "description": "What a plugin declares to the weivel core: its name, the API it needs, the weivel implementation that loads it, its entry, what it provides and consumes, its permissions and the plugins it needs beside it. Every object stays open, so a field this schema does not name validates and is ignored.",
+  "description": "What a plugin declares to the weivel core: its name, the API it needs, the weivel implementation that loads it, its entry, what it provides and consumes, its permissions, the events it publishes and subscribes to, and the plugins it needs beside it. Every object stays open, so a field this schema does not name validates and is ignored.",
   "type": "object",
   "properties": {
     "importName": {
@@ -146,6 +146,36 @@
         "type": "string"
       },
       "uniqueItems": true
+    },
+    "events": {
+      "description": "The topics of the events this plugin publishes and of those it subscribes to. A host refuses a publish or a subscribe to a topic not named here.",
+      "type": "object",
+      "properties": {
+        "publishes": {
+          "description": "Topics this plugin publishes events on. A topic is lowercase words joined by single hyphens or dots, its first segment naming who defined it, by convention only; a topic whose first segment is weivel is reserved for the host.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+([-.][a-z0-9]+)*(?![\\s\\S])",
+            "not": {
+              "pattern": "^weivel(\\.|(?![\\s\\S]))"
+            }
+          },
+          "uniqueItems": true
+        },
+        "subscribes": {
+          "description": "Topics this plugin subscribes to. A topic is lowercase words joined by single hyphens or dots, its first segment naming who defined it, by convention only; a topic whose first segment is weivel is reserved for the host.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+([-.][a-z0-9]+)*(?![\\s\\S])",
+            "not": {
+              "pattern": "^weivel(\\.|(?![\\s\\S]))"
+            }
+          },
+          "uniqueItems": true
+        }
+      }
     },
     "dependencies": {
       "description": "The plugins this plugin needs installed beside it, each named by the import name it is imported by and located by a repository id or an owner/name.",

@@ -339,6 +339,15 @@ static int read_services(reading *state, const weivel_json_value *value, const f
            read_wants(state, member_of(value, "consumes"), &consumes, &services->consumes);
 }
 
+static int read_events(reading *state, const weivel_json_value *value, const field_path *path,
+                       weivel_event_declarations *events) {
+    field_path publishes = {path, "publishes", 0};
+    field_path subscribes = {path, "subscribes", 0};
+    return is_absent_or_object(state, value, path) &&
+           read_strings(state, member_of(value, "publishes"), &publishes, &events->publishes) &&
+           read_strings(state, member_of(value, "subscribes"), &subscribes, &events->subscribes);
+}
+
 static int read_document(reading *state, const weivel_json_value *root, weivel_manifest *view) {
     field_path import_name = {NULL, "importName", 0};
     field_path api = {NULL, "api", 0};
@@ -348,6 +357,7 @@ static int read_document(reading *state, const weivel_json_value *root, weivel_m
     field_path capabilities = {NULL, "capabilities", 0};
     field_path services = {NULL, "services", 0};
     field_path permissions = {NULL, "permissions", 0};
+    field_path events = {NULL, "events", 0};
     if (weivel_json_kind_of(root) != WEIVEL_JSON_OBJECT) {
         return refuse_wrong_type(state, root, NULL, "an object");
     }
@@ -358,7 +368,8 @@ static int read_document(reading *state, const weivel_json_value *root, weivel_m
            read_strings(state, member_of(root, "targets"), &targets, &view->targets) &&
            read_capabilities(state, member_of(root, "capabilities"), &capabilities, &view->capabilities) &&
            read_services(state, member_of(root, "services"), &services, &view->services) &&
-           read_strings(state, member_of(root, "permissions"), &permissions, &view->permissions);
+           read_strings(state, member_of(root, "permissions"), &permissions, &view->permissions) &&
+           read_events(state, member_of(root, "events"), &events, &view->events);
 }
 
 static weivel_status convert(const weivel_json_value *root, weivel_standard_manifest **manifest,

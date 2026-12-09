@@ -9,10 +9,13 @@
 #define SHA1_ROOT "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 #define CAPABILITY_ID_PATTERN "^[a-z0-9]+([-.][a-z0-9]+)*(?![\\s\\S])"
+#define RESERVED_TOPIC "{\"pattern\": \"^weivel(\\\\.|(?![\\\\s\\\\S]))\"}"
 
 #define OFFER "/properties/services/properties/provides/items/anyOf/1"
 #define WANT "/properties/services/properties/consumes/items/anyOf/1"
 #define DEPENDENCY "/properties/dependencies/items"
+#define PUBLISHES "/properties/events/properties/publishes"
+#define SUBSCRIBES "/properties/events/properties/subscribes"
 
 const schema_rule SCHEMA_RULES[] = {
     {"/type", "object"},
@@ -61,6 +64,17 @@ const schema_rule SCHEMA_RULES[] = {
     {"/properties/permissions/type", "array"},
     {"/properties/permissions/items/type", "string"},
     {"/properties/permissions/uniqueItems", "true"},
+    {"/properties/events/type", "object"},
+    {PUBLISHES "/type", "array"},
+    {PUBLISHES "/items/type", "string"},
+    {PUBLISHES "/items/pattern", CAPABILITY_ID_PATTERN},
+    {PUBLISHES "/items/not", RESERVED_TOPIC},
+    {PUBLISHES "/uniqueItems", "true"},
+    {SUBSCRIBES "/type", "array"},
+    {SUBSCRIBES "/items/type", "string"},
+    {SUBSCRIBES "/items/pattern", CAPABILITY_ID_PATTERN},
+    {SUBSCRIBES "/items/not", RESERVED_TOPIC},
+    {SUBSCRIBES "/uniqueItems", "true"},
     {"/properties/dependencies/type", "array"},
     {DEPENDENCY "/type", "object"},
     {DEPENDENCY "/properties/importName/type", "string"},
@@ -263,6 +277,37 @@ const rule_case RULE_CASES[] = {
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"/properties/permissions/uniqueItems", "{" BASE ", 'permissions': ['net', 'files', 'net', 'files']}", NULL,
      "['permissions[2]', 'permissions[3]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
+
+    {"/properties/events/type", "{" BASE ", 'events': ['forebay.notice']}", NULL, "['events']",
+     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
+    {"/properties/events/type",
+     "{" BASE ", 'events': {'publishes': ['forebay.notice'], 'subscribes': ['clock.tick']}}", NULL, "[]",
+     WEIVEL_STANDARD_REFUSAL_NONE},
+    {PUBLISHES "/type", "{" BASE ", 'events': {'publishes': 'forebay.notice'}}", NULL, "['events.publishes']",
+     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
+    {PUBLISHES "/items/type", "{" BASE ", 'events': {'publishes': ['forebay.notice', 5]}}", NULL,
+     "['events.publishes[1]']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
+    {PUBLISHES "/items/pattern", "{" BASE ", 'events': {'publishes': ['Forebay.Notice', 'a..b', 'forebay:notice']}}",
+     NULL, "['events.publishes[0]', 'events.publishes[1]', 'events.publishes[2]']",
+     WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
+    {PUBLISHES "/items/pattern", "{" BASE ", 'events': {'publishes': ['forebay.notice', 'store-2.changed', 'x']}}",
+     NULL, "[]", WEIVEL_STANDARD_REFUSAL_NONE},
+    {PUBLISHES "/items/not", "{" BASE ", 'events': {'publishes': ['weivel', 'weivel.started']}}", NULL,
+     "['events.publishes[0]', 'events.publishes[1]']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
+    {PUBLISHES "/items/not", "{" BASE ", 'events': {'publishes': ['weivel-x.started', 'weivels', 'a.weivel']}}",
+     NULL, "[]", WEIVEL_STANDARD_REFUSAL_NONE},
+    {PUBLISHES "/uniqueItems", "{" BASE ", 'events': {'publishes': ['a.b', 'c', 'a.b']}}", NULL,
+     "['events.publishes[2]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
+    {SUBSCRIBES "/type", "{" BASE ", 'events': {'subscribes': {}}}", NULL, "['events.subscribes']",
+     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
+    {SUBSCRIBES "/items/type", "{" BASE ", 'events': {'subscribes': [null]}}", NULL, "['events.subscribes[0]']",
+     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
+    {SUBSCRIBES "/items/pattern", "{" BASE ", 'events': {'subscribes': ['clock.tick', 'clock tick']}}", NULL,
+     "['events.subscribes[1]']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
+    {SUBSCRIBES "/items/not", "{" BASE ", 'events': {'subscribes': ['clock.tick', 'weivel.plugin.stopped']}}", NULL,
+     "['events.subscribes[1]']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
+    {SUBSCRIBES "/uniqueItems", "{" BASE ", 'events': {'subscribes': ['a', 'a'], 'publishes': ['a']}}", NULL,
+     "['events.subscribes[1]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
 
     {"/properties/dependencies/type", "{" BASE ", 'dependencies': {}}", NULL, "['dependencies']",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},

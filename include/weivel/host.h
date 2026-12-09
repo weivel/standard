@@ -125,6 +125,11 @@ typedef struct weivel_standard_host_plan {
     const char *action_service;
     /** The method of `action_service` an ACTION run calls, or NULL. */
     const char *action_method;
+    /**
+     * How many events each subscription to `weivel.events` holds before the oldest is dropped, 0 meaning 64. A plan
+     * from a provider compiled before it reads it as 0.
+     */
+    uint32_t event_queue_capacity;
 } weivel_standard_host_plan;
 
 /** What became of one plugin, as the program tells host's `started`: no size, and it never grows. */
