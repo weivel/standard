@@ -1,4 +1,4 @@
-The headers and scripts the `weivel-describe` tests read: headers that must be described a certain way (`clauses.h`, `cycles.h`, `described_beside.h`, `enums.h`, `every_form.h`, `nested.h` and its remote, `plurals_and_owners.h`, `restated.h`, `self_reference.h`, `skipped.h`, `status_named.h`), the expected output in `golden/`, the headers that must be refused in `refused/`, a hand-written description (`remote.c`) standing in for one another library exports, and the CMake scripts that run the program and the CMake function as a user would and check what they print and leave. The grammar they hold the program to is stated at the head of `tools/describe/reader.h`.
+The headers and scripts the `weivel-describe` tests read: headers that must be described a certain way (`clauses.h`, `cycles.h`, `described_beside.h`, `enums.h`, `every_form.h`, `handed_in.h`, `nested.h` and its remote, `plurals_and_owners.h`, `restated.h`, `self_reference.h`, `skipped.h`, `status_named.h`), the expected output in `golden/`, the headers that must be refused in `refused/`, a hand-written description (`remote.c`) standing in for one another library exports, and the CMake scripts that run the program and the CMake function as a user would and check what they print and leave. The grammar they hold the program to is stated at the head of `tools/describe/reader.h`.
 
 <!-- generated: source-children -->
 - [arguments/](arguments/) - a project whose calls to the function must be refused for their arguments
@@ -11,6 +11,7 @@ The headers and scripts the `weivel-describe` tests read: headers that must be d
 - [every_form.h](../../../../test/describe/every_form.h) - a member of every kind and an operation of every parameter form
 - [function_check.cmake](../../../../test/describe/function_check.cmake) - configures the refusing project and checks the refusal names the directory to call from
 - [golden/](golden/) - the sources `weivel-describe` is expected to write
+- [handed_in.h](../../../../test/describe/handed_in.h) - a definition a caller hands in as an operation's input
 - [nested.h](../../../../test/describe/nested.h) - a definition answering two others, one declared here and one described elsewhere, and an operation that blocks
 - [nested_remote.h](../../../../test/describe/nested_remote.h) - a definition another library describes
 - [plurals_and_owners.h](../../../../test/describe/plurals_and_owners.h) - counts named for plural arrays, and handles pointed at as const
