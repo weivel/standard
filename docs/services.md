@@ -1,11 +1,12 @@
 # Services
 
-The standard defines six services a host provides, each an id and a C struct of function pointers that every language
+The standard defines seven services a host provides, each an id and a C struct of function pointers that every language
 translates. A provider fills the struct and serves it as its service object; a consumer calls through it. The standard
 ships the ids, the structs, the descriptions of the four definitions a scope nests, and no provider (see
 [replacing.md](replacing.md)); a library serving a service describes it itself (see [descriptions.md](descriptions.md)).
-The structs are in `include/weivel/services.h`, `scope.h`, `host.h` and `value.h`, the ids' accessor functions in
-`src/services.c`, and the conventions every one follows are [conventions.md](conventions.md)'s.
+The structs are in `include/weivel/services.h`, `scope.h`, `host.h`, `events.h` and `value.h`, the event bus in
+`event_bus.h`, the ids' accessor functions in `src/services.c`, and the conventions every one follows are
+[conventions.md](conventions.md)'s.
 
 A plugin gets a service object by listing its id under `services.consumes` in its manifest (see
 [manifests.md](manifests.md)), and the core refuses a service the plugin does not consume; resolving the id to the provider's object is the core's job and the language layer's, never the standard's.
@@ -71,7 +72,7 @@ two do, the first loaded wins, the library it was started with first, and a prog
 offers the plugin nothing. The program offers each definition the scope answers to that plugin alone, under the
 standard's id for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope stands
 behind them, and each further service under its own id, once its description passed the check. It refuses the plugin,
-withdrawing every offer already made, when a further service's id is NULL, empty, one of the standard's own six, given
+withdrawing every offer already made, when a further service's id is NULL, empty, one of the standard's own seven, given
 twice, declared by a loaded library or registered by another plugin when the scope opens; when its definition is NULL; when it has
 no description, or the check refuses its description; and when `services` is NULL beside a `service_count` above zero. The first claim holds: an id is judged against what is registered when the scope opens, so a plugin later in the plan that registers an id a scope already offered fails its own activation. A
 program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one plugin and handed to no
@@ -84,6 +85,35 @@ stop request. Once `start` has answered ok the program calls `stop` last, once, 
 code `stop` answered (0 to 255), or 1 when `stop` does not answer ok. A stop request takes effect once the call it arrived during has returned, never in the
 middle of one. Every plugin the plan named is attempted before a stop that arrived during activation takes effect, and
 each is told as activated, refused or failed with the reason.
+
+## Events: what one plugin tells others
+
+**`weivel.events`** (`events.h`) carries an event from one plugin to whoever listens, without either knowing the other.
+`publish` sends a payload, one value tree, on a topic; `subscribe` hands in a listener, a definition the plugin makes in
+its own language, and answers a subscription the plugin releases. A plugin publishes only on the topics its manifest
+lists in `events.publishes` and subscribes only to those in `events.subscribes`, and is refused, the refusal naming the
+topic, otherwise: the manifest is the grant, which a user sees at install, so nothing else approves it. A topic has the
+capability id's grammar, and one under `weivel` is refused in a manifest (see [manifests.md](manifests.md)), kept for
+the host's own topics, of which there are none yet.
+
+Each plugin's definition is its own, so the rule that no operation names a plugin holds: the bus fills every event's
+`publisher` with the identity of the plugin whose definition published it, and a listener can ignore a publisher it does
+not trust. Delivery is at most once and never makes a publisher wait. Each subscription holds a bounded queue, a full
+one drops its oldest event, and the next event its listener hears carries how many were dropped since the one before.
+Events one publisher sends on one topic are heard in the order sent; across publishers there is no order. The payload is
+copied whole when it is published, so the publisher's tree may go at once.
+
+The standard serves it itself: `event_bus.h` is the bus a host program runs, one per run, in C, so the declaration
+check, the queue bound, the dropped count and the order are decided once for every language. The program makes each
+plugin whose manifest declares any event its own definition, offers it under `weivel.events` beside what the plugin's
+scope answers, and closes it with that scope, after which its subscriptions hear nothing and `publish` and `subscribe`
+are refused; a plugin declaring no events is offered none. The bus owns no thread: it calls the program's `wake` when a
+queue stops being empty, and the program delivers on its own thread, after each activation, after an action, before
+each tick and whenever woken while it serves, so a listener runs on the program's thread and never on the publisher's.
+One delivery hears only what was queued when it began, so listeners publishing to each other cannot hold the program.
+After a subscription's release returns, its listener is never heard again; a release from inside that listener's own
+`hear` takes effect when `hear` returns. How many events a queue holds is the host's: its `start` answer's
+`event_queue_capacity`, 64 when it is 0.
 
 ## The value tree
 

@@ -77,6 +77,13 @@ typedef struct weivel_standard_host_plugin {
  * or `weivel.scope`: it loads and binds a library serving either, and never offers that service where a plugin could
  * resolve it, since a scope is made for one plugin and handed to no other.
  *
+ * The program runs one event bus (`weivel/event_bus.h`), its queues holding `event_queue_capacity` events. It makes
+ * each plugin whose manifest declares any event its own `weivel.events` when it opens that plugin's scope, offers it to
+ * that plugin alone beside the scope's services, and closes it when it releases the scope; a plugin declaring no event
+ * is offered none, and no scope or library may answer `weivel.events`, one of the standard's own services. It delivers
+ * on its own thread after each activation, after an action, before each `tick`, and whenever the bus wakes it while it
+ * serves.
+ *
  * A library serving `weivel.scope` declares none of `weivel.config`, `weivel.secrets`, `weivel.paths` and `weivel.log`,
  * and offers them through the scope alone. When a loaded library declares one of them and a plugin's scope answers it,
  * or a further service the scope answers is one `weivel/scope.h` refuses, as one under an id a loaded library declares

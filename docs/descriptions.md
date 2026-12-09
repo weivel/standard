@@ -24,6 +24,12 @@ a release carries it, and the host's `tick` ([services.md](services.md#config-se
 definition's own description, nested whole inside this one, so an answer can carry a definition and the binding binds it
 in the same pass.
 
+A parameter may also hand a definition in: an input of kind DEFINITION is one the caller made in its own language, as
+a plugin hands `weivel.events` the listener it wants called (`weivel/events.h`). It is borrowed for the call, so the
+provider copies what it keeps of it, and calls through that copy later only while the operation's doc says the caller
+keeps the definition's `context` alive. A binding builds such a definition from its own callable and the nested
+description, which is why a definition is the one kind of input that names a description of its own.
+
 A definition whose struct is known only when it is answered, as one a provider makes for one plugin, travels in a
 struct as a DESCRIBED_DEFINITION beside the DESCRIPTION member that describes it, its `type` naming that member. A
 binding checks that description with `weivel_standard_description_check` before it reads anything of it, binds the
@@ -91,7 +97,9 @@ adds the generated source to a target, each `SERVICE <struct> SYMBOL <symbol>` o
 `ANSWERED_BY <function>`. The standard uses it for the definitions other definitions nest:
 `include/weivel/descriptions.h` exports `weivel_standard_config_description`, `weivel_standard_secrets_description`,
 `weivel_standard_paths_description` and `weivel_standard_log_description`, each naming no answering function, and a
-library describing a definition that holds one names it as described elsewhere and never describes it again.
+library describing a definition that holds one names it as described elsewhere and never describes it again. It also
+exports `weivel_standard_events_description`, nesting the listener's: the standard's own event bus makes every
+plugin's `weivel.events`, so no library serves it, and each definition is made at run time, so no function answers it.
 
 A library serving one of the standard's services describes it itself, since a description shared by every library
 serving the service could name the function of none of them. It runs `weivel_describe` over the standard's header for

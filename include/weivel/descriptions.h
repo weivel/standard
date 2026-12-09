@@ -27,5 +27,11 @@ WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_secrets_d
 WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_paths_description(void);
 /** weivel_standard_log, `weivel/services.h`. */
 WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_log_description(void);
+/**
+ * weivel_standard_events, `weivel/events.h`, nesting the listener a plugin hands in. The event bus serves every
+ * plugin's events (`weivel/event_bus.h`), so this one is the standard's own, and names no answering function since
+ * each plugin's definition is made at run time.
+ */
+WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_events_description(void);
 
 #endif

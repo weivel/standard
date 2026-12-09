@@ -1,6 +1,8 @@
 #include <stdio.h>
 
 #include "weivel/description.h"
+#include "weivel/event_bus.h"
+#include "weivel/events.h"
 #include "weivel/host.h"
 #include "weivel/identity.h"
 #include "weivel/json.h"
@@ -238,6 +240,28 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_host, release_next);
     FIELD(weivel_standard_host, release_refusal);
     SIZE(weivel_standard_host);
+    FIELD(weivel_standard_event, size);
+    FIELD(weivel_standard_event, topic);
+    FIELD(weivel_standard_event, publisher);
+    FIELD(weivel_standard_event, payload);
+    FIELD(weivel_standard_event, dropped);
+    SIZE(weivel_standard_event);
+    FIELD(weivel_standard_event_listener, size);
+    FIELD(weivel_standard_event_listener, context);
+    FIELD(weivel_standard_event_listener, hear);
+    SIZE(weivel_standard_event_listener);
+    FIELD(weivel_standard_events, size);
+    FIELD(weivel_standard_events, context);
+    FIELD(weivel_standard_events, publish);
+    FIELD(weivel_standard_events, subscribe);
+    FIELD(weivel_standard_events, release_subscription);
+    FIELD(weivel_standard_events, release_refusal);
+    SIZE(weivel_standard_events);
+    FIELD(weivel_standard_event_bus_options, size);
+    FIELD(weivel_standard_event_bus_options, queue_capacity);
+    FIELD(weivel_standard_event_bus_options, wake);
+    FIELD(weivel_standard_event_bus_options, wake_context);
+    SIZE(weivel_standard_event_bus_options);
 }
 
 static void print_validation_layouts(void) {
