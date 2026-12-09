@@ -30,6 +30,14 @@
 /** The same id as a function, for a binding that cannot read a macro; it answers a static NUL-terminated string. */
 WEIVEL_STANDARD_API const char *weivel_standard_service_events(void);
 
+/**
+ * The most nodes one payload may hold, counting every node reached from its root, so a tree whose nodes share a
+ * subtree, which value.h forbids and a copy would otherwise expand exponentially, is refused at once.
+ */
+#define WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT 65536u
+/** The most bytes the copy of one payload may take, its nodes and texts together. */
+#define WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT (16u * 1024u * 1024u)
+
 /** One subscription the bus made, opaque, alive until the definition's `release_subscription` frees it. */
 typedef struct weivel_standard_event_subscription weivel_standard_event_subscription;
 
@@ -60,7 +68,7 @@ typedef struct weivel_standard_event_listener {
      * included; an event it publishes is heard on the bus's next delivery, never during this one.
      *
      * @param event Required.
-     * @return OK; any other answer is not acted on, and the subscription goes on.
+     * @return OK. The answer is advisory: the bus acts on none, and the subscription goes on whatever it is.
      */
     weivel_status (*hear)(void *context, const weivel_standard_event *event);
 } weivel_standard_event_listener;
@@ -78,11 +86,13 @@ typedef struct weivel_standard_events {
      * Publishes one event to every subscription to `topic` open when it is called. It never waits for a listener.
      *
      * @param topic Required.
-     * @param payload read during the call only, copied whole: of kind NONE for none. Required.
+     * @param payload read during the call only, copied whole: of kind NONE for none. It must not change while the call
+     * runs. Required.
      * @param refusal the consumer's empty refusal, or NULL for none.
      * @return OK; MALFORMED for a payload the bus cannot copy (a kind `weivel/value.h` does not publish, NONE below the
      * root, a NULL text, key or array beside a count above zero, a number that is not finite, a boolean other than 0
-     * or 1, or nesting past WEIVEL_STANDARD_VALUE_DEPTH_LIMIT); REFUSED, the refusal naming the topic, when the
+     * or 1, nesting past WEIVEL_STANDARD_VALUE_DEPTH_LIMIT, more nodes than WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT,
+     * or a copy larger than WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT); REFUSED, the refusal naming the topic, when the
      * plugin does not declare it among the events it publishes, or its events are closed.
      */
     weivel_status (*publish)(void *context, const char *topic, const weivel_standard_value *payload,
@@ -104,7 +114,8 @@ typedef struct weivel_standard_events {
      * Ends a subscription and frees it. Once it returns, the listener is never heard again: a release from another
      * thread while the listener is being heard waits for `hear` to return. A release from inside that listener's own
      * `hear` returns at once and takes effect when `hear` returns. A subscription its plugin's closed events ended is
-     * released the same way. A no-op for NULL.
+     * released the same way. A no-op for NULL and for a subscription this definition did not make, which a release
+     * cannot answer as malformed; releasing one subscription twice is undefined.
      */
     void (*release_subscription)(void *context, weivel_standard_event_subscription *subscription);
     void (*release_refusal)(void *context, weivel_standard_service_refusal *refusal);

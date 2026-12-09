@@ -1,0 +1,100 @@
+#include "test_threads.h"
+
+#if !defined(_WIN32)
+#include <time.h>
+#endif
+
+void flag_initialise(guarded_flag *flag) {
+#if defined(_WIN32)
+    InitializeSRWLock(&flag->lock);
+#else
+    pthread_mutex_init(&flag->lock, NULL);
+#endif
+    flag->value = 0;
+}
+
+void flag_set(guarded_flag *flag) {
+#if defined(_WIN32)
+    AcquireSRWLockExclusive(&flag->lock);
+    flag->value = 1;
+    ReleaseSRWLockExclusive(&flag->lock);
+#else
+    pthread_mutex_lock(&flag->lock);
+    flag->value = 1;
+    pthread_mutex_unlock(&flag->lock);
+#endif
+}
+
+int flag_read(guarded_flag *flag) {
+    int value;
+#if defined(_WIN32)
+    AcquireSRWLockExclusive(&flag->lock);
+    value = flag->value;
+    ReleaseSRWLockExclusive(&flag->lock);
+#else
+    pthread_mutex_lock(&flag->lock);
+    value = flag->value;
+    pthread_mutex_unlock(&flag->lock);
+#endif
+    return value;
+}
+
+void flag_destroy(guarded_flag *flag) {
+#if defined(_WIN32)
+    (void)flag;
+#else
+    pthread_mutex_destroy(&flag->lock);
+#endif
+}
+
+void sleep_milliseconds(unsigned milliseconds) {
+#if defined(_WIN32)
+    Sleep(milliseconds);
+#else
+    struct timespec pause = {(time_t)(milliseconds / 1000), (long)(milliseconds % 1000) * 1000000L};
+    nanosleep(&pause, NULL);
+#endif
+}
+
+int wait_for(guarded_flag *flag) {
+    unsigned waited;
+    for (waited = 0; waited < 10000; waited++) {
+        if (flag_read(flag)) {
+            return 1;
+        }
+        sleep_milliseconds(1);
+    }
+    return 0;
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI run_thread(LPVOID started) {
+    ((started_thread *)started)->body(((started_thread *)started)->argument);
+    return 0;
+}
+#else
+static void *run_thread(void *started) {
+    ((started_thread *)started)->body(((started_thread *)started)->argument);
+    return NULL;
+}
+#endif
+
+int thread_start(started_thread *thread, thread_body body, void *argument) {
+    thread->body = body;
+    thread->argument = argument;
+#if defined(_WIN32)
+    thread->handle = CreateThread(NULL, 0, run_thread, thread, 0, NULL);
+    return thread->handle != NULL;
+#else
+    return pthread_create(&thread->handle, NULL, run_thread, thread) == 0;
+#endif
+}
+
+void thread_join(started_thread *thread) {
+#if defined(_WIN32)
+    WaitForSingleObject(thread->handle, INFINITE);
+    CloseHandle(thread->handle);
+#else
+    pthread_join(thread->handle, NULL);
+#endif
+}

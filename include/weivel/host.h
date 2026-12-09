@@ -79,8 +79,8 @@ typedef struct weivel_standard_host_plugin {
  *
  * The program runs one event bus (`weivel/event_bus.h`), its queues holding `event_queue_capacity` events. It makes
  * each plugin whose manifest declares any event its own `weivel.events` when it opens that plugin's scope, offers it to
- * that plugin alone beside the scope's services, and closes it when it releases the scope; a plugin declaring no event
- * is offered none, and no scope or library may answer `weivel.events`, one of the standard's own services. It delivers
+ * that plugin alone beside the scope's services, closes it when it releases the scope, and forgets it once it has
+ * deactivated the plugin; a plugin declaring no event is offered none, and no scope or library may answer `weivel.events`, one of the standard's own services. It delivers
  * on its own thread after each activation, after an action, before each `tick`, and whenever the bus wakes it while it
  * serves.
  *
