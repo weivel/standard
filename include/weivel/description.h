@@ -43,7 +43,8 @@
  * As a member, each kind is the C type its comment names. As a parameter, a scalar or a text is passed by value as an
  * input and through a pointer to it as an answer (`const char **` for a text); a pointer, a counted array or bytes is
  * passed as the pointer, its count as a parameter of its own; a VALUE is only ever an answer,
- * `weivel_standard_value_tree *`; a handle is its pointer as an input and a pointer to it as an answer.
+ * `weivel_standard_value_tree *`; a handle and a definition are each their pointer as an input and a pointer to it
+ * as an answer.
  *
  * Every C type has one spelling, and the check refuses the other: a value node is held as VALUE, as STRUCT holds a
  * struct, and pointed at as a POINTER of VALUE, as a member or as an input, as a POINTER of STRUCT points at a struct;
@@ -95,7 +96,9 @@ typedef enum weivel_standard_described_kind {
      * weivel_standard_config is, or NULL for none. Its `type` names T, the `definition` of one of the description's
      * `definitions`, which describes it. Nothing releases it: one answered at the top level, as `const T **`, lives as
      * long as the library, and one carried in a struct as long as that struct, so a definition made for one call is
-     * answered only inside a struct its release frees.
+     * answered only inside a struct its release frees. One handed in as an input is the caller's, made in the
+     * caller's language and borrowed for the call: the provider copies what it keeps of it, the struct included, and
+     * calls through the copy later only as long as its operation's doc says the caller keeps the `context` alive.
      */
     WEIVEL_STANDARD_DESCRIBED_DEFINITION = 16,
     /**
@@ -214,8 +217,9 @@ typedef struct weivel_standard_described_enum {
  * a HANDLE, the release that frees it; it is NULL for an answer nothing frees, as a scalar or a text the provider
  * keeps, and for an input that is no handle.
  *
- * An input takes the context, a scalar, a text, texts, bytes, a POINTER, an ARRAY or a HANDLE; an answer a scalar, a
- * text, a POINTER of STRUCT, a VALUE, a HANDLE or a DEFINITION; a refusal a POINTER of STRUCT alone. A DESCRIPTION
+ * An input takes the context, a scalar, a text, texts, bytes, a POINTER, an ARRAY, a HANDLE or a DEFINITION; an
+ * answer a scalar, a text, a POINTER of STRUCT, a VALUE, a HANDLE or a DEFINITION; a refusal a POINTER of STRUCT
+ * alone. A DESCRIPTION
  * and a DESCRIBED_DEFINITION are members only: a definition known only when it is answered travels in a struct.
  */
 typedef struct weivel_standard_described_parameter {
@@ -305,7 +309,7 @@ typedef struct weivel_standard_description {
  * struct, or a byte with one of its members or another operation; every operation takes the CONTEXT first and nowhere
  * else; each role takes only the kinds weivel_standard_described_parameter lists for it; an operation answering a
  * STATUS takes no REFUSAL but as its last parameter; a release takes exactly two parameters; every REFUSAL's
- * struct carries `detail` and `fix` TEXT members; and a DEFINITION is a member or an answer, never an input or a
+ * struct carries `detail` and `fix` TEXT members; and a DEFINITION is a member, an input or an answer, never a
  * refusal, names no release, and is no parameter of a release; a DESCRIPTION or a DESCRIBED_DEFINITION is no
  * parameter at all, a DESCRIBED_DEFINITION's `type` names a DESCRIPTION member beside it, and no two of a struct
  * name the same one. Last, it checks each of `definitions` as a whole description in the same way, refusing one that

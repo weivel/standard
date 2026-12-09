@@ -604,6 +604,26 @@ static void takes_a_definition_as_an_input(probe_description *probe) {
     probe->borrow[1].role = WEIVEL_STANDARD_DESCRIBED_INPUT;
 }
 
+static void releases_a_definition_input(probe_description *probe) {
+    takes_a_definition_as_an_input(probe);
+    probe->borrow[1].release = "release_answer";
+}
+
+static void takes_a_definition_no_nested_defines(probe_description *probe) {
+    takes_a_definition_as_an_input(probe);
+    probe->borrow[1].type = "probe_meter";
+}
+
+/** A definition the caller hands in, borrowed for the call, is an input as a scalar or a pointer is. */
+static void accepts_a_definition_handed_in(void) {
+    probe_description probe;
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    probe_describe(&probe);
+    takes_a_definition_as_an_input(&probe);
+    CHECK(weivel_standard_description_check(&probe.description, &refusal) == WEIVEL_STATUS_OK);
+    CHECK(refusal.code == WEIVEL_STANDARD_REFUSAL_NONE && refusal.storage == NULL);
+}
+
 static void refuses_through_a_definition(probe_description *probe) {
     probe->borrow[1].role = WEIVEL_STANDARD_DESCRIBED_REFUSAL;
 }
@@ -742,8 +762,10 @@ static const refused_case REFUSED[] = {
      "its kind leaves it unused"},
     {"a release on a definition answer", releases_a_definition_answer, INVALID, "operations[8].parameters[1].release",
      "its kind leaves it unused"},
-    {"a definition input", takes_a_definition_as_an_input, INVALID, "operations[8].parameters[1].kind",
-     "a kind an input does not take"},
+    {"a release on a definition input", releases_a_definition_input, INVALID, "operations[8].parameters[1].release",
+     "its kind leaves it unused"},
+    {"a definition input no nested description defines", takes_a_definition_no_nested_defines, INVALID,
+     "operations[8].parameters[1].type", "names a definition no description of `definitions` defines"},
     {"a definition refusal", refuses_through_a_definition, INVALID, "operations[8].parameters[1].kind",
      "not a POINTER of STRUCT"},
     {"an element on a scalar member", reaches_an_element_from_a_scalar, INVALID, "types[1].members[0].element",
@@ -1053,6 +1075,7 @@ int main(void) {
     accepts_a_struct_reaching_itself_through_a_pointer();
     accepts_a_struct_filled_by_another_holding_it_nowhere();
     accepts_a_definition_described_beside_it();
+    accepts_a_definition_handed_in();
     checks_chains_of_structs_held_by_value();
     reads_a_newer_description_up_to_what_it_knows();
     reads_an_older_description_as_holding_no_blocking_and_no_definitions();

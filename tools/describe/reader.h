@@ -23,8 +23,9 @@
  * - `const T *`, T a struct that is no definition or the value type, a POINTER, or an ARRAY when a count counts it;
  *   `const S *`, S a scalar above other than size_t, an ARRAY and never uncounted;
  * - `H *` or `const H *` for an opaque handle H, a handle input as a parameter;
- * - as a member only, `const D *`, D a definition of the scanned headers or one named as described elsewhere, a
- *   DEFINITION; a parameter answers one as `const D **`, and is refused for taking one as an input;
+ * - `const D *`, D a definition of the scanned headers or one named as described elsewhere, a DEFINITION, as a
+ *   member or as a parameter's input, which the caller hands in for the call; a parameter answers one as
+ *   `const D **`;
  * - as a member only: `void *context` in a definition and `void *storage`;
  * - as a member only, `const weivel_standard_description *` a DESCRIPTION, known by name as the value type is, and
  *   `const void *` a DESCRIBED_DEFINITION, a definition known only when it is answered, described by the DESCRIPTION

@@ -225,12 +225,6 @@ static describe_outcome resolve_pointed(resolving *state, describe_item *item, u
     case REFERENT_HANDLE:
         return set_kind(item, KIND(HANDLE), role, KIND(NONE), base);
     case REFERENT_DEFINITION:
-        if (role != KIND(NO_ROLE)) {
-            return describe_refuse(state->refusal, item->where.file, item->where.line,
-                                   "the %s `%s` points at the definition `%s` as an input, where a definition is "
-                                   "held by a member or handed out as an answer%s",
-                                   what, item->name, base, GRAMMAR);
-        }
         return set_kind(item, KIND(DEFINITION), role, KIND(NONE), base);
     case REFERENT_DESCRIPTION:
         if (role != KIND(NO_ROLE)) {
