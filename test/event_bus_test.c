@@ -438,8 +438,8 @@ static void refuses_to_open_a_topic_the_manifest_could_not_declare(void) {
     CHECK(open_declaring(bus, "weivel", NULL) == WEIVEL_STATUS_MALFORMED);
     CHECK(open_declaring(bus, "weivel.started", NULL) == WEIVEL_STATUS_MALFORMED);
     CHECK(open_declaring(bus, NULL, "weivel.plugin.stopped") == WEIVEL_STATUS_MALFORMED);
-    CHECK(open_declaring(bus, "Forebay.Notice", NULL) == WEIVEL_STATUS_MALFORMED);
-    CHECK(open_declaring(bus, NULL, "forebay notice") == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, "Notes.Saved", NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, NULL, "notes saved") == WEIVEL_STATUS_MALFORMED);
     CHECK(open_declaring(bus, NULL, "") == WEIVEL_STATUS_MALFORMED);
     CHECK(open_declaring(bus, "weivel-x.started", "weivels") == WEIVEL_STATUS_OK);
     weivel_standard_event_bus_destroy(bus);

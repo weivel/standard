@@ -59,9 +59,9 @@ static const char *const SERVICE_FIX =
     "write the service as its id, for example \"store:read\", or as an object carrying \"id\"";
 static const char *const DUPLICATE_FIX = "remove the duplicate entry";
 static const char *const EVENTS_FIX =
-    "write events as an object, for example {\"publishes\": [\"forebay.notice\"], \"subscribes\": [\"clock.tick\"]}";
+    "write events as an object, for example {\"publishes\": [\"notes.saved\"], \"subscribes\": [\"clock.tick\"]}";
 static const char *const RESERVED_TOPIC_FIX =
-    "name the topic under the segment of whoever defines it, for example \"forebay.notice\"";
+    "name the topic under the segment of whoever defines it, for example \"notes.saved\"";
 
 static const pattern_rule IMPORT_NAME_PATTERN = {weivel_standard_matches_import_name, "is not a valid import name",
                                                  NULL};
@@ -77,7 +77,7 @@ static const pattern_rule CAPABILITY_ID_PATTERN = {
 static const pattern_rule TOPIC_PATTERN = {
     weivel_standard_matches_capability_id, "is not a topic",
     "name a topic in lowercase words joined by single hyphens or dots, its first segment naming who defined it, for "
-    "example \"forebay.notice\""};
+    "example \"notes.saved\""};
 static const pattern_rule OWNER_AND_NAME_PATTERN = {
     weivel_standard_matches_owner_and_name, "is not owner/name",
     "write the dependency name as owner/name, for example \"vendor/runtime\"; a dependency carries an id or a name, "
