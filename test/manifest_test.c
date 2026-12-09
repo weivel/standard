@@ -52,6 +52,7 @@ static const char *const FULL_MANIFEST =
     "   \"consumes\": [\"clock\", {\"id\": \"store\", \"optional\": false, \"provider\": \"local:store\","
     "                  \"degradable\": true, \"constraints\": {\"latency\": 10}}]},"
     " \"permissions\": [\"network\", \"files\"],"
+    " \"events\": {\"publishes\": [\"greeter.said\"], \"subscribes\": [\"clock.tick\", \"store.changed\"]},"
     " \"dependencies\": [{\"importName\": \"store\", \"id\": \"local:store\"}]}";
 
 static void check_full_offers(weivel_service_offers offers) {
@@ -103,6 +104,8 @@ static void every_core_subset_field_lands(void) {
     static const char *const provided[] = {"screens", "menus"};
     static const char *const consumed[] = {"provider"};
     static const char *const permissions[] = {"network", "files"};
+    static const char *const published[] = {"greeter.said"};
+    static const char *const subscribed[] = {"clock.tick", "store.changed"};
     weivel_standard_manifest *manifest = NULL;
     const weivel_manifest *view = read_view(FULL_MANIFEST, &manifest);
     CHECK(view != NULL);
@@ -120,6 +123,8 @@ static void every_core_subset_field_lands(void) {
     check_full_wants(view->services.consumes);
     check_text(weivel_standard_manifest_language(manifest), "c", "language");
     check_strings(view->permissions, permissions, 2, "permissions");
+    check_strings(view->events.publishes, published, 1, "events.publishes");
+    check_strings(view->events.subscribes, subscribed, 2, "events.subscribes");
     CHECK(view->identity == NULL);
     weivel_standard_manifest_release(manifest);
 }
@@ -137,6 +142,8 @@ static void absent_fields_take_the_core_defaults(void) {
         CHECK(view->services.provides.count == 0 && view->services.provides.items == NULL);
         CHECK(view->services.consumes.count == 0 && view->services.consumes.items == NULL);
         CHECK(view->permissions.count == 0 && view->permissions.items == NULL);
+        CHECK(view->events.publishes.count == 0 && view->events.publishes.items == NULL);
+        CHECK(view->events.subscribes.count == 0 && view->events.subscribes.items == NULL);
         CHECK(view->identity == NULL);
         CHECK(weivel_standard_manifest_language(manifest) == NULL);
     }
@@ -254,6 +261,9 @@ static void a_wrong_type_is_refused_at_its_path(void) {
     check_wrong_type_at("{\"services\": {\"consumes\": [{\"id\": \"a\", \"constraints\": 3}]}}",
                         "services.consumes[0].constraints");
     check_wrong_type_at("{\"permissions\": [null]}", "permissions[0]");
+    check_wrong_type_at("{\"events\": [\"clock.tick\"]}", "events");
+    check_wrong_type_at("{\"events\": {\"publishes\": \"clock.tick\"}}", "events.publishes");
+    check_wrong_type_at("{\"events\": {\"subscribes\": [\"clock.tick\", 2]}}", "events.subscribes[1]");
 }
 
 static void an_unrepresentable_value_is_refused_at_its_path(void) {
@@ -419,14 +429,18 @@ static void the_core_plans_what_the_manifests_declare(weivel_core *core) {
 
 static void the_core_keeps_what_was_declared(weivel_core *core) {
     weivel_handle plugin = register_text(core, "{\"importName\": \"kept\", \"capabilities\": {\"provides\": [\"menus\", \"tabs\"]},"
-                                               " \"permissions\": [\"clock\"]}");
+                                               " \"permissions\": [\"clock\"],"
+                                               " \"events\": {\"publishes\": [\"kept.saved\"]}}");
     weivel_ledger_row row = WEIVEL_INIT(weivel_ledger_row);
     static const char *const declared[] = {"menus", "tabs"};
     static const char *const permissions[] = {"clock"};
+    static const char *const published[] = {"kept.saved"};
     CHECK(weivel_ledger_entry(core, plugin, &row, NULL) == WEIVEL_STATUS_OK);
     check_text(row.import_name, "kept", "ledger import name");
     check_strings(row.capabilities_declared, declared, 2, "ledger capabilities");
     check_strings(row.permissions, permissions, 1, "ledger permissions");
+    check_strings(row.events.publishes, published, 1, "ledger events published");
+    CHECK(row.events.subscribes.count == 0);
     weivel_ledger_row_release(&row);
 }
 

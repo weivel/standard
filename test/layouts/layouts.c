@@ -216,6 +216,7 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_host_plan, storage);
     FIELD(weivel_standard_host_plan, action_service);
     FIELD(weivel_standard_host_plan, action_method);
+    FIELD(weivel_standard_host_plan, event_queue_capacity);
     SIZE(weivel_standard_host_plan);
     FIELD(weivel_standard_host_outcome, manifest);
     FIELD(weivel_standard_host_outcome, state);

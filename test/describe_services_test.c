@@ -456,7 +456,8 @@ static const expected_member PLAN_MEMBERS[] = {
     MEMBER(weivel_standard_host_plan, action_arguments, VALUE, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_plan, storage, STORAGE, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_plan, action_service, TEXT, NONE, NULL, NULL),
-    MEMBER(weivel_standard_host_plan, action_method, TEXT, NONE, NULL, NULL)};
+    MEMBER(weivel_standard_host_plan, action_method, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_plan, event_queue_capacity, U32, NONE, NULL, NULL)};
 static const expected_member LIBRARY_MEMBERS[] = {
     MEMBER(weivel_standard_host_library, binary, TEXT, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_library, declaration, TEXT, NONE, NULL, NULL)};
