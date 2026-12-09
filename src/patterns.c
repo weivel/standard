@@ -132,6 +132,13 @@ int weivel_standard_matches_capability_id(const char *text, size_t length) {
     return is_lowercase_words(text, length);
 }
 
+int weivel_standard_is_reserved_topic(const char *text, size_t length) {
+    static const char segment[] = "weivel";
+    size_t segment_length = sizeof segment - 1;
+    return length >= segment_length && memcmp(text, segment, segment_length) == 0 &&
+           (length == segment_length || text[segment_length] == '.');
+}
+
 int weivel_standard_matches_service_id(const char *text, size_t length) {
     return is_lowercase_words(text, length);
 }

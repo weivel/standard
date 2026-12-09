@@ -20,6 +20,13 @@ int weivel_standard_matches_import_name(const char *text, size_t length);
  */
 int weivel_standard_matches_capability_id(const char *text, size_t length);
 
+/**
+ * Whether a topic, already in the capability id grammar, has `weivel` as its first dotted segment, which the host keeps
+ * for its own topics: the `not` beside a topic's `pattern` in the schema, decided here once for the validator and the
+ * event bus.
+ */
+int weivel_standard_is_reserved_topic(const char *text, size_t length);
+
 /** A library declaration's `services[].id`: the capability id grammar, which the two share by rule. */
 int weivel_standard_matches_service_id(const char *text, size_t length);
 

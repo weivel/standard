@@ -868,8 +868,8 @@ static const refused_case REFUSED_CASES[] = {
     {REFUSED("implicit_overflow.h"), 3, "`PROBE_PAST`, numbered past 2^32 - 1, " GRAMMAR},
     {REFUSED("repeated_entry.h"), 4, "the entry `PROBE_FAST` repeats a name declared before it"},
     {REFUSED("blocking_release.h"), 13, "the release `release_answer` is tagged `@blocking`"},
-    {REFUSED("definition_input.h"), 12, "the parameter `counter` points at the definition `probe_counter` as an "
-                                        "input"},
+    {REFUSED("definition_input_mutable.h"), 12, "the parameter `counter` of type `probe_counter *` is not in "
+                                                "weivel's description grammar"},
     {REFUSED("described_definition_alone.h"), 3, "`definition` is a `const void *`: a definition described beside it "
                                                  "needs a member `definition_description` or `description`, and a "
                                                  "context is `void *context`"},
@@ -997,6 +997,30 @@ static void reads_a_definition_held_and_answered_and_an_operation_that_blocks(vo
     if (reach.definition_count == 2) {
         check_nullable(reach.definitions[0], "probe_counter", "reach", "definitions[0]");
         check_nullable(reach.definitions[1], "probe_remote", "reach", "definitions[1]");
+    }
+    describe_reach_release(&reach);
+    describe_model_release(&model);
+}
+
+/** A definition handed in is an input the provider borrows for the call, and the description nests its own. */
+static void reads_a_definition_handed_in(void) {
+    describe_model model;
+    describe_reach reach;
+    describe_refusal refusal;
+    const char *paths[] = {FIXTURE("handed_in.h")};
+    describe_names names = describe_names_of_the_standard();
+    static const expected_item use[] = {CONTEXT_PARAMETER,
+                                        {"counter", K(DEFINITION), K(INPUT), NO, "probe_counter", NULL, NULL}};
+    static const expected_operation operations[] = {OPERATION("use", STATUS, NULL, use)};
+    if (read_all(&model, paths, COUNT_OF(paths), &names) != DESCRIBE_DONE) {
+        CHECK(0);
+        return;
+    }
+    check_operations(&model, "probe_service", operations, COUNT_OF(operations));
+    CHECK(describe_reach_of(&model, "probe_service", &reach, &refusal) == DESCRIBE_DONE);
+    CHECK(reach.definition_count == 1);
+    if (reach.definition_count == 1) {
+        check_nullable(reach.definitions[0], "probe_counter", "reach", "definitions[0]");
     }
     describe_reach_release(&reach);
     describe_model_release(&model);
@@ -1184,6 +1208,7 @@ int main(void) {
     refuses_each_form_outside_the_grammar_at_its_line();
     refuses_a_reach_its_definition_cannot_release();
     reads_a_definition_held_and_answered_and_an_operation_that_blocks();
+    reads_a_definition_handed_in();
     reads_a_definition_both_scanned_and_described_elsewhere();
     refuses_a_struct_named_as_described_elsewhere();
     reads_a_definition_described_beside_it();

@@ -1,3 +1,4 @@
+#include "weivel/events.h"
 #include "weivel/host.h"
 #include "weivel/scope.h"
 #include "weivel/services.h"
@@ -24,4 +25,8 @@ const char *weivel_standard_service_scope(void) {
 
 const char *weivel_standard_service_host(void) {
     return WEIVEL_STANDARD_SERVICE_HOST;
+}
+
+const char *weivel_standard_service_events(void) {
+    return WEIVEL_STANDARD_SERVICE_EVENTS;
 }

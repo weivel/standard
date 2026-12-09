@@ -10,6 +10,7 @@
 #include "check.h"
 #include "weivel/description.h"
 #include "weivel/descriptions.h"
+#include "weivel/events.h"
 #include "weivel/host.h"
 #include "weivel/scope.h"
 #include "weivel/services.h"
@@ -456,7 +457,8 @@ static const expected_member PLAN_MEMBERS[] = {
     MEMBER(weivel_standard_host_plan, action_arguments, VALUE, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_plan, storage, STORAGE, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_plan, action_service, TEXT, NONE, NULL, NULL),
-    MEMBER(weivel_standard_host_plan, action_method, TEXT, NONE, NULL, NULL)};
+    MEMBER(weivel_standard_host_plan, action_method, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_plan, event_queue_capacity, U32, NONE, NULL, NULL)};
 static const expected_member LIBRARY_MEMBERS[] = {
     MEMBER(weivel_standard_host_library, binary, TEXT, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_library, declaration, TEXT, NONE, NULL, NULL)};
@@ -523,6 +525,47 @@ static const expected_description HOST = {"weivel_standard_host", HOST_TYPES,   
                                           HOST_ENUMS,             COUNT(HOST_ENUMS), HOST_OPERATIONS,
                                           COUNT(HOST_OPERATIONS), HOST_BLOCKING,   COUNT(HOST_BLOCKING)};
 
+static const expected_member EVENT_MEMBERS[] = {MEMBER(weivel_standard_event, size, U32, NONE, NULL, NULL),
+                                                MEMBER(weivel_standard_event, topic, TEXT, NONE, NULL, NULL),
+                                                MEMBER(weivel_standard_event, publisher, TEXT, NONE, NULL, NULL),
+                                                MEMBER(weivel_standard_event, payload, VALUE, NONE, NULL, NULL),
+                                                MEMBER(weivel_standard_event, dropped, U64, NONE, NULL, NULL)};
+static const expected_member LISTENER_MEMBERS[] = {
+    MEMBER(weivel_standard_event_listener, size, U32, NONE, NULL, NULL),
+    MEMBER(weivel_standard_event_listener, context, CONTEXT, NONE, NULL, NULL)};
+static const expected_type LISTENER_TYPES[] = {
+    TYPE(weivel_standard_event_listener, FIELD_END(weivel_standard_event_listener, hear), LISTENER_MEMBERS),
+    TYPE(weivel_standard_event, FIELD_END(weivel_standard_event, dropped), EVENT_MEMBERS)};
+static const expected_parameter LISTENER_HEAR[] = {
+    CONTEXT_PARAMETER, PARAMETER("event", POINTER, INPUT, STRUCT, "weivel_standard_event", NULL, NULL)};
+static const expected_operation LISTENER_OPERATIONS[] = {
+    OPERATION(weivel_standard_event_listener, hear, STATUS, LISTENER_HEAR)};
+static const expected_description LISTENER = {"weivel_standard_event_listener", LISTENER_TYPES,
+                                              COUNT(LISTENER_TYPES), NULL, 0, LISTENER_OPERATIONS,
+                                              COUNT(LISTENER_OPERATIONS), NULL, 0};
+
+static const expected_member EVENTS_MEMBERS[] = {MEMBER(weivel_standard_events, size, U32, NONE, NULL, NULL),
+                                                 MEMBER(weivel_standard_events, context, CONTEXT, NONE, NULL, NULL)};
+static const expected_type EVENTS_TYPES[] = {
+    TYPE(weivel_standard_events, FIELD_END(weivel_standard_events, release_refusal), EVENTS_MEMBERS), REFUSAL_TYPE};
+#define SUBSCRIPTION_HANDLE(role) \
+    PARAMETER("subscription", HANDLE, role, NONE, "weivel_standard_event_subscription", NULL, "release_subscription")
+static const expected_parameter EVENTS_PUBLISH[] = {
+    CONTEXT_PARAMETER, PARAMETER("topic", TEXT, INPUT, NONE, NULL, NULL, NULL),
+    PARAMETER("payload", POINTER, INPUT, VALUE, NULL, NULL, NULL), REFUSAL_PARAMETER};
+static const expected_parameter EVENTS_SUBSCRIBE[] = {
+    CONTEXT_PARAMETER, PARAMETER("topic", TEXT, INPUT, NONE, NULL, NULL, NULL),
+    PARAMETER("listener", DEFINITION, INPUT, NONE, "weivel_standard_event_listener", NULL, NULL),
+    SUBSCRIPTION_HANDLE(ANSWER), REFUSAL_PARAMETER};
+static const expected_parameter EVENTS_RELEASE_SUBSCRIPTION[] = {CONTEXT_PARAMETER, SUBSCRIPTION_HANDLE(INPUT)};
+static const expected_operation EVENTS_OPERATIONS[] = {
+    OPERATION(weivel_standard_events, publish, STATUS, EVENTS_PUBLISH),
+    OPERATION(weivel_standard_events, subscribe, STATUS, EVENTS_SUBSCRIBE),
+    OPERATION(weivel_standard_events, release_subscription, NOTHING, EVENTS_RELEASE_SUBSCRIPTION),
+    OPERATION(weivel_standard_events, release_refusal, NOTHING, RELEASE_REFUSAL)};
+static const expected_description EVENTS = {"weivel_standard_events", EVENTS_TYPES, COUNT(EVENTS_TYPES), NULL, 0,
+                                             EVENTS_OPERATIONS, COUNT(EVENTS_OPERATIONS), NULL, 0};
+
 static const weivel_standard_scopes SCOPES_DEFINITION = {.size = (uint32_t)sizeof(weivel_standard_scopes)};
 static const weivel_standard_host HOST_DEFINITION = {.size = (uint32_t)sizeof(weivel_standard_host)};
 
@@ -577,6 +620,19 @@ static void describes_scopes(void) {
     CHECK(weivel_standard_description_answers(scopes, &SCOPES_DEFINITION, NULL) == WEIVEL_STATUS_OK);
 }
 
+/** The events' description is the standard's own, and nests the listener a plugin hands `subscribe`. */
+static void describes_the_events(void) {
+    const weivel_standard_description *events = weivel_standard_events_description();
+    if (!walk(events, &EVENTS)) {
+        return;
+    }
+    CHECK(events->answered_by == NULL);
+    CHECK(events->definition_count == 1);
+    if (events->definition_count == 1) {
+        describes_without_nesting(events->definitions[0], &LISTENER);
+    }
+}
+
 static void describes_the_host(void) {
     const weivel_standard_description *host = services_test_host_description();
     describes_without_nesting(host, &HOST);
@@ -590,6 +646,7 @@ int main(void) {
     describes_nested_only(weivel_standard_paths_description(), &PATHS);
     describes_nested_only(weivel_standard_log_description(), &LOG);
     describes_scopes();
+    describes_the_events();
     describes_the_host();
     return check_summary("describe_services_test");
 }

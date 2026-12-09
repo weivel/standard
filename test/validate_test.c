@@ -386,6 +386,30 @@ static void a_refusal_says_what_and_how_to_fix_it(void) {
     weivel_standard_validation_release(&wrong.validation);
 }
 
+/** A topic outside the grammar and one under the reserved `weivel` are refused for different reasons. */
+static void a_topic_is_refused_for_its_own_reason(void) {
+    first_refusal grammar = validate_with_list("{'importName': 'a', 'api': 2, 'language': 'c', 'events': "
+                                               "{'publishes': ['Forebay.Notice']}}",
+                                               NULL);
+    first_refusal reserved = validate_with_list("{'importName': 'a', 'api': 2, 'language': 'c', 'events': "
+                                                "{'subscribes': ['weivel.started']}}",
+                                                NULL);
+    check_text(grammar.validation.refusal.detail, "events.publishes[0] \"Forebay.Notice\" is not a topic",
+               "topic grammar detail");
+    check_text(grammar.validation.refusal.fix,
+               "name a topic in lowercase words joined by single hyphens or dots, its first segment naming who "
+               "defined it, for example \"forebay.notice\"",
+               "topic grammar fix");
+    check_text(reserved.validation.refusal.detail,
+               "events.subscribes[0] \"weivel.started\" is under weivel, which the host reserves for its own topics",
+               "reserved topic detail");
+    check_text(reserved.validation.refusal.fix,
+               "name the topic under the segment of whoever defines it, for example \"forebay.notice\"",
+               "reserved topic fix");
+    weivel_standard_validation_release(&grammar.validation);
+    weivel_standard_validation_release(&reserved.validation);
+}
+
 static void malformed_json_is_refused_with_its_place(void) {
     first_refusal answer = validate_with_list("{'importName': ", NULL);
     CHECK(answer.status == WEIVEL_STATUS_REFUSED);
@@ -549,6 +573,7 @@ int main(void) {
     the_wording_vectors_say_what_they_meant();
     an_empty_well_known_list_names_none();
     a_refusal_says_what_and_how_to_fix_it();
+    a_topic_is_refused_for_its_own_reason();
     malformed_json_is_refused_with_its_place();
     the_length_bounds_the_text();
     a_release_leaves_the_validation_reusable();

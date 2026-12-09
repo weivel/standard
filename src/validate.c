@@ -58,6 +58,10 @@ static const char *const REPOSITORY_ID_FIX =
 static const char *const SERVICE_FIX =
     "write the service as its id, for example \"store:read\", or as an object carrying \"id\"";
 static const char *const DUPLICATE_FIX = "remove the duplicate entry";
+static const char *const EVENTS_FIX =
+    "write events as an object, for example {\"publishes\": [\"forebay.notice\"], \"subscribes\": [\"clock.tick\"]}";
+static const char *const RESERVED_TOPIC_FIX =
+    "name the topic under the segment of whoever defines it, for example \"forebay.notice\"";
 
 static const pattern_rule IMPORT_NAME_PATTERN = {weivel_standard_matches_import_name, "is not a valid import name",
                                                  NULL};
@@ -70,6 +74,10 @@ static const pattern_rule CAPABILITY_ID_PATTERN = {
     weivel_standard_matches_capability_id, "is not a capability id",
     "use lowercase words joined by single hyphens or dots for a capability id, for example \"screens\" or "
     "\"store.cache\""};
+static const pattern_rule TOPIC_PATTERN = {
+    weivel_standard_matches_capability_id, "is not a topic",
+    "name a topic in lowercase words joined by single hyphens or dots, its first segment naming who defined it, for "
+    "example \"forebay.notice\""};
 static const pattern_rule OWNER_AND_NAME_PATTERN = {
     weivel_standard_matches_owner_and_name, "is not owner/name",
     "write the dependency name as owner/name, for example \"vendor/runtime\"; a dependency carries an id or a name, "
@@ -366,6 +374,62 @@ static void check_capabilities(validating *state, const weivel_json_value *root)
     }
     check_string_list(state, weivel_json_object_get(value, "provides"), &provides, 1, &CAPABILITY_ID_PATTERN);
     check_string_list(state, weivel_json_object_get(value, "consumes"), &consumes, 1, &CAPABILITY_ID_PATTERN);
+}
+
+static void check_reserved_topic(validating *state, const weivel_json_value *value, const field_path *path) {
+    const char *text = weivel_json_as_string(value);
+    char *path_text;
+    if (!weivel_standard_is_reserved_topic(text, weivel_json_string_length(value))) {
+        return;
+    }
+    path_text = claim_path(state, path);
+    if (path_text == NULL) {
+        return;
+    }
+    record(state, path_text, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE,
+           weivel_standard_format_text("%s \"%s\" is under weivel, which the host reserves for its own topics",
+                                       weivel_standard_subject_of(path_text), text),
+           weivel_standard_format_text("%s", RESERVED_TOPIC_FIX));
+}
+
+/** A topic in the capability id's grammar, then outside the reserved segment, each refused for its own reason. */
+static void check_topic(validating *state, const weivel_json_value *value, const field_path *path) {
+    const char *text;
+    if (!check_string(state, value, path, NULL)) {
+        return;
+    }
+    text = weivel_json_as_string(value);
+    if (!TOPIC_PATTERN.matches(text, weivel_json_string_length(value))) {
+        check_pattern(state, value, path, &TOPIC_PATTERN, NULL);
+        return;
+    }
+    check_reserved_topic(state, value, path);
+}
+
+static void check_topic_list(validating *state, const weivel_json_value *value, const field_path *path) {
+    size_t length;
+    size_t at;
+    if (value == NULL || !check_type(state, value, path, WEIVEL_JSON_ARRAY, "an array", NULL)) {
+        return;
+    }
+    length = weivel_json_array_length(value);
+    for (at = 0; at < length; at++) {
+        field_path item = {path, NULL, at};
+        check_topic(state, weivel_json_array_at(value, at), &item);
+    }
+    check_unique_items(state, value, path);
+}
+
+static void check_events(validating *state, const weivel_json_value *root) {
+    const weivel_json_value *value = weivel_json_object_get(root, "events");
+    field_path path = {NULL, "events", 0};
+    field_path publishes = {&path, "publishes", 0};
+    field_path subscribes = {&path, "subscribes", 0};
+    if (value == NULL || !check_type(state, value, &path, WEIVEL_JSON_OBJECT, "an object", EVENTS_FIX)) {
+        return;
+    }
+    check_topic_list(state, weivel_json_object_get(value, "publishes"), &publishes);
+    check_topic_list(state, weivel_json_object_get(value, "subscribes"), &subscribes);
 }
 
 /** The service an entry names, in either form; NULL when the entry carries no id as a string. */
@@ -678,6 +742,7 @@ static void check_document(validating *state, const weivel_json_value *root) {
     check_capabilities(state, root);
     check_services(state, root);
     check_string_list(state, weivel_json_object_get(root, "permissions"), &permissions, 1, NULL);
+    check_events(state, root);
     check_dependencies(state, root);
     check_entry_once_capabilities_are_provided(state, root);
 }
