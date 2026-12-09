@@ -389,22 +389,22 @@ static void a_refusal_says_what_and_how_to_fix_it(void) {
 /** A topic outside the grammar and one under the reserved `weivel` are refused for different reasons. */
 static void a_topic_is_refused_for_its_own_reason(void) {
     first_refusal grammar = validate_with_list("{'importName': 'a', 'api': 2, 'language': 'c', 'events': "
-                                               "{'publishes': ['Forebay.Notice']}}",
+                                               "{'publishes': ['Notes.Saved']}}",
                                                NULL);
     first_refusal reserved = validate_with_list("{'importName': 'a', 'api': 2, 'language': 'c', 'events': "
                                                 "{'subscribes': ['weivel.started']}}",
                                                 NULL);
-    check_text(grammar.validation.refusal.detail, "events.publishes[0] \"Forebay.Notice\" is not a topic",
+    check_text(grammar.validation.refusal.detail, "events.publishes[0] \"Notes.Saved\" is not a topic",
                "topic grammar detail");
     check_text(grammar.validation.refusal.fix,
                "name a topic in lowercase words joined by single hyphens or dots, its first segment naming who "
-               "defined it, for example \"forebay.notice\"",
+               "defined it, for example \"notes.saved\"",
                "topic grammar fix");
     check_text(reserved.validation.refusal.detail,
                "events.subscribes[0] \"weivel.started\" is under weivel, which the host reserves for its own topics",
                "reserved topic detail");
     check_text(reserved.validation.refusal.fix,
-               "name the topic under the segment of whoever defines it, for example \"forebay.notice\"",
+               "name the topic under the segment of whoever defines it, for example \"notes.saved\"",
                "reserved topic fix");
     weivel_standard_validation_release(&grammar.validation);
     weivel_standard_validation_release(&reserved.validation);
