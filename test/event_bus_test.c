@@ -1,144 +1,15 @@
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "check.h"
 #include "weivel/event_bus.h"
 #include "weivel/events.h"
 
-#include <stdlib.h>
+#include "test_threads.h"
 
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
-#include <pthread.h>
-#include <time.h>
-#endif
+#include <stdlib.h>
 
 #define MOST_HEARD 16
 /** A chain one node deeper below its root than a tree may nest, when read from its first node. */
 #define DEEPEST (WEIVEL_STANDARD_VALUE_DEPTH_LIMIT + 2)
 #define REFUSAL_FIRST_SHAPE (offsetof(weivel_standard_service_refusal, storage) + sizeof(void *))
-
-/** A guarded flag, so a test's threads read what another wrote. */
-typedef struct guarded_flag {
-#if defined(_WIN32)
-    SRWLOCK lock;
-#else
-    pthread_mutex_t lock;
-#endif
-    int value;
-} guarded_flag;
-
-static void flag_initialise(guarded_flag *flag) {
-#if defined(_WIN32)
-    InitializeSRWLock(&flag->lock);
-#else
-    pthread_mutex_init(&flag->lock, NULL);
-#endif
-    flag->value = 0;
-}
-
-static void flag_set(guarded_flag *flag) {
-#if defined(_WIN32)
-    AcquireSRWLockExclusive(&flag->lock);
-    flag->value = 1;
-    ReleaseSRWLockExclusive(&flag->lock);
-#else
-    pthread_mutex_lock(&flag->lock);
-    flag->value = 1;
-    pthread_mutex_unlock(&flag->lock);
-#endif
-}
-
-static int flag_read(guarded_flag *flag) {
-    int value;
-#if defined(_WIN32)
-    AcquireSRWLockExclusive(&flag->lock);
-    value = flag->value;
-    ReleaseSRWLockExclusive(&flag->lock);
-#else
-    pthread_mutex_lock(&flag->lock);
-    value = flag->value;
-    pthread_mutex_unlock(&flag->lock);
-#endif
-    return value;
-}
-
-static void flag_destroy(guarded_flag *flag) {
-#if defined(_WIN32)
-    (void)flag;
-#else
-    pthread_mutex_destroy(&flag->lock);
-#endif
-}
-
-static void sleep_milliseconds(unsigned milliseconds) {
-#if defined(_WIN32)
-    Sleep(milliseconds);
-#else
-    struct timespec pause = {(time_t)(milliseconds / 1000), (long)(milliseconds % 1000) * 1000000L};
-    nanosleep(&pause, NULL);
-#endif
-}
-
-/** Waits for a flag another thread sets, failing the test after ten seconds rather than hanging it. */
-static int wait_for(guarded_flag *flag) {
-    unsigned waited;
-    for (waited = 0; waited < 10000; waited++) {
-        if (flag_read(flag)) {
-            return 1;
-        }
-        sleep_milliseconds(1);
-    }
-    CHECK(!"a flag another thread should set was never set");
-    return 0;
-}
-
-typedef void (*thread_body)(void *argument);
-
-typedef struct started_thread {
-    thread_body body;
-    void *argument;
-#if defined(_WIN32)
-    HANDLE handle;
-#else
-    pthread_t handle;
-#endif
-} started_thread;
-
-#if defined(_WIN32)
-static DWORD WINAPI run_thread(LPVOID started) {
-    ((started_thread *)started)->body(((started_thread *)started)->argument);
-    return 0;
-}
-#else
-static void *run_thread(void *started) {
-    ((started_thread *)started)->body(((started_thread *)started)->argument);
-    return NULL;
-}
-#endif
-
-static void thread_start(started_thread *thread, thread_body body, void *argument) {
-    thread->body = body;
-    thread->argument = argument;
-#if defined(_WIN32)
-    thread->handle = CreateThread(NULL, 0, run_thread, thread, 0, NULL);
-    CHECK(thread->handle != NULL);
-#else
-    CHECK(pthread_create(&thread->handle, NULL, run_thread, thread) == 0);
-#endif
-}
-
-static void thread_join(started_thread *thread) {
-#if defined(_WIN32)
-    WaitForSingleObject(thread->handle, INFINITE);
-    CloseHandle(thread->handle);
-#else
-    pthread_join(thread->handle, NULL);
-#endif
-}
 
 /** One event a listener heard, its texts copied, its payload read as the number every test publishes. */
 typedef struct heard_event {
@@ -250,6 +121,10 @@ static weivel_standard_value number_value(double number) {
 static weivel_status publish_number(const weivel_standard_events *events, const char *topic, double number) {
     weivel_standard_value value = number_value(number);
     return events->publish(events->context, topic, &value, NULL);
+}
+
+static weivel_status publish_value(const weivel_standard_events *events, const weivel_standard_value *value) {
+    return events->publish(events->context, "speaker.said", value, NULL);
 }
 
 static weivel_standard_event_subscription *subscribe(const weivel_standard_events *events, const char *topic,
@@ -401,6 +276,218 @@ static void wakes_the_program_when_a_queue_stops_being_empty(void) {
     recorder_destroy(&listening);
 }
 
+static void publish_three_on_hearing_one(recorder *listening, const weivel_standard_event *event) {
+    if (event->payload.number == 1) {
+        CHECK(publish_number(listening->events, "speaker.said", 3) == WEIVEL_STATUS_OK);
+    }
+}
+
+/** An event a listener queues behind events still waiting finds no empty queue to wake on, so delivery wakes for it. */
+static void a_delivery_leaving_events_queued_wakes_the_program_again(void) {
+    weivel_standard_event_bus_options options = WEIVEL_INIT(weivel_standard_event_bus_options);
+    weivel_standard_event_bus *bus = NULL;
+    const weivel_standard_events *speaker;
+    recorder listening;
+    int woken = 0;
+    options.wake = wake;
+    options.wake_context = &woken;
+    CHECK(weivel_standard_event_bus_create(&options, &bus) == WEIVEL_STATUS_OK);
+    speaker = open_plugin(bus, "speaker", SAID, SAID);
+    recorder_initialise(&listening);
+    subscribe(speaker, "speaker.said", &listening);
+    listening.after = publish_three_on_hearing_one;
+    publish_number(speaker, "speaker.said", 1);
+    publish_number(speaker, "speaker.said", 2);
+    CHECK(woken == 1);
+    weivel_standard_event_bus_deliver(bus);
+    CHECK(listening.count == 2);
+    CHECK(woken == 2);
+    weivel_standard_event_bus_deliver(bus);
+    CHECK(listening.count == 3);
+    check_heard(&listening, 2, 3, 0);
+    CHECK(woken == 2);
+    weivel_standard_event_bus_destroy(bus);
+    recorder_destroy(&listening);
+}
+
+static void a_release_through_another_plugin_is_ignored(void) {
+    weivel_standard_event_bus *bus = bus_holding(0);
+    const weivel_standard_events *speaker = open_plugin(bus, "speaker", SAID, NONE);
+    const weivel_standard_events *hearer = open_plugin(bus, "hearer", NONE, SAID);
+    const weivel_standard_events *stranger = open_plugin(bus, "stranger", NONE, SAID);
+    recorder listening;
+    recorder_initialise(&listening);
+    subscribe(hearer, "speaker.said", &listening);
+    stranger->release_subscription(stranger->context, listening.subscription);
+    publish_number(speaker, "speaker.said", 1);
+    weivel_standard_event_bus_deliver(bus);
+    CHECK(listening.count == 1);
+    weivel_standard_event_bus_destroy(bus);
+    recorder_destroy(&listening);
+}
+
+typedef struct two_buses {
+    weivel_standard_event_bus *other;
+    const weivel_standard_events *other_speaker;
+    weivel_status status;
+} two_buses;
+
+static weivel_status deliver_the_other_bus(void *context, const weivel_standard_event *event) {
+    two_buses *buses = context;
+    (void)event;
+    buses->status = weivel_standard_event_bus_deliver(buses->other);
+    return WEIVEL_STATUS_OK;
+}
+
+/** The guard against delivering from inside a listener is the bus's own: a listener of one may deliver another. */
+static void a_listener_of_one_bus_may_deliver_another(void) {
+    weivel_standard_event_bus *bus = bus_holding(0);
+    two_buses buses;
+    const weivel_standard_events *speaker = open_plugin(bus, "speaker", SAID, SAID);
+    weivel_standard_event_listener listener = WEIVEL_INIT(weivel_standard_event_listener);
+    weivel_standard_event_subscription *subscription = NULL;
+    recorder listening;
+    recorder_initialise(&listening);
+    buses.other = bus_holding(0);
+    buses.other_speaker = open_plugin(buses.other, "other", SAID, SAID);
+    buses.status = WEIVEL_STATUS_MALFORMED;
+    subscribe(buses.other_speaker, "speaker.said", &listening);
+    listener.context = &buses;
+    listener.hear = deliver_the_other_bus;
+    CHECK(speaker->subscribe(speaker->context, "speaker.said", &listener, &subscription, NULL) == WEIVEL_STATUS_OK);
+    publish_number(buses.other_speaker, "speaker.said", 4);
+    publish_number(speaker, "speaker.said", 1);
+    weivel_standard_event_bus_deliver(bus);
+    CHECK(buses.status == WEIVEL_STATUS_OK);
+    CHECK(listening.count == 1);
+    weivel_standard_event_bus_destroy(buses.other);
+    weivel_standard_event_bus_destroy(bus);
+    recorder_destroy(&listening);
+}
+
+/** A list of `count` lists, each holding the same two-item array one level down: a shared subtree value.h forbids. */
+static weivel_standard_value *shared_levels(size_t levels) {
+    weivel_standard_value *arrays = calloc(levels + 1, 2 * sizeof *arrays);
+    size_t level;
+    arrays[0] = number_value(1);
+    arrays[1] = number_value(2);
+    for (level = 1; level <= levels; level++) {
+        size_t at;
+        for (at = 0; at < 2; at++) {
+            weivel_standard_value *node = &arrays[2 * level + at];
+            node->kind = WEIVEL_STANDARD_VALUE_LIST;
+            node->items = &arrays[2 * (level - 1)];
+            node->count = 2;
+        }
+    }
+    return arrays;
+}
+
+static void refuses_a_payload_past_its_budget(void) {
+    weivel_standard_event_bus *bus = bus_holding(0);
+    const weivel_standard_events *speaker = open_plugin(bus, "speaker", SAID, NONE);
+    weivel_standard_value *arrays = shared_levels(22);
+    weivel_standard_value *many = calloc(WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT, sizeof *many);
+    weivel_standard_value list;
+    weivel_standard_value text;
+    char *long_text = malloc(WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT + 1);
+    size_t at;
+    CHECK(publish_value(speaker, &arrays[2 * 22]) == WEIVEL_STATUS_MALFORMED);
+    for (at = 0; at < WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT; at++) {
+        many[at] = number_value((double)at);
+    }
+    memset(&list, 0, sizeof list);
+    list.kind = WEIVEL_STANDARD_VALUE_LIST;
+    list.items = many;
+    list.count = WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT - 1;
+    CHECK(publish_value(speaker, &list) == WEIVEL_STATUS_OK);
+    list.count = WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT;
+    CHECK(publish_value(speaker, &list) == WEIVEL_STATUS_MALFORMED);
+    memset(long_text, 'a', WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT);
+    long_text[WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT] = '\0';
+    memset(&text, 0, sizeof text);
+    text.kind = WEIVEL_STANDARD_VALUE_TEXT;
+    text.text = long_text;
+    text.length = WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT;
+    CHECK(publish_value(speaker, &text) == WEIVEL_STATUS_MALFORMED);
+    text.length = 1024;
+    CHECK(publish_value(speaker, &text) == WEIVEL_STATUS_OK);
+    free(long_text);
+    free(many);
+    free(arrays);
+    weivel_standard_event_bus_destroy(bus);
+}
+
+static weivel_status open_declaring(weivel_standard_event_bus *bus, const char *publishes, const char *subscribes) {
+    const char *published[1];
+    const char *subscribed[1];
+    weivel_event_declarations declarations;
+    const weivel_standard_events *events = NULL;
+    published[0] = publishes;
+    subscribed[0] = subscribes;
+    declarations.publishes.items = published;
+    declarations.publishes.count = publishes == NULL ? 0 : 1;
+    declarations.subscribes.items = subscribed;
+    declarations.subscribes.count = subscribes == NULL ? 0 : 1;
+    return weivel_standard_event_bus_open(bus, "plugin", &declarations, &events);
+}
+
+/** The bus holds the manifest's topic rules itself, so a program that skipped validation opens no reserved topic. */
+static void refuses_to_open_a_topic_the_manifest_could_not_declare(void) {
+    weivel_standard_event_bus *bus = bus_holding(0);
+    CHECK(open_declaring(bus, "weivel", NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, "weivel.started", NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, NULL, "weivel.plugin.stopped") == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, "Forebay.Notice", NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, NULL, "forebay notice") == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, NULL, "") == WEIVEL_STATUS_MALFORMED);
+    CHECK(open_declaring(bus, "weivel-x.started", "weivels") == WEIVEL_STATUS_OK);
+    weivel_standard_event_bus_destroy(bus);
+}
+
+static void bounds_the_queue_capacity(void) {
+    weivel_standard_event_bus_options options = WEIVEL_INIT(weivel_standard_event_bus_options);
+    weivel_standard_event_bus *bus = NULL;
+    options.queue_capacity = WEIVEL_STANDARD_EVENT_QUEUE_CAPACITY_LIMIT + 1;
+    CHECK(weivel_standard_event_bus_create(&options, &bus) == WEIVEL_STATUS_MALFORMED);
+    CHECK(bus == NULL);
+    options.queue_capacity = WEIVEL_STANDARD_EVENT_QUEUE_CAPACITY_LIMIT;
+    CHECK(weivel_standard_event_bus_create(&options, &bus) == WEIVEL_STATUS_OK);
+    weivel_standard_event_bus_destroy(bus);
+}
+
+static void forget_from_inside(recorder *listening, const weivel_standard_event *event) {
+    (void)event;
+    listening->nested_status = weivel_standard_event_bus_forget(listening->bus, listening->events);
+}
+
+/** Forgetting closes what is open, frees what is left, and is refused for a definition the bus no longer knows. */
+static void forgets_a_plugins_events(void) {
+    weivel_standard_event_bus *bus = bus_holding(0);
+    const weivel_standard_events *speaker = open_plugin(bus, "speaker", SAID, NONE);
+    const weivel_standard_events *hearer = open_plugin(bus, "hearer", NONE, SAID);
+    recorder listening;
+    recorder_initialise(&listening);
+    subscribe(hearer, "speaker.said", &listening);
+    listening.bus = bus;
+    listening.after = forget_from_inside;
+    publish_number(speaker, "speaker.said", 1);
+    weivel_standard_event_bus_deliver(bus);
+    CHECK(listening.nested_status == WEIVEL_STATUS_MALFORMED);
+    CHECK(weivel_standard_event_bus_forget(bus, hearer) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_event_bus_forget(bus, hearer) == WEIVEL_STATUS_MALFORMED);
+    CHECK(weivel_standard_event_bus_close(bus, hearer) == WEIVEL_STATUS_MALFORMED);
+    CHECK(publish_number(speaker, "speaker.said", 2) == WEIVEL_STATUS_OK);
+    weivel_standard_event_bus_deliver(bus);
+    CHECK(listening.count == 1);
+    CHECK(weivel_standard_event_bus_close(bus, speaker) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_event_bus_forget(bus, speaker) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_event_bus_forget(NULL, speaker) == WEIVEL_STATUS_MALFORMED);
+    CHECK(weivel_standard_event_bus_forget(bus, NULL) == WEIVEL_STATUS_MALFORMED);
+    weivel_standard_event_bus_destroy(bus);
+    recorder_destroy(&listening);
+}
+
 static void a_released_subscription_hears_nothing_more(void) {
     weivel_standard_event_bus *bus = bus_holding(0);
     const weivel_standard_events *speaker = open_plugin(bus, "speaker", SAID, SAID);
@@ -469,8 +556,9 @@ static void a_release_from_another_thread_waits_for_hear_to_return(void) {
     listening.after = linger_in_hear;
     publish_number(speaker, "speaker.said", 1);
     publish_number(speaker, "speaker.said", 2);
-    thread_start(&deliverer, deliver_on_this_thread, bus);
-    if (wait_for(&listening.entered)) {
+    CHECK(thread_start(&deliverer, deliver_on_this_thread, bus));
+    CHECK(wait_for(&listening.entered));
+    if (flag_read(&listening.entered)) {
         speaker->release_subscription(speaker->context, listening.subscription);
         CHECK(flag_read(&listening.left) == 1);
     }
@@ -636,10 +724,6 @@ static void deliver_from_inside(recorder *listening, const weivel_standard_event
     listening->nested_status = weivel_standard_event_bus_deliver(listening->bus);
 }
 
-static weivel_status publish_value(const weivel_standard_events *events, const weivel_standard_value *value) {
-    return events->publish(events->context, "speaker.said", value, NULL);
-}
-
 static void refuses_a_malformed_call(void) {
     weivel_standard_event_bus *bus = bus_holding(0);
     weivel_standard_event_bus *other = bus_holding(0);
@@ -744,6 +828,13 @@ int main(void) {
     drops_the_oldest_of_a_full_queue_and_counts_it_once();
     wakes_the_program_when_a_queue_stops_being_empty();
     a_released_subscription_hears_nothing_more();
+    a_delivery_leaving_events_queued_wakes_the_program_again();
+    a_release_through_another_plugin_is_ignored();
+    a_listener_of_one_bus_may_deliver_another();
+    refuses_a_payload_past_its_budget();
+    refuses_to_open_a_topic_the_manifest_could_not_declare();
+    bounds_the_queue_capacity();
+    forgets_a_plugins_events();
     a_listener_releasing_itself_hears_nothing_after_hear_returns();
     a_release_from_another_thread_waits_for_hear_to_return();
     closing_ends_subscriptions_and_refuses_what_follows();

@@ -62,7 +62,6 @@ static const char *const EVENTS_FIX =
     "write events as an object, for example {\"publishes\": [\"forebay.notice\"], \"subscribes\": [\"clock.tick\"]}";
 static const char *const RESERVED_TOPIC_FIX =
     "name the topic under the segment of whoever defines it, for example \"forebay.notice\"";
-static const char RESERVED_TOPIC_SEGMENT[] = "weivel";
 
 static const pattern_rule IMPORT_NAME_PATTERN = {weivel_standard_matches_import_name, "is not a valid import name",
                                                  NULL};
@@ -377,17 +376,10 @@ static void check_capabilities(validating *state, const weivel_json_value *root)
     check_string_list(state, weivel_json_object_get(value, "consumes"), &consumes, 1, &CAPABILITY_ID_PATTERN);
 }
 
-/** Whether a topic's first dotted segment is `weivel`, which the host keeps for topics of its own. */
-static int is_reserved_topic(const char *text, size_t length) {
-    size_t segment = sizeof RESERVED_TOPIC_SEGMENT - 1;
-    return length >= segment && memcmp(text, RESERVED_TOPIC_SEGMENT, segment) == 0 &&
-           (length == segment || text[segment] == '.');
-}
-
 static void check_reserved_topic(validating *state, const weivel_json_value *value, const field_path *path) {
     const char *text = weivel_json_as_string(value);
     char *path_text;
-    if (!is_reserved_topic(text, weivel_json_string_length(value))) {
+    if (!weivel_standard_is_reserved_topic(text, weivel_json_string_length(value))) {
         return;
     }
     path_text = claim_path(state, path);
@@ -395,8 +387,8 @@ static void check_reserved_topic(validating *state, const weivel_json_value *val
         return;
     }
     record(state, path_text, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE,
-           weivel_standard_format_text("%s \"%s\" is under %s, which the host reserves for its own topics",
-                                       weivel_standard_subject_of(path_text), text, RESERVED_TOPIC_SEGMENT),
+           weivel_standard_format_text("%s \"%s\" is under weivel, which the host reserves for its own topics",
+                                       weivel_standard_subject_of(path_text), text),
            weivel_standard_format_text("%s", RESERVED_TOPIC_FIX));
 }
 

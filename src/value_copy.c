@@ -6,11 +6,16 @@
 #include <stdint.h>
 #include <string.h>
 
-/** Lays the copy out in one allocation; with no `base` it only measures, so one walk both sizes and fills. */
+/**
+ * Lays the copy out in one allocation; with no `base` it only measures, so one walk both sizes and fills. `capacity` is
+ * what the walk may take: the budget's bytes while measuring, the measured size while filling.
+ */
 typedef struct value_arena {
     unsigned char *base;
     size_t used;
-    int overflowed;
+    size_t capacity;
+    size_t nodes;
+    size_t node_limit;
 } value_arena;
 
 typedef union widest_field {
@@ -19,30 +24,35 @@ typedef union widest_field {
     uint64_t integer;
 } widest_field;
 
-static void *take(value_arena *arena, size_t bytes) {
+/** Takes `bytes` at the next aligned place; 0 when they do not fit what the walk may take. */
+static int take(value_arena *arena, size_t bytes, void **taken) {
     size_t alignment = sizeof(widest_field);
-    size_t start = (arena->used + alignment - 1) / alignment * alignment;
-    void *taken;
-    if (start < arena->used || bytes > SIZE_MAX - start) {
-        arena->overflowed = 1;
-        return NULL;
+    size_t start;
+    *taken = NULL;
+    if (arena->used > arena->capacity) {
+        return 0;
     }
-    taken = arena->base == NULL ? NULL : arena->base + start;
+    start = (arena->used + alignment - 1) / alignment * alignment;
+    if (start > arena->capacity || bytes > arena->capacity - start) {
+        return 0;
+    }
+    if (arena->base != NULL) {
+        *taken = arena->base + start;
+    }
     arena->used = start + bytes;
-    return taken;
+    return 1;
 }
 
 static weivel_status keep_text(value_arena *arena, const char *text, size_t length, const char **kept) {
-    char *copy;
-    if (text == NULL || length == SIZE_MAX) {
+    void *taken;
+    if (text == NULL || length == SIZE_MAX || !take(arena, length + 1, &taken)) {
         return WEIVEL_STATUS_MALFORMED;
     }
-    copy = take(arena, length + 1);
-    if (copy != NULL) {
-        memcpy(copy, text, length);
-        copy[length] = '\0';
+    if (taken != NULL) {
+        memcpy(taken, text, length);
+        ((char *)taken)[length] = '\0';
     }
-    *kept = copy;
+    *kept = taken;
     return WEIVEL_STATUS_OK;
 }
 
@@ -55,12 +65,14 @@ static weivel_status walk(value_arena *arena, const weivel_standard_value *from,
 
 static weivel_status walk_items(value_arena *arena, const weivel_standard_value *from, weivel_standard_value *made,
                                 size_t depth) {
-    weivel_standard_value *items;
+    weivel_standard_value *items = NULL;
+    void *taken = NULL;
     size_t at;
-    if (!counts_an_array(from->items, from->count, sizeof *items)) {
+    if (!counts_an_array(from->items, from->count, sizeof *items) ||
+        (from->count > 0 && !take(arena, from->count * sizeof *items, &taken))) {
         return WEIVEL_STATUS_MALFORMED;
     }
-    items = from->count == 0 ? NULL : take(arena, from->count * sizeof *items);
+    items = taken;
     for (at = 0; at < from->count; at++) {
         weivel_status status = walk(arena, &from->items[at], items == NULL ? NULL : &items[at], depth + 1);
         if (status != WEIVEL_STATUS_OK) {
@@ -90,12 +102,14 @@ static weivel_status walk_entry(value_arena *arena, const weivel_standard_entry 
 
 static weivel_status walk_entries(value_arena *arena, const weivel_standard_value *from, weivel_standard_value *made,
                                   size_t depth) {
-    weivel_standard_entry *entries;
+    weivel_standard_entry *entries = NULL;
+    void *taken = NULL;
     size_t at;
-    if (!counts_an_array(from->entries, from->count, sizeof *entries)) {
+    if (!counts_an_array(from->entries, from->count, sizeof *entries) ||
+        (from->count > 0 && !take(arena, from->count * sizeof *entries, &taken))) {
         return WEIVEL_STATUS_MALFORMED;
     }
-    entries = from->count == 0 ? NULL : take(arena, from->count * sizeof *entries);
+    entries = taken;
     for (at = 0; at < from->count; at++) {
         weivel_status status = walk_entry(arena, &from->entries[at], entries == NULL ? NULL : &entries[at], depth);
         if (status != WEIVEL_STATUS_OK) {
@@ -128,9 +142,10 @@ static weivel_status walk(value_arena *arena, const weivel_standard_value *from,
                           size_t depth) {
     weivel_standard_value made;
     weivel_status status;
-    if (depth > WEIVEL_STANDARD_VALUE_DEPTH_LIMIT) {
+    if (depth > WEIVEL_STANDARD_VALUE_DEPTH_LIMIT || arena->nodes >= arena->node_limit) {
         return WEIVEL_STATUS_MALFORMED;
     }
+    arena->nodes++;
     memset(&made, 0, sizeof made);
     made.kind = from->kind;
     if (from->kind == WEIVEL_STANDARD_VALUE_TEXT) {
@@ -149,23 +164,30 @@ static weivel_status walk(value_arena *arena, const weivel_standard_value *from,
     return status;
 }
 
-weivel_status weivel_standard_value_copy(const weivel_standard_value *source, weivel_standard_value *copy,
+weivel_status weivel_standard_value_copy(const weivel_standard_value *source,
+                                         const weivel_standard_value_budget *budget, weivel_standard_value *copy,
                                          void **storage) {
-    value_arena measuring = {NULL, 0, 0};
-    value_arena filling = {NULL, 0, 0};
-    weivel_status status = walk(&measuring, source, NULL, 0);
+    value_arena measuring = {NULL, 0, 0, 0, 0};
+    value_arena filling = {NULL, 0, 0, 0, 0};
+    weivel_status status;
+    measuring.capacity = budget->bytes;
+    measuring.node_limit = budget->nodes;
     *storage = NULL;
+    status = walk(&measuring, source, NULL, 0);
     if (status != WEIVEL_STATUS_OK) {
         return status;
-    }
-    if (measuring.overflowed) {
-        return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
     filling.base = weivel_standard_memory_allocate(measuring.used == 0 ? 1 : measuring.used);
     if (filling.base == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
-    walk(&filling, source, copy, 0);
+    filling.capacity = measuring.used;
+    filling.node_limit = measuring.nodes;
+    status = walk(&filling, source, copy, 0);
+    if (status != WEIVEL_STATUS_OK) {
+        weivel_standard_memory_release(filling.base);
+        return WEIVEL_STATUS_MALFORMED;
+    }
     *storage = filling.base;
     return WEIVEL_STATUS_OK;
 }

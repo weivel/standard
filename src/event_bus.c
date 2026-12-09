@@ -2,6 +2,7 @@
 
 #include "allocation.h"
 #include "lock.h"
+#include "patterns.h"
 #include "report.h"
 #include "sized.h"
 #include "value_copy.h"
@@ -15,18 +16,25 @@
     (offsetof(weivel_standard_event_listener, hear) + sizeof(((weivel_standard_event_listener *)0)->hear))
 #define SERVICE_REFUSAL_FIRST_SHAPE (offsetof(weivel_standard_service_refusal, storage) + sizeof(void *))
 
-/** One published event, shared by every queue it was put in and freed when the last lets go of it. */
+static const weivel_standard_value_budget PAYLOAD_BUDGET = {WEIVEL_STANDARD_EVENT_PAYLOAD_NODE_LIMIT,
+                                                            WEIVEL_STANDARD_EVENT_PAYLOAD_BYTE_LIMIT};
+
+/**
+ * One published event, shared by every queue it was put in and freed when the last lets go of it. Its topic and
+ * publisher are copied into the same allocation, so it outlives the plugin that published it.
+ */
 typedef struct queued_event {
-    const char *topic;
-    const char *publisher;
     weivel_standard_value payload;
     void *storage;
     uint64_t sequence;
     size_t references;
+    const char *topic;
+    const char *publisher;
 } queued_event;
 
 typedef struct events_endpoint events_endpoint;
 
+/** One subscription, its topic copied into the same allocation. */
 struct weivel_standard_event_subscription {
     events_endpoint *endpoint;
     const char *topic;
@@ -47,14 +55,17 @@ struct weivel_standard_event_subscription {
     weivel_standard_event_subscription *next;
 };
 
-/** One plugin's `weivel.events`: `definition` comes first, so its `context` is the endpoint itself. */
+/**
+ * One plugin's `weivel.events`, its `context` the endpoint itself. Closing frees its declarations; what stays until it
+ * is forgotten is the definition a late call goes through and the publisher a refusal names.
+ */
 struct events_endpoint {
     weivel_standard_events definition;
     weivel_standard_event_bus *bus;
-    const char *publisher;
+    char *publisher;
     weivel_strings publishes;
     weivel_strings subscribes;
-    void *storage;
+    void *declarations;
     int closed;
     events_endpoint *next;
 };
@@ -71,8 +82,37 @@ struct weivel_standard_event_bus {
     int delivering;
 };
 
-/** The subscription whose listener this thread is inside, so a release from there does not wait on itself. */
-static WEIVEL_STANDARD_THREAD_LOCAL const weivel_standard_event_subscription *heard_on_this_thread;
+/**
+ * One listener this thread is inside, on the thread's own stack, the innermost first: a listener of one bus may deliver
+ * another, so each bus asks whether this thread is inside one of its own listeners, never whether it is inside any.
+ */
+typedef struct hearing_frame {
+    const weivel_standard_event_subscription *subscription;
+    const weivel_standard_event_bus *bus;
+    const struct hearing_frame *outer;
+} hearing_frame;
+
+static WEIVEL_STANDARD_THREAD_LOCAL const hearing_frame *innermost_hearing;
+
+static int is_heard_on_this_thread(const weivel_standard_event_subscription *subscription) {
+    const hearing_frame *frame;
+    for (frame = innermost_hearing; frame != NULL; frame = frame->outer) {
+        if (frame->subscription == subscription) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int is_inside_a_listener_of(const weivel_standard_event_bus *bus) {
+    const hearing_frame *frame;
+    for (frame = innermost_hearing; frame != NULL; frame = frame->outer) {
+        if (frame->bus == bus) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static void let_go(queued_event *event) {
     if (--event->references == 0) {
@@ -92,6 +132,28 @@ static void empty_queue(weivel_standard_event_subscription *subscription, size_t
     while (subscription->count > 0) {
         let_go(pop(subscription, capacity));
     }
+}
+
+/** Copies `text` to `*cursor`, moving the cursor past its NUL, and answers the copy. */
+static const char *append_text(char **cursor, const char *text) {
+    size_t length = strlen(text) + 1;
+    char *copy = *cursor;
+    memcpy(copy, text, length);
+    *cursor += length;
+    return copy;
+}
+
+static queued_event *make_event(const char *topic, const char *publisher) {
+    size_t texts = strlen(topic) + 1 + strlen(publisher) + 1;
+    queued_event *event = weivel_standard_memory_allocate_zeroed(1, sizeof *event + texts);
+    char *cursor;
+    if (event == NULL) {
+        return NULL;
+    }
+    cursor = (char *)(event + 1);
+    event->topic = append_text(&cursor, topic);
+    event->publisher = append_text(&cursor, publisher);
+    return event;
 }
 
 static void unlink_and_free(weivel_standard_event_bus *bus, weivel_standard_event_subscription *subscription) {
@@ -170,14 +232,22 @@ static weivel_status refuse_for(weivel_standard_service_refusal *refusal, refusa
                   weivel_standard_format_text("add \"%s\" to events.%s in its manifest", topic, use->list));
 }
 
-static const char *declared_topic(const weivel_strings *declared, const char *topic) {
+static int is_declared(const weivel_strings *declared, const char *topic) {
     uint32_t at;
     for (at = 0; at < declared->count; at++) {
         if (strcmp(declared->items[at], topic) == 0) {
-            return declared->items[at];
+            return 1;
         }
     }
-    return NULL;
+    return 0;
+}
+
+/** Why `publish` or `subscribe` is refused for the endpoint and topic, under the lock, or NOT_REFUSED. */
+static refusal_reason refusal_of(const events_endpoint *endpoint, const weivel_strings *declared, const char *topic) {
+    if (endpoint->closed) {
+        return EVENTS_CLOSED;
+    }
+    return is_declared(declared, topic) ? NOT_REFUSED : NOT_DECLARED;
 }
 
 /** Puts the event in one subscription's queue, dropping the oldest when full; 1 when the queue had been empty. */
@@ -230,23 +300,18 @@ static weivel_status publish(void *context, const char *topic, const weivel_stan
     if (topic == NULL || payload == NULL || refusal_is_unusable(refusal)) {
         return WEIVEL_STATUS_MALFORMED;
     }
-    event = weivel_standard_memory_allocate_zeroed(1, sizeof *event);
+    event = make_event(topic, endpoint->publisher);
     if (event == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
-    status = weivel_standard_value_copy(payload, &event->payload, &event->storage);
+    status = weivel_standard_value_copy(payload, &PAYLOAD_BUDGET, &event->payload, &event->storage);
     if (status != WEIVEL_STATUS_OK) {
         weivel_standard_memory_release(event);
         return status;
     }
-    event->publisher = endpoint->publisher;
     weivel_standard_lock_acquire(bus->lock);
-    event->topic = declared_topic(&endpoint->publishes, topic);
-    if (endpoint->closed) {
-        reason = EVENTS_CLOSED;
-    } else if (event->topic == NULL) {
-        reason = NOT_DECLARED;
-    } else {
+    reason = refusal_of(endpoint, &endpoint->publishes, topic);
+    if (reason == NOT_REFUSED) {
         woke = queue_everywhere(bus, event);
     }
     weivel_standard_lock_release(bus->lock);
@@ -261,12 +326,16 @@ static weivel_status publish(void *context, const char *topic, const weivel_stan
     return WEIVEL_STATUS_OK;
 }
 
-static weivel_standard_event_subscription *make_subscription(const weivel_standard_event_bus *bus) {
+static weivel_standard_event_subscription *make_subscription(const weivel_standard_event_bus *bus,
+                                                             const char *topic) {
     weivel_standard_event_subscription *subscription =
-        weivel_standard_memory_allocate_zeroed(1, sizeof *subscription);
+        weivel_standard_memory_allocate_zeroed(1, sizeof *subscription + strlen(topic) + 1);
+    char *cursor;
     if (subscription == NULL) {
         return NULL;
     }
+    cursor = (char *)(subscription + 1);
+    subscription->topic = append_text(&cursor, topic);
     subscription->queue = bus->capacity > SIZE_MAX / sizeof *subscription->queue
                               ? NULL
                               : weivel_standard_memory_allocate(bus->capacity * sizeof *subscription->queue);
@@ -302,19 +371,15 @@ static weivel_status subscribe(void *context, const char *topic, const weivel_st
     if (topic == NULL || answer == NULL || !is_usable_listener(listener) || refusal_is_unusable(refusal)) {
         return WEIVEL_STATUS_MALFORMED;
     }
-    subscription = make_subscription(bus);
+    subscription = make_subscription(bus, topic);
     if (subscription == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
     weivel_standard_sized_read(&subscription->listener, sizeof subscription->listener, listener);
     subscription->endpoint = endpoint;
     weivel_standard_lock_acquire(bus->lock);
-    subscription->topic = declared_topic(&endpoint->subscribes, topic);
-    if (endpoint->closed) {
-        reason = EVENTS_CLOSED;
-    } else if (subscription->topic == NULL) {
-        reason = NOT_DECLARED;
-    } else {
+    reason = refusal_of(endpoint, &endpoint->subscribes, topic);
+    if (reason == NOT_REFUSED) {
         link_last(bus, subscription);
     }
     weivel_standard_lock_release(bus->lock);
@@ -330,7 +395,7 @@ static weivel_status subscribe(void *context, const char *topic, const weivel_st
 /** Waits, holding the lock, until no other thread is hearing the subscription; 1 when this thread is. */
 static int wait_until_heard_here_or_not_at_all(weivel_standard_event_bus *bus,
                                                weivel_standard_event_subscription *subscription) {
-    if (subscription->hearing && heard_on_this_thread == subscription) {
+    if (subscription->hearing && is_heard_on_this_thread(subscription)) {
         return 1;
     }
     subscription->release_waiting = 1;
@@ -340,12 +405,29 @@ static int wait_until_heard_here_or_not_at_all(weivel_standard_event_bus *bus,
     return 0;
 }
 
+/** Whether the bus holds `subscription` and `endpoint` made it, found by address so a foreign one is never touched. */
+static int made_by(const weivel_standard_event_bus *bus, const events_endpoint *endpoint,
+                   const weivel_standard_event_subscription *subscription) {
+    const weivel_standard_event_subscription *held;
+    for (held = bus->first; held != NULL; held = held->next) {
+        if (held == subscription) {
+            return held->endpoint == endpoint;
+        }
+    }
+    return 0;
+}
+
 static void release_subscription(void *context, weivel_standard_event_subscription *subscription) {
-    weivel_standard_event_bus *bus = ((events_endpoint *)context)->bus;
+    events_endpoint *endpoint = context;
+    weivel_standard_event_bus *bus = endpoint->bus;
     if (subscription == NULL) {
         return;
     }
     weivel_standard_lock_acquire(bus->lock);
+    if (!made_by(bus, endpoint, subscription)) {
+        weivel_standard_lock_release(bus->lock);
+        return;
+    }
     if (wait_until_heard_here_or_not_at_all(bus, subscription)) {
         subscription->released_while_hearing = 1;
         empty_queue(subscription, bus->capacity);
@@ -378,6 +460,9 @@ weivel_status weivel_standard_event_bus_create(const weivel_standard_event_bus_o
     if (options != NULL) {
         weivel_standard_sized_read(&read, sizeof read, options);
     }
+    if (read.queue_capacity > WEIVEL_STANDARD_EVENT_QUEUE_CAPACITY_LIMIT) {
+        return WEIVEL_STATUS_MALFORMED;
+    }
     made = weivel_standard_memory_allocate_zeroed(1, sizeof *made);
     if (made == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
@@ -394,13 +479,20 @@ weivel_status weivel_standard_event_bus_create(const weivel_standard_event_bus_o
     return WEIVEL_STATUS_OK;
 }
 
-static int is_readable(const weivel_strings *strings) {
+/** A topic a manifest could declare: the capability id's grammar, and not under the reserved `weivel`. */
+static int is_declarable_topic(const char *topic) {
+    size_t length = strlen(topic);
+    return weivel_standard_matches_capability_id(topic, length) && !weivel_standard_is_reserved_topic(topic, length);
+}
+
+/** Every item present and a topic a manifest could declare. */
+static int lists_declarable_topics(const weivel_strings *strings) {
     uint32_t at;
     if (strings->count > 0 && strings->items == NULL) {
         return 0;
     }
     for (at = 0; at < strings->count; at++) {
-        if (strings->items[at] == NULL) {
+        if (strings->items[at] == NULL || !is_declarable_topic(strings->items[at])) {
             return 0;
         }
     }
@@ -444,25 +536,35 @@ static weivel_strings keep_strings(block_cursor *cursor, const weivel_strings *s
     return kept;
 }
 
-/** The endpoint's publisher and both lists in one block. */
+/** Both lists in one block, freed when the endpoint closes; the publisher in its own, kept until it is forgotten. */
 static int keep_declarations(events_endpoint *endpoint, const char *publisher,
                              const weivel_event_declarations *declarations) {
     size_t pointers =
         ((size_t)declarations->publishes.count + declarations->subscribes.count) * sizeof(const char *);
-    size_t texts = texts_length(&declarations->publishes) + texts_length(&declarations->subscribes) +
-                   strlen(publisher) + 1;
+    size_t texts = texts_length(&declarations->publishes) + texts_length(&declarations->subscribes);
+    size_t publisher_length = strlen(publisher) + 1;
     block_cursor cursor;
-    cursor.block = weivel_standard_memory_allocate(pointers + texts);
-    if (cursor.block == NULL) {
+    cursor.block = weivel_standard_memory_allocate(pointers + texts == 0 ? 1 : pointers + texts);
+    endpoint->publisher = weivel_standard_memory_allocate(publisher_length);
+    if (cursor.block == NULL || endpoint->publisher == NULL) {
+        weivel_standard_memory_release(cursor.block);
+        weivel_standard_memory_release(endpoint->publisher);
         return 0;
     }
+    memcpy(endpoint->publisher, publisher, publisher_length);
     cursor.pointers = 0;
     cursor.texts = pointers;
     endpoint->publishes = keep_strings(&cursor, &declarations->publishes);
     endpoint->subscribes = keep_strings(&cursor, &declarations->subscribes);
-    endpoint->publisher = keep_text(&cursor, publisher);
-    endpoint->storage = cursor.block;
+    endpoint->declarations = cursor.block;
     return 1;
+}
+
+static void forget_declarations(events_endpoint *endpoint) {
+    weivel_standard_memory_release(endpoint->declarations);
+    endpoint->declarations = NULL;
+    memset(&endpoint->publishes, 0, sizeof endpoint->publishes);
+    memset(&endpoint->subscribes, 0, sizeof endpoint->subscribes);
 }
 
 weivel_status weivel_standard_event_bus_open(weivel_standard_event_bus *bus, const char *publisher,
@@ -470,7 +572,7 @@ weivel_status weivel_standard_event_bus_open(weivel_standard_event_bus *bus, con
                                              const weivel_standard_events **definition) {
     events_endpoint *endpoint;
     if (bus == NULL || publisher == NULL || publisher[0] == '\0' || declarations == NULL || definition == NULL ||
-        !is_readable(&declarations->publishes) || !is_readable(&declarations->subscribes)) {
+        !lists_declarable_topics(&declarations->publishes) || !lists_declarable_topics(&declarations->subscribes)) {
         return WEIVEL_STATUS_MALFORMED;
     }
     endpoint = weivel_standard_memory_allocate_zeroed(1, sizeof *endpoint);
@@ -511,33 +613,83 @@ static weivel_standard_event_subscription *heard_elsewhere(weivel_standard_event
                                                            const events_endpoint *endpoint) {
     weivel_standard_event_subscription *subscription;
     for (subscription = bus->first; subscription != NULL; subscription = subscription->next) {
-        if (subscription->endpoint == endpoint && subscription->hearing && heard_on_this_thread != subscription) {
+        if (subscription->endpoint == endpoint && subscription->hearing && !is_heard_on_this_thread(subscription)) {
             return subscription;
         }
     }
     return NULL;
 }
 
+/** Closes the endpoint, holding the lock: waits for its listeners heard elsewhere, ends its subscriptions. */
+static void close_endpoint(weivel_standard_event_bus *bus, events_endpoint *endpoint) {
+    weivel_standard_event_subscription *subscription;
+    endpoint->closed = 1;
+    while (heard_elsewhere(bus, endpoint) != NULL) {
+        weivel_standard_lock_wait(bus->lock);
+    }
+    for (subscription = bus->first; subscription != NULL; subscription = subscription->next) {
+        if (subscription->endpoint == endpoint) {
+            subscription->ended = 1;
+            empty_queue(subscription, bus->capacity);
+        }
+    }
+    forget_declarations(endpoint);
+}
+
 weivel_status weivel_standard_event_bus_close(weivel_standard_event_bus *bus,
                                               const weivel_standard_events *definition) {
     events_endpoint *endpoint;
-    weivel_standard_event_subscription *subscription;
     if (bus == NULL || definition == NULL) {
         return WEIVEL_STATUS_MALFORMED;
     }
     weivel_standard_lock_acquire(bus->lock);
     endpoint = endpoint_of(bus, definition);
     if (endpoint != NULL) {
-        endpoint->closed = 1;
-        while (heard_elsewhere(bus, endpoint) != NULL) {
-            weivel_standard_lock_wait(bus->lock);
+        close_endpoint(bus, endpoint);
+    }
+    weivel_standard_lock_release(bus->lock);
+    return endpoint == NULL ? WEIVEL_STATUS_MALFORMED : WEIVEL_STATUS_OK;
+}
+
+static void free_endpoint(events_endpoint *endpoint) {
+    weivel_standard_memory_release(endpoint->declarations);
+    weivel_standard_memory_release(endpoint->publisher);
+    weivel_standard_memory_release(endpoint);
+}
+
+static void unlink_endpoint(weivel_standard_event_bus *bus, const events_endpoint *endpoint) {
+    events_endpoint **link = &bus->endpoints;
+    while (*link != endpoint) {
+        link = &(*link)->next;
+    }
+    *link = endpoint->next;
+}
+
+/** Frees the endpoint's subscriptions, which closing ended, so no listener of them can still be heard. */
+static void free_subscriptions_of(weivel_standard_event_bus *bus, const events_endpoint *endpoint) {
+    weivel_standard_event_subscription *subscription = bus->first;
+    while (subscription != NULL) {
+        weivel_standard_event_subscription *next = subscription->next;
+        if (subscription->endpoint == endpoint) {
+            unlink_and_free(bus, subscription);
         }
-        for (subscription = bus->first; subscription != NULL; subscription = subscription->next) {
-            if (subscription->endpoint == endpoint) {
-                subscription->ended = 1;
-                empty_queue(subscription, bus->capacity);
-            }
-        }
+        subscription = next;
+    }
+}
+
+weivel_status weivel_standard_event_bus_forget(weivel_standard_event_bus *bus,
+                                               const weivel_standard_events *definition) {
+    events_endpoint *endpoint;
+    if (bus == NULL || definition == NULL || is_inside_a_listener_of(bus)) {
+        return WEIVEL_STATUS_MALFORMED;
+    }
+    weivel_standard_lock_acquire(bus->lock);
+    endpoint = endpoint_of(bus, definition);
+    if (endpoint != NULL) {
+        close_endpoint(bus, endpoint);
+        free_subscriptions_of(bus, endpoint);
+        unlink_endpoint(bus, endpoint);
+        free_endpoint(endpoint);
     }
     weivel_standard_lock_release(bus->lock);
     return endpoint == NULL ? WEIVEL_STATUS_MALFORMED : WEIVEL_STATUS_OK;
@@ -565,12 +717,16 @@ static void hear_one(weivel_standard_event_bus *bus, weivel_standard_event_subsc
     event.publisher = queued->publisher;
     event.payload = queued->payload;
     event.dropped = subscription->dropped;
+    hearing_frame frame;
     subscription->dropped = 0;
     subscription->hearing = 1;
+    frame.subscription = subscription;
+    frame.bus = bus;
+    frame.outer = innermost_hearing;
     weivel_standard_lock_release(bus->lock);
-    heard_on_this_thread = subscription;
+    innermost_hearing = &frame;
     (void)listener.hear(listener.context, &event);
-    heard_on_this_thread = NULL;
+    innermost_hearing = frame.outer;
     weivel_standard_lock_acquire(bus->lock);
     subscription->hearing = 0;
     let_go(queued);
@@ -580,10 +736,22 @@ static void hear_one(weivel_standard_event_bus *bus, weivel_standard_event_subsc
     weivel_standard_lock_wake_waiters(bus->lock);
 }
 
+/** Whether a subscription that may be heard still holds an event, which only a later delivery will hear. */
+static int holds_events_to_hear(const weivel_standard_event_bus *bus) {
+    const weivel_standard_event_subscription *subscription;
+    for (subscription = bus->first; subscription != NULL; subscription = subscription->next) {
+        if (may_be_heard(subscription) && subscription->count > 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 weivel_status weivel_standard_event_bus_deliver(weivel_standard_event_bus *bus) {
     weivel_standard_event_subscription *subscription;
     uint64_t limit;
-    if (bus == NULL || heard_on_this_thread != NULL) {
+    int left_events;
+    if (bus == NULL || is_inside_a_listener_of(bus)) {
         return WEIVEL_STATUS_MALFORMED;
     }
     weivel_standard_lock_acquire(bus->lock);
@@ -596,8 +764,12 @@ weivel_status weivel_standard_event_bus_deliver(weivel_standard_event_bus *bus) 
         hear_one(bus, subscription);
     }
     bus->delivering = 0;
+    left_events = holds_events_to_hear(bus);
     weivel_standard_lock_wake_waiters(bus->lock);
     weivel_standard_lock_release(bus->lock);
+    if (left_events && bus->wake != NULL) {
+        bus->wake(bus->wake_context);
+    }
     return WEIVEL_STATUS_OK;
 }
 
@@ -611,8 +783,7 @@ void weivel_standard_event_bus_destroy(weivel_standard_event_bus *bus) {
     }
     while ((endpoint = bus->endpoints) != NULL) {
         bus->endpoints = endpoint->next;
-        weivel_standard_memory_release(endpoint->storage);
-        weivel_standard_memory_release(endpoint);
+        free_endpoint(endpoint);
     }
     weivel_standard_lock_destroy(bus->lock);
     weivel_standard_memory_release(bus);

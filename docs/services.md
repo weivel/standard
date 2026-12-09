@@ -101,16 +101,20 @@ Each plugin's definition is its own, so the rule that no operation names a plugi
 not trust. Delivery is at most once and never makes a publisher wait. Each subscription holds a bounded queue, a full
 one drops its oldest event, and the next event its listener hears carries how many were dropped since the one before.
 Events one publisher sends on one topic are heard in the order sent; across publishers there is no order. The payload is
-copied whole when it is published, so the publisher's tree may go at once.
+copied whole when it is published, so the publisher's tree may go at once; a payload past a fixed count of nodes or
+bytes is refused, so a tree that shares a subtree, which the value tree forbids, cannot make the copy expand.
 
 The standard serves it itself: `event_bus.h` is the bus a host program runs, one per run, in C, so the declaration
-check, the queue bound, the dropped count and the order are decided once for every language. The program makes each
+check, the queue bound, the dropped count and the order are decided once for every language; the bus also refuses to
+open a topic outside the grammar or under `weivel`, so a program that skipped validation cannot. The program makes each
 plugin whose manifest declares any event its own definition, offers it under `weivel.events` beside what the plugin's
 scope answers, and closes it with that scope, after which its subscriptions hear nothing and `publish` and `subscribe`
-are refused; a plugin declaring no events is offered none. The bus owns no thread: it calls the program's `wake` when a
+are refused; a plugin declaring no events is offered none. Once the plugin is deactivated and can call nothing more,
+the program forgets its events, which frees the last of them. The bus owns no thread: it calls the program's `wake` when a
 queue stops being empty, and the program delivers on its own thread, after each activation, after an action, before
 each tick and whenever woken while it serves, so a listener runs on the program's thread and never on the publisher's.
-One delivery hears only what was queued when it began, so listeners publishing to each other cannot hold the program.
+One delivery hears only what was queued when it began, so listeners publishing to each other cannot hold the program,
+and a delivery that leaves events queued wakes the program again, so none waits for something else to deliver it.
 After a subscription's release returns, its listener is never heard again; a release from inside that listener's own
 `hear` takes effect when `hear` returns. How many events a queue holds is the host's: its `start` answer's
 `event_queue_capacity`, 64 when it is 0.

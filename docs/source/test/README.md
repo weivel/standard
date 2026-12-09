@@ -19,6 +19,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [description_memory_test.c](../../../test/description_memory_test.c) - the description check with each allocation failing in turn
 - [description_test.c](../../../test/description_test.c) - the description check: what it accepts and each fault it refuses
 - [event_bus_memory_test.c](../../../test/event_bus_memory_test.c) - a bus made, used and destroyed with each allocation failing in turn
+- [event_bus_stress_test.c](../../../test/event_bus_stress_test.c) - one bus driven from many threads at once, publishing, delivering, subscribing and releasing, for a thread sanitizer to watch
 - [event_bus_test.c](../../../test/event_bus_test.c) - the event bus: the declaration refusals, the publisher it fills, order, the dropped count, release from every thread, close, and a payload that outlives the publisher's tree
 - [fixtures.c](../../../test/fixtures.c) - creating, emptying and filling scratch directories for the tests
 - [fixtures.h](../../../test/fixtures.h) - the scratch directory helpers
@@ -41,6 +42,8 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [schema_parity_test.c](../../../test/schema_parity_test.c) - the schema against the validator's rule table, so neither can move alone
 - [services_test.c](../../../test/services_test.c) - the service ids and the size convention of the service definitions
 - [sha256_test.c](../../../test/sha256_test.c) - SHA-256 vectors and the download check
+- [test_threads.c](../../../test/test_threads.c) - threads, a guarded flag and a pause for the tests that need more than one thread, on each platform
+- [test_threads.h](../../../test/test_threads.h) - the thread helpers' declarations
 - [validate_memory_test.c](../../../test/validate_memory_test.c) - validation with each allocation failing in turn
 - [validate_rules.c](../../../test/validate_rules.c) - the table of every rule the validator implements, each with the cases that prove it
 - [validate_rules.h](../../../test/validate_rules.h) - the rule and case types of that table
