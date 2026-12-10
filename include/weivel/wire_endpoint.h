@@ -13,8 +13,10 @@
  * - POSIX: the endpoint is a socket path whose directory is a directory, not a link, owned by the user and open to no
  *   one else (no group or other permission at all, since some systems ignore a socket's own mode); the directories
  *   above it are the provider's to choose. The socket is made with mode 0600 before it listens, and each side reads
- *   the other's user from the kernel and refuses another. A socket left at the path by a listener that died, which
- *   nothing answers, is replaced; anything else there is refused.
+ *   the other's user from the kernel and refuses another. A listener holds an exclusive lock on `<endpoint>.lock`, a
+ *   file of the user's alone beside the socket, for its whole life: a listen whose lock is held is refused at once,
+ *   and one that takes it replaces a socket of this user's at the path, which a listener that died left; anything
+ *   else there is refused.
  * - Windows: the endpoint is a local pipe name, `\\.\pipe\<name>`. The listener makes the pipe as its first instance,
  *   owned by the user, makes its WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT instances at once, then takes away the right
  *   to make more and the owner's right to change that, and counts the instances: a process of the same user that
@@ -122,7 +124,8 @@ typedef struct weivel_standard_wire_connection weivel_standard_wire_connection;
  * @param refusal the caller's empty refusal, or NULL for none; filled on every outcome but DONE, saying why.
  * @return DONE; MALFORMED for a NULL argument, a refusal below its first shape or still holding one, or an endpoint
  * the platform cannot name (too long, not a local pipe name); REFUSED for a directory that is not the user's alone,
- * or anything at the endpoint but a socket of this user's nothing answers; BROKEN; OUT_OF_MEMORY.
+ * a lock file a listener that is alive holds, or one that is not a file of the user's alone, or anything at the
+ * endpoint but a socket of this user's; BROKEN; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_listen(
     const char *endpoint, weivel_standard_wire_listener **listener, weivel_standard_refusal *refusal);

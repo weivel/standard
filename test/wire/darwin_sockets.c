@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 
+#include <errno.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -8,6 +9,7 @@
 #define LOCK_DROPPED_NANOSECONDS (20 * 1000000L)
 
 ssize_t __real_recv(int descriptor, void *bytes, size_t length, int flags);
+int __real_connect(int descriptor, const struct sockaddr *address, socklen_t length);
 
 /**
  * recv as macOS runs it on a Unix stream socket, linked over the real one with --wrap so Linux shows what macOS does:
@@ -34,4 +36,18 @@ ssize_t __wrap_recv(int descriptor, void *bytes, size_t length, int flags) {
         }
         nanosleep(&dropped, NULL);
     }
+}
+
+/**
+ * connect as macOS answers it on a Unix socket: a listener whose backlog is full refuses with ECONNREFUSED, as a socket
+ * nothing holds does, where Linux answers a connect that does not wait with EAGAIN.
+ */
+int __wrap_connect(int descriptor, const struct sockaddr *address, socklen_t length);
+
+int __wrap_connect(int descriptor, const struct sockaddr *address, socklen_t length) {
+    int connected = __real_connect(descriptor, address, length);
+    if (connected != 0 && errno == EAGAIN && address->sa_family == AF_UNIX) {
+        errno = ECONNREFUSED;
+    }
+    return connected;
 }
