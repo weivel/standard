@@ -11,6 +11,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [files.h](../../../src/files.h) - the library's only reach into the file system: listing, reading and the kind of a path, never following a link
 - [files_posix.c](../../../src/files_posix.c) - the file module on POSIX
 - [files_windows.c](../../../src/files_windows.c) - the file module on Windows, which converts from UTF-16 and skips every reparse point
+- [hmac.c](../../../src/hmac.c) - HMAC-SHA256 fed in pieces, and comparing two tags in a time that depends on their length alone
+- [hmac.h](../../../src/hmac.h) - SHA-256 and HMAC-SHA256 fed in pieces, and the constant-time comparison
 - [identity.c](../../../src/identity.c) - parsing and comparing identities, with the offset where a text stops matching
 - [json.c](../../../src/json.c) - the JSON reader, its refusals beyond the grammar and its number handling
 - [json_equality.h](../../../src/json_equality.h) - equality of two JSON values as `uniqueItems` counts it

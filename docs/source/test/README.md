@@ -23,6 +23,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [event_bus_test.c](../../../test/event_bus_test.c) - the event bus: the declaration refusals, the publisher it fills, order, the dropped count, release from every thread, close, and a payload that outlives the publisher's tree
 - [fixtures.c](../../../test/fixtures.c) - creating, emptying and filling scratch directories for the tests
 - [fixtures.h](../../../test/fixtures.h) - the scratch directory helpers
+- [hmac_test.c](../../../test/hmac_test.c) - HMAC-SHA256 against RFC 4231, whole and in pieces, and SHA-256 fed in pieces at every split
 - [host_plan_test.c](../../../test/host_plan_test.c) - the plan's exports and imports, read from a provider compiled before them and from one compiled with them
 - [identity_memory_test.c](../../../test/identity_memory_test.c) - parsing identities with each allocation failing in turn
 - [identity_test.c](../../../test/identity_test.c) - parsing and comparing identities, with the offset every refusal names and the kit's identity vectors
