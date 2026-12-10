@@ -67,6 +67,37 @@ typedef struct weivel_standard_host_plugin {
 } weivel_standard_host_plugin;
 
 /**
+ * Capabilities the program serves to host programs in other processes, an element of the plan: no size, and it never
+ * grows. The program listens at `endpoint` (`weivel/wire_endpoint.h`) and serves, to whoever connects with `secret`,
+ * every implementation a plugin it activated provides of each capability `capabilities` names, as
+ * `weivel/wire.h` encodes the calls; it never serves a capability it holds only as an import. What `endpoint` names,
+ * and where, is the provider's, as weivel names no file, pipe or socket of its own.
+ */
+typedef struct weivel_standard_host_export {
+    /** The capability ids, each NUL-terminated UTF-8. */
+    const char *const *capabilities;
+    size_t capability_count;
+    /** Where the program listens: a socket path, or a local pipe name on Windows. */
+    const char *endpoint;
+    /** The session's secret a connecting program must send, 1 to 256 bytes. */
+    const uint8_t *secret;
+    size_t secret_length;
+} weivel_standard_host_export;
+
+/**
+ * Capabilities the program uses from a host program in another process, an element of the plan: no size, and it
+ * never grows. The program connects to `endpoint` with `secret`, reads what that program exports, and provides each
+ * capability to its own plugins as a mirror plugin standing in for the provider there.
+ */
+typedef struct weivel_standard_host_import {
+    /** Where the exporting program listens. */
+    const char *endpoint;
+    /** The secret that program checks, 1 to 256 bytes. */
+    const uint8_t *secret;
+    size_t secret_length;
+} weivel_standard_host_import;
+
+/**
  * What a run does, as host's `start` answers it. Every text is NUL-terminated UTF-8. `mode` is SERVE or ACTION: any
  * other mode is a malformed answer, which ends the run, the program loading no library, activating no plugin and
  * calling `stop`. The program loads `libraries` in order, then activates `plugins` in order, opening each plugin's
@@ -137,6 +168,21 @@ typedef struct weivel_standard_host_plan {
      * from a provider compiled before it reads it as 0.
      */
     uint32_t event_queue_capacity;
+    /**
+     * What the program serves to programs in other processes, NULL when `export_count` is 0. The program listens at
+     * each export's endpoint before it activates the plan's plugins, and serves an export's capabilities once their
+     * providers are activated. A plan from a provider compiled before it reads none.
+     */
+    const weivel_standard_host_export *exports;
+    size_t export_count;
+    /**
+     * What the program uses from programs in other processes, NULL when `import_count` is 0. The program connects
+     * to each import's endpoint and registers its mirrors before it activates the plan's plugins, so a plugin
+     * consuming an imported capability resolves it as any other. A plan from a provider compiled before it reads
+     * none.
+     */
+    const weivel_standard_host_import *imports;
+    size_t import_count;
 } weivel_standard_host_plan;
 
 /** What became of one plugin, as the program tells host's `started`: no size, and it never grows. */

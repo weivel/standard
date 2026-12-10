@@ -208,6 +208,16 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_host_plugin, manifest);
     FIELD(weivel_standard_host_plugin, entry);
     SIZE(weivel_standard_host_plugin);
+    FIELD(weivel_standard_host_export, capabilities);
+    FIELD(weivel_standard_host_export, capability_count);
+    FIELD(weivel_standard_host_export, endpoint);
+    FIELD(weivel_standard_host_export, secret);
+    FIELD(weivel_standard_host_export, secret_length);
+    SIZE(weivel_standard_host_export);
+    FIELD(weivel_standard_host_import, endpoint);
+    FIELD(weivel_standard_host_import, secret);
+    FIELD(weivel_standard_host_import, secret_length);
+    SIZE(weivel_standard_host_import);
     FIELD(weivel_standard_host_plan, size);
     FIELD(weivel_standard_host_plan, mode);
     FIELD(weivel_standard_host_plan, libraries);
@@ -221,6 +231,10 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_host_plan, action_service);
     FIELD(weivel_standard_host_plan, action_method);
     FIELD(weivel_standard_host_plan, event_queue_capacity);
+    FIELD(weivel_standard_host_plan, exports);
+    FIELD(weivel_standard_host_plan, export_count);
+    FIELD(weivel_standard_host_plan, imports);
+    FIELD(weivel_standard_host_plan, import_count);
     SIZE(weivel_standard_host_plan);
     FIELD(weivel_standard_host_outcome, manifest);
     FIELD(weivel_standard_host_outcome, state);
