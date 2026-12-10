@@ -59,6 +59,41 @@ encode and decode within 128 KiB in an MSVC Debug build, the hungriest, so a thr
 deepest part twice over (`test/wire_stack_test.c` proves it on every build). A value tree crossing the wire is held to
 those 200 levels too, below the 1000 the event bus allows inside one process, which would need about 640 KiB of stack.
 
+## The frames between two host programs
+
+`weivel/wire.h` defines the frame and the codec's three parts; these payloads beside them are the wire's too, so every
+language's export and import write and read the same bytes. Every integer is little-endian, and a text here is a `u32`
+byte length then that many bytes of UTF-8 holding no NUL, unlike the codec's TEXT, which carries a presence byte.
+
+**The list.** Once a connection's handshake has passed, the export's first frame on it is the list of what it serves:
+kind LIST, call id 0, operation 0, status OK, none of the three read by the import. Its payload is a `u32` wire version
+(`WEIVEL_STANDARD_WIRE_VERSION`), a `u32` count, then each entry: the capability id, the providing plugin's import name
+and its identity, three texts none of which may be empty, and the `WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES` of the
+fingerprint of the capability's contract. Bytes after the last entry are not read. The handshake carries no
+fingerprint, since an import knows no contract before it has read the list. An import refuses a list of another
+version whole, stops at the first entry it cannot read, and imports no entry whose contract the libraries it loaded
+publish with another fingerprint, or not at all. It waits for the list at most the handshake's deadline, five seconds,
+and a connection that has not listed by then is refused.
+
+**A call.** Kind CALL, a call id the caller chooses, never 0 and unique among its calls in flight on that connection,
+the index of the operation in the contract's description, and status OK, which is not read. Its payload is the `u32`
+index of the list entry called, then the inputs part. A release of a handle is kind ONE_WAY, call id 0 and status OK,
+neither read, the release's index, and the same payload, its inputs part holding the one handle. A handle crosses as an
+id from a table the export keeps per connection, never 0; a release of an id the export does not hold is ignored.
+
+**An answer.** Kind ANSWER, the call's id and operation, and the operation's status, a `weivel_status`. Its payload is
+the answers part on OK, the refusal part on REFUSED when the operation takes a refusal, and nothing otherwise. A call
+whose inputs the export cannot decode answers MALFORMED, and so does one whose answers it cannot encode, each with
+nothing in its payload. A call the export will not make answers REFUSED with a refusal of the export's own: its provider
+no longer provides the capability, the provider's definition does not offer the operation within its `size`, or too
+many blocking calls are in flight. An import reads a status beyond the published `weivel_status` values as REFUSED.
+
+**What ends a connection.** The export ends a connection on a frame it cannot take: a kind other than CALL or ONE_WAY,
+a payload shorter than the entry index, an entry outside its list, an operation outside the description or one that
+does not cross, a ONE_WAY of an operation that is no release of a handle, or a CALL of a release. When a connection
+ends, the export releases every handle it holds for it, a handle a call in flight reads once that call returns, and the
+import fails every call still waiting on it. The import ignores frames other than LIST and ANSWER, and a second list.
+
 ## The transport
 
 The default transport is a Unix domain socket on Linux and macOS and a named pipe on Windows, carrying whole frames in
