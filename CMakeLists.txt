@@ -67,7 +67,7 @@ function(standard_target target)
         $<TARGET_PROPERTY:weivel_core,INTERFACE_INCLUDE_DIRECTORIES>)
     standard_strict_warnings(${target})
     if(WIN32)
-        target_link_libraries(${target} PUBLIC advapi32)
+        target_link_libraries(${target} PUBLIC advapi32 bcrypt)
     endif()
 endfunction()
 

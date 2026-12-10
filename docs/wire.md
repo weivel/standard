@@ -65,16 +65,37 @@ order. A host may replace it with anything that does the same; nothing in the co
 bytes.
 
 Only the user who made an endpoint can reach it. On POSIX the socket lives in a directory of that user's that nobody
-else may enter, since some systems ignore a socket's own mode, it is made with mode 0600 before it listens, and each
-side asks the kernel who the other side is and refuses another user. On Windows the pipe is created as the name's first
-instance, owned by the user, with a security descriptor granting that user alone, refusing remote clients, and the
-connecting side refuses a pipe another user owns. On both, the first frame each way is a HELLO: the connecting side
-sends the wire version and the session's secret, compared in constant time, and a wrong secret or another version is
-refused before any call crosses. A program learns the endpoint and the secret from its plan (see
-[services.md](services.md#host-what-a-program-runs)); where an endpoint lives is the provider's to decide, as weivel
-names no file, pipe or socket of its own.
+else may enter, since some systems ignore a socket's own mode; the directories above it are the provider's to choose.
+The socket is made with mode 0600 before it listens, and each side asks the kernel who the other side is and refuses
+another user; a socket a crashed listener left behind, which nothing answers, is replaced. On Windows the pipe is
+created as the name's first instance, owned by the user; the listener makes all its instances at once, then keeps a
+security descriptor granting reading and writing alone, to the user and, through OWNER RIGHTS, to the owner, so no
+process, of this user or another, can make an instance of its own beside them or change that. Remote clients are
+refused, and the connecting side refuses a pipe another user owns.
+
+Neither side sends the secret. The connecting side sends a nonce; the listener answers its own nonce and an HMAC-SHA256
+of a label, the wire version, the contracts' fingerprint and both nonces under the secret; the connecting side checks
+it before it sends anything else, then answers its own HMAC under another label, which the listener checks before it
+welcomes the connection. So a process of the same user that stood at the endpoint in the listener's place learns
+nothing it could use and is refused, and one that connects without the secret calls nothing. What this does not stop
+is a process of the same user that already holds a connection to the listener relaying a handshake through it and then
+reading the calls it relays, since frames are not encrypted; a process of the same user can read either program's
+memory anyway. The secret is 32 to 256 bytes the provider takes from the operating system's random source for each
+session, and the endpoint's name should be random per session too; both are the provider's, from its plan (see
+[services.md](services.md#host-what-a-program-runs)), as weivel names no file, pipe or socket of its own.
+
+Accepting hands a connection out as soon as the kernel vouches for its user, and the handshake then runs on it, on any
+thread, within a deadline of five seconds unless the session names another, so a silent or slow peer never holds up
+the next one. A peer that leaves during its handshake, or runs past the deadline, is refused, never read as the end of
+the listener's own stream. A listener holds at most 8 connections whose handshake has not ended and 32 in all, and
+refuses the next. Connecting runs its side of the handshake within the same kind of deadline.
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be
-ended from another thread, which is how a program shuts a connection down. The other side closing is read as the end
+ended from another thread, which is how a program shuts a connection down; a connection and a listener are counted, so
+each thread that uses one holds a reference and an interrupt can race a close without touching anything freed. On Windows a listener reuses each pipe instance for the next client, and handing one back discards
+whatever the other side has not read yet, so a listener whose last frames must arrive waits for the other side to
+close first. A write
+has no deadline: a peer that stops reading makes its writer wait, so a program never answers a call on the thread that
+reads the connection. The other side closing is read as the end
 of the stream, after which the import side fails every call still waiting.

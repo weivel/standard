@@ -303,6 +303,12 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_handles, identify);
     FIELD(weivel_standard_wire_handles, find);
     SIZE(weivel_standard_wire_handles);
+    FIELD(weivel_standard_wire_session, size);
+    FIELD(weivel_standard_wire_session, secret);
+    FIELD(weivel_standard_wire_session, secret_length);
+    FIELD(weivel_standard_wire_session, fingerprint);
+    FIELD(weivel_standard_wire_session, deadline_milliseconds);
+    SIZE(weivel_standard_wire_session);
 }
 
 static void print_validation_layouts(void) {
