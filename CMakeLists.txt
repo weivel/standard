@@ -34,6 +34,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/description.c
     src/event_bus.c
     src/file_names.c
+    src/hmac.c
     src/identity.c
     src/json.c
     src/layout.c
@@ -45,18 +46,29 @@ set(WEIVEL_STANDARD_SOURCES
     src/services.c
     src/sha256.c
     src/sized.c
+    src/utf8.c
     src/validate.c
-    src/value_copy.c)
+    src/value_copy.c
+    src/wire_contract.c
+    src/wire_decode.c
+    src/wire_encode.c
+    src/wire_fingerprint.c
+    src/wire_endpoint.c
+    src/wire_frame.c
+    src/wire_walk.c)
 if(WIN32)
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c src/wire_stream_windows.c)
 else()
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c src/wire_stream_posix.c)
 endif()
 
 function(standard_target target)
     target_include_directories(${target} PUBLIC include
         $<TARGET_PROPERTY:weivel_core,INTERFACE_INCLUDE_DIRECTORIES>)
     standard_strict_warnings(${target})
+    if(WIN32)
+        target_link_libraries(${target} PUBLIC advapi32 bcrypt)
+    endif()
 endfunction()
 
 add_library(weivel_standard_objects OBJECT ${WEIVEL_STANDARD_SOURCES})

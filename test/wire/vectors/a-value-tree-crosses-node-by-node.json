@@ -1,0 +1,23 @@
+{
+  "id": "wire/a-value-tree-crosses-node-by-node",
+  "op": "wire.encode",
+  "covers": "values",
+  "given": {
+    "contract": "probe",
+    "operation": "tree",
+    "part": "inputs",
+    "value": {
+      "value": {
+        "a": [
+          true,
+          null
+        ],
+        "b": 1.5,
+        "c": "x"
+      }
+    }
+  },
+  "then": {
+    "bytes": "01 06 03000000 01000000 61 05 02000000 02 01 01 01000000 62 03 000000000000f83f 01000000 63 04 01000000 78"
+  }
+}

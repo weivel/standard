@@ -1,0 +1,16 @@
+{
+  "id": "wire/a-null-handle-is-id-zero",
+  "op": "wire.encode",
+  "covers": "handles",
+  "given": {
+    "contract": "probe",
+    "operation": "release_cursor",
+    "part": "inputs",
+    "value": {
+      "cursor": null
+    }
+  },
+  "then": {
+    "bytes": "0000000000000000"
+  }
+}

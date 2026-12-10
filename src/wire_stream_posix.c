@@ -1,0 +1,555 @@
+#if defined(__linux__)
+/** Linux names SO_PEERCRED, struct ucred, accept4 and pipe2 only under _GNU_SOURCE. */
+#define _GNU_SOURCE
+#else
+#define _POSIX_C_SOURCE 200809L
+#endif
+#if defined(__APPLE__)
+/** Apple's headers hide getpeereid, SO_NOSIGPIPE and arc4random_buf under a strict _POSIX_C_SOURCE otherwise. */
+#define _DARWIN_C_SOURCE
+#endif
+
+#include "wire_stream.h"
+
+#include "allocation.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
+
+#define BACKLOG 16
+
+struct wire_stream {
+    int socket;
+};
+
+struct wire_stream_listener {
+    int socket;
+    int wake_read;
+    int wake_write;
+    char *path;
+};
+
+static weivel_standard_wire_outcome failed(wire_stream_error *error, weivel_standard_wire_outcome outcome,
+                                           const char *reason, long code) {
+    error->reason = reason;
+    error->code = code;
+    return outcome;
+}
+
+/**
+ * @implNote Where the system cannot make a descriptor close-on-exec as it is born (macOS has no SOCK_CLOEXEC,
+ * accept4 or pipe2), it is marked at once after, and a fork on another thread in between could still inherit it.
+ */
+static void keep_from_children(int descriptor) {
+    int flags = fcntl(descriptor, F_GETFD);
+    if (flags >= 0 && (flags & FD_CLOEXEC) == 0) {
+        fcntl(descriptor, F_SETFD, flags | FD_CLOEXEC);
+    }
+}
+
+/** On systems without MSG_NOSIGNAL, a write to a closed peer must not raise SIGPIPE in the host. */
+static void quiet_broken_pipe(int descriptor) {
+#if defined(SO_NOSIGPIPE)
+    int on = 1;
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#else
+    (void)descriptor;
+#endif
+}
+
+static int open_socket(void) {
+#if defined(SOCK_CLOEXEC)
+    int made = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
+    int made = socket(AF_UNIX, SOCK_STREAM, 0);
+#endif
+    if (made >= 0) {
+        keep_from_children(made);
+        quiet_broken_pipe(made);
+    }
+    return made;
+}
+
+static int accept_connection(int listening) {
+#if defined(__linux__)
+    int accepted = accept4(listening, NULL, NULL, SOCK_CLOEXEC);
+#else
+    int accepted = accept(listening, NULL, NULL);
+#endif
+    if (accepted >= 0) {
+        keep_from_children(accepted);
+        quiet_broken_pipe(accepted);
+    }
+    return accepted;
+}
+
+static int open_pipe(int ends[2]) {
+#if defined(__linux__)
+    if (pipe2(ends, O_CLOEXEC) != 0) {
+        return 0;
+    }
+#else
+    if (pipe(ends) != 0) {
+        return 0;
+    }
+#endif
+    keep_from_children(ends[0]);
+    keep_from_children(ends[1]);
+    return 1;
+}
+
+static weivel_standard_wire_outcome address_of(const char *endpoint, struct sockaddr_un *address,
+                                               wire_stream_error *error) {
+    size_t length = strlen(endpoint);
+    memset(address, 0, sizeof *address);
+    address->sun_family = AF_UNIX;
+    if (length == 0 || length >= sizeof address->sun_path) {
+        return failed(error, WEIVEL_STANDARD_WIRE_MALFORMED, "the endpoint is empty or longer than a socket path holds",
+                      0);
+    }
+    memcpy(address->sun_path, endpoint, length + 1);
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/** The directory holding the endpoint must be a real directory of this user's, open to no one else. */
+static weivel_standard_wire_outcome check_directory(const char *endpoint, wire_stream_error *error) {
+    const char *slash = strrchr(endpoint, '/');
+    size_t length = slash == NULL ? 1 : (slash == endpoint ? 1 : (size_t)(slash - endpoint));
+    char *directory = weivel_standard_memory_allocate(length + 1);
+    struct stat status;
+    int looked;
+    if (directory == NULL) {
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    memcpy(directory, slash == NULL ? "." : endpoint, length);
+    directory[length] = '\0';
+    looked = lstat(directory, &status);
+    weivel_standard_memory_release(directory);
+    if (looked != 0) {
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the endpoint's directory cannot be looked at", errno);
+    }
+    if (!S_ISDIR(status.st_mode) || status.st_uid != geteuid() || (status.st_mode & 077) != 0) {
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
+                      "the endpoint's directory is not a directory of this user's alone (mode 0700, not a link)", 0);
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+static int peer_is_this_user(int socket) {
+#if defined(__linux__)
+    struct ucred credentials;
+    socklen_t length = sizeof credentials;
+    return getsockopt(socket, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0 &&
+           credentials.uid == geteuid();
+#else
+    uid_t user;
+    gid_t group;
+    return getpeereid(socket, &user, &group) == 0 && user == geteuid();
+#endif
+}
+
+static weivel_standard_wire_outcome make_wake_pipe(wire_stream_listener *listener, wire_stream_error *error) {
+    int ends[2];
+    if (!open_pipe(ends)) {
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no pipe could be made to interrupt accept with", errno);
+    }
+    listener->wake_read = ends[0];
+    listener->wake_write = ends[1];
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/** 1 when the path holds a socket of this user's that nothing answers: one a listener that died left behind. */
+static int is_abandoned_socket(const struct sockaddr_un *address) {
+    struct stat status;
+    int probe;
+    int refused;
+    if (lstat(address->sun_path, &status) != 0 || !S_ISSOCK(status.st_mode) || status.st_uid != geteuid()) {
+        return 0;
+    }
+    probe = open_socket();
+    if (probe < 0) {
+        return 0;
+    }
+    refused = connect(probe, (const struct sockaddr *)address, sizeof *address) != 0 && errno == ECONNREFUSED;
+    close(probe);
+    return refused;
+}
+
+static int bind_socket(int socket, const struct sockaddr_un *address) {
+    if (bind(socket, (const struct sockaddr *)address, sizeof *address) == 0) {
+        return 1;
+    }
+    if (errno != EADDRINUSE || !is_abandoned_socket(address) || unlink(address->sun_path) != 0) {
+        errno = EADDRINUSE;
+        return 0;
+    }
+    return bind(socket, (const struct sockaddr *)address, sizeof *address) == 0;
+}
+
+static weivel_standard_wire_outcome bind_private(wire_stream_listener *listener, const struct sockaddr_un *address,
+                                                 wire_stream_error *error) {
+    if (!bind_socket(listener->socket, address)) {
+        return errno == EADDRINUSE
+                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
+                            "something is at the endpoint: a listener that answers, or no socket of this user's", 0)
+                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the socket could not be bound", errno);
+    }
+    if (chmod(address->sun_path, S_IRUSR | S_IWUSR) != 0) {
+        int reason = errno;
+        unlink(address->sun_path);
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the socket could not be made the user's alone", reason);
+    }
+    if (listen(listener->socket, BACKLOG) != 0) {
+        int reason = errno;
+        unlink(address->sun_path);
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the socket could not listen", reason);
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+static void close_listener_parts(wire_stream_listener *listener) {
+    if (listener->socket >= 0) {
+        close(listener->socket);
+    }
+    if (listener->wake_read >= 0) {
+        close(listener->wake_read);
+    }
+    if (listener->wake_write >= 0) {
+        close(listener->wake_write);
+    }
+    weivel_standard_memory_release(listener->path);
+    weivel_standard_memory_release(listener);
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endpoint, wire_stream_listener **listener,
+                                                                wire_stream_error *error) {
+    struct sockaddr_un address;
+    wire_stream_listener *made;
+    size_t length = strlen(endpoint);
+    weivel_standard_wire_outcome outcome = address_of(endpoint, &address, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = check_directory(endpoint, error);
+    }
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        return outcome;
+    }
+    made = weivel_standard_memory_allocate_zeroed(1, sizeof *made);
+    if (made == NULL) {
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    made->wake_read = -1;
+    made->wake_write = -1;
+    made->path = weivel_standard_memory_allocate(length + 1);
+    made->socket = open_socket();
+    if (made->path == NULL) {
+        close_listener_parts(made);
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    memcpy(made->path, endpoint, length + 1);
+    outcome = made->socket < 0 ? failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no socket could be made", errno)
+                               : make_wake_pipe(made, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = bind_private(made, &address, error);
+    }
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        close_listener_parts(made);
+        return outcome;
+    }
+    *listener = made;
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+static weivel_standard_wire_outcome make_stream(int socket, wire_stream **stream) {
+    wire_stream *made = weivel_standard_memory_allocate(sizeof *made);
+    if (made == NULL) {
+        close(socket);
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    made->socket = socket;
+    *stream = made;
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/** Waits until a connection is waiting or the listener is interrupted: 1 for a connection. */
+static int wait_for_connection(wire_stream_listener *listener) {
+    struct pollfd watched[2];
+    watched[0].fd = listener->socket;
+    watched[0].events = POLLIN;
+    watched[1].fd = listener->wake_read;
+    watched[1].events = POLLIN;
+    for (;;) {
+        watched[0].revents = 0;
+        watched[1].revents = 0;
+        if (poll(watched, 2, -1) < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return 0;
+        }
+        if (watched[1].revents != 0) {
+            return 0;
+        }
+        if (watched[0].revents != 0) {
+            return 1;
+        }
+    }
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_listener *listener, wire_stream **stream,
+                                                                wire_stream_error *error) {
+    for (;;) {
+        int accepted;
+        if (!wait_for_connection(listener)) {
+            return failed(error, WEIVEL_STANDARD_WIRE_END_OF_STREAM, "the listener was interrupted", 0);
+        }
+        accepted = accept_connection(listener->socket);
+        if (accepted < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == ECONNABORTED) {
+                continue;
+            }
+            return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no connection could be accepted", errno);
+        }
+        if (!peer_is_this_user(accepted)) {
+            close(accepted);
+            return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a process of another user connected", 0);
+        }
+        return make_stream(accepted, stream);
+    }
+}
+
+/** The socket at the endpoint must be one this user made. */
+static weivel_standard_wire_outcome check_socket(const char *endpoint, wire_stream_error *error) {
+    struct stat status;
+    if (lstat(endpoint, &status) != 0) {
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", errno);
+    }
+    if (!S_ISSOCK(status.st_mode) || status.st_uid != geteuid()) {
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the endpoint is not a socket of this user's", 0);
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/**
+ * Connects without blocking, so a listener whose queue is full holds the caller no longer than `milliseconds`: Linux
+ * answers EAGAIN for a full queue of a Unix socket and is retried, and a connect in progress is waited on.
+ */
+static int connect_within(int socket, const struct sockaddr_un *address, uint32_t milliseconds, int *reason) {
+    uint64_t until = weivel_standard_wire_stream_now() + milliseconds;
+    int flags = fcntl(socket, F_GETFL);
+    int connected = 0;
+    fcntl(socket, F_SETFL, flags | O_NONBLOCK);
+    for (;;) {
+        uint64_t now = weivel_standard_wire_stream_now();
+        if (connect(socket, (const struct sockaddr *)address, sizeof *address) == 0 || errno == EISCONN) {
+            connected = 1;
+            break;
+        }
+        *reason = errno;
+        if (now >= until || (*reason != EAGAIN && *reason != EINPROGRESS && *reason != EALREADY &&
+                             *reason != EINTR)) {
+            break;
+        }
+        if (*reason == EINPROGRESS || *reason == EALREADY) {
+            struct pollfd watched;
+            watched.fd = socket;
+            watched.events = POLLOUT;
+            watched.revents = 0;
+            poll(&watched, 1, (int)(until - now));
+        } else {
+            struct timespec pause = {0, 10 * 1000000L};
+            nanosleep(&pause, NULL);
+        }
+    }
+    fcntl(socket, F_SETFL, flags);
+    if (!connected && (*reason == EAGAIN || *reason == EINPROGRESS || *reason == EALREADY || *reason == EINTR)) {
+        *reason = ETIMEDOUT;
+    }
+    return connected;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
+                                                                 wire_stream **stream, wire_stream_error *error) {
+    struct sockaddr_un address;
+    int made;
+    int reason = 0;
+    weivel_standard_wire_outcome outcome = address_of(endpoint, &address, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = check_directory(endpoint, error);
+    }
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = check_socket(endpoint, error);
+    }
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        return outcome;
+    }
+    made = open_socket();
+    if (made < 0) {
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no socket could be made", errno);
+    }
+    if (!connect_within(made, &address, milliseconds, &reason)) {
+        close(made);
+        return reason == ETIMEDOUT
+                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the listener took no connection in time", 0)
+                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
+    }
+    if (!peer_is_this_user(made)) {
+        close(made);
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a process of another user listens at the endpoint", 0);
+    }
+    return make_stream(made, stream);
+}
+
+/** 1 when bytes wait to be read, 0 when the wait ran out. */
+static int wait_readable(int socket, uint32_t milliseconds) {
+    struct pollfd watched;
+    int ready;
+    if (milliseconds == WIRE_STREAM_FOREVER) {
+        return 1;
+    }
+    watched.fd = socket;
+    watched.events = POLLIN;
+    do {
+        watched.revents = 0;
+        ready = poll(&watched, 1, milliseconds > INT32_MAX ? INT32_MAX : (int)milliseconds);
+    } while (ready < 0 && errno == EINTR);
+    return ready != 0;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *stream, void *bytes, size_t length,
+                                                                 size_t *received, uint32_t milliseconds) {
+    unsigned char *at = bytes;
+    *received = 0;
+    while (*received < length) {
+        ssize_t got;
+        if (!wait_readable(stream->socket, milliseconds)) {
+            return WIRE_STREAM_TIMED_OUT;
+        }
+        got = recv(stream->socket, at + *received, length - *received, 0);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            if (got < 0 && errno != ECONNRESET && errno != ENOTCONN) {
+                return WEIVEL_STANDARD_WIRE_BROKEN;
+            }
+            return *received == 0 ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN;
+        }
+        *received += (size_t)got;
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length) {
+    const unsigned char *at = bytes;
+    size_t sent = 0;
+#if defined(MSG_NOSIGNAL)
+    int flags = MSG_NOSIGNAL;
+#else
+    int flags = 0;
+#endif
+    while (sent < length) {
+        ssize_t put = send(stream->socket, at + sent, length - sent, flags);
+        if (put < 0 && errno == EINTR) {
+            continue;
+        }
+        if (put <= 0) {
+            return errno == EPIPE || errno == ECONNRESET || errno == ENOTCONN ? WEIVEL_STANDARD_WIRE_END_OF_STREAM
+                                                                               : WEIVEL_STANDARD_WIRE_BROKEN;
+        }
+        sent += (size_t)put;
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+void weivel_standard_wire_stream_interrupt(wire_stream *stream) {
+    shutdown(stream->socket, SHUT_RDWR);
+}
+
+void weivel_standard_wire_stream_close(wire_stream *stream) {
+    if (stream != NULL) {
+        close(stream->socket);
+        weivel_standard_memory_release(stream);
+    }
+}
+
+void weivel_standard_wire_stream_listener_interrupt(wire_stream_listener *listener) {
+    unsigned char wake = 1;
+    ssize_t written;
+    do {
+        written = write(listener->wake_write, &wake, 1);
+    } while (written < 0 && errno == EINTR);
+}
+
+void weivel_standard_wire_stream_listener_close(wire_stream_listener *listener) {
+    if (listener != NULL) {
+        unlink(listener->path);
+        close_listener_parts(listener);
+    }
+}
+
+uint64_t weivel_standard_wire_stream_now(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+}
+
+#if !(defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__))
+/** Reads the random device, for a system with neither getrandom nor arc4random_buf. */
+static int read_random_device(unsigned char *bytes, size_t length) {
+    int device = open("/dev/urandom", O_RDONLY);
+    size_t filled = 0;
+    if (device < 0) {
+        return 0;
+    }
+    keep_from_children(device);
+    while (filled < length) {
+        ssize_t got = read(device, bytes + filled, length - filled);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            close(device);
+            return 0;
+        }
+        filled += (size_t)got;
+    }
+    close(device);
+    return 1;
+}
+#endif
+
+int weivel_standard_wire_stream_random(void *bytes, size_t length) {
+#if defined(__linux__)
+    unsigned char *at = bytes;
+    size_t filled = 0;
+    while (filled < length) {
+        ssize_t got = getrandom(at + filled, length - filled, 0);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got < 0) {
+            return read_random_device(at + filled, length - filled);
+        }
+        filled += (size_t)got;
+    }
+    return 1;
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(bytes, length);
+    return 1;
+#else
+    return read_random_device(bytes, length);
+#endif
+}

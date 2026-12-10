@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-a-text-holding-nul",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "find",
+    "part": "inputs",
+    "bytes": "01 02000000 6100 00000000 00000000"
+  },
+  "then": {
+    "refused": true,
+    "path": "key"
+  }
+}

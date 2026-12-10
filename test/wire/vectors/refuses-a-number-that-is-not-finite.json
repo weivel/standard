@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-a-number-that-is-not-finite",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "tree",
+    "part": "inputs",
+    "bytes": "01 03 000000000000f07f"
+  },
+  "then": {
+    "refused": true,
+    "path": "value"
+  }
+}

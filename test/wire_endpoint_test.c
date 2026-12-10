@@ -1,0 +1,695 @@
+/**
+ * @file
+ * The default transport: frames crossing whole and in order, a wrong secret and another version refused, the other
+ * side's close read as the end of the stream, interrupts, many writers on one connection, and what keeps another user
+ * out, as far as one machine can show it.
+ */
+
+#include "test_threads.h"
+
+#include "check.h"
+#include "wire/endpoints.h"
+#include "wire_endpoint_internal.h"
+
+#include "weivel/wire.h"
+#include "weivel/wire_endpoint.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#include <aclapi.h>
+#include <process.h>
+#else
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+#define WRITERS 4
+#define FRAMES_PER_WRITER 40
+/** Past what one send moves at once, so frames written without the connection's lock would interleave. */
+#define LARGEST_WRITTEN_FRAME ((size_t)512 * 1024)
+#define LARGE_PAYLOAD ((size_t)1024 * 1024)
+
+static weivel_standard_wire_session SESSION;
+static weivel_standard_wire_session WRONG_SESSION;
+
+/** A frame of `kind` carrying `length` bytes, each the low byte of `seed` plus its index. */
+static void build_frame(weivel_standard_wire_buffer *buffer, uint64_t call, size_t length, unsigned seed) {
+    weivel_standard_wire_header header;
+    size_t at;
+    memset(&header, 0, sizeof header);
+    header.size = (uint32_t)sizeof header;
+    header.kind = WEIVEL_STANDARD_WIRE_CALL;
+    header.call = call;
+    buffer->length = 0;
+    CHECK(weivel_standard_wire_frame_begin(buffer, &header) == WEIVEL_STATUS_OK);
+    if (buffer->capacity < buffer->length + length) {
+        uint8_t *grown = realloc(buffer->bytes, buffer->length + length);
+        if (grown == NULL) {
+            fprintf(stderr, "build_frame: out of memory\n");
+            exit(2);
+        }
+        buffer->bytes = grown;
+        buffer->capacity = buffer->length + length;
+    }
+    for (at = 0; at < length; at++) {
+        buffer->bytes[buffer->length + at] = (uint8_t)(seed + at);
+    }
+    buffer->length += length;
+    CHECK(weivel_standard_wire_frame_end(buffer, 0, NULL) == WEIVEL_STATUS_OK);
+}
+
+/** 1 when the frame holds what build_frame made for `seed`, its call id answered. */
+static int frame_holds(const weivel_standard_wire_buffer *frame, unsigned seed, uint64_t *call) {
+    weivel_standard_wire_header header;
+    const uint8_t *payload = NULL;
+    size_t length = 0;
+    size_t at;
+    memset(&header, 0, sizeof header);
+    header.size = (uint32_t)sizeof header;
+    if (weivel_standard_wire_frame_parse(frame->bytes, frame->length, &header, &payload, &length) !=
+        WEIVEL_STATUS_OK) {
+        return 0;
+    }
+    for (at = 0; at < length; at++) {
+        if (payload[at] != (uint8_t)(seed + at)) {
+            return 0;
+        }
+    }
+    *call = header.call;
+    return 1;
+}
+
+typedef struct echo_server {
+    weivel_standard_wire_listener *listener;
+    weivel_standard_wire_session session;
+    weivel_standard_wire_outcome accepted;
+    weivel_standard_wire_outcome last_read;
+    size_t frames_echoed;
+    weivel_standard_wire_connection *connection;
+    guarded_flag connected;
+} echo_server;
+
+/** Accepts one connection and writes back every frame it reads until the stream ends. */
+static void serve_echo(void *argument) {
+    echo_server *server = argument;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    server->accepted = weivel_standard_wire_accept(server->listener, &server->connection, NULL);
+    if (server->accepted == WEIVEL_STANDARD_WIRE_DONE) {
+        server->accepted = weivel_standard_wire_handshake(server->connection, &server->session, NULL);
+    }
+    if (server->accepted != WEIVEL_STANDARD_WIRE_DONE) {
+        weivel_standard_wire_connection_close(server->connection);
+        server->connection = NULL;
+    }
+    flag_set(&server->connected);
+    if (server->accepted != WEIVEL_STANDARD_WIRE_DONE) {
+        return;
+    }
+    for (;;) {
+        server->last_read = weivel_standard_wire_read_frame(server->connection, NULL, &frame);
+        if (server->last_read != WEIVEL_STANDARD_WIRE_DONE ||
+            weivel_standard_wire_write_frame(server->connection, frame.bytes, frame.length) !=
+                WEIVEL_STANDARD_WIRE_DONE) {
+            break;
+        }
+        server->frames_echoed++;
+    }
+    weivel_standard_wire_buffer_release(&frame);
+}
+
+static void start_echo(echo_server *server, const char *endpoint, started_thread *thread) {
+    memset(server, 0, sizeof *server);
+    flag_initialise(&server->connected);
+    server->listener = listen_at(endpoint);
+    server->session = SESSION;
+    CHECK(thread_start(thread, serve_echo, server));
+}
+
+static void stop_echo(echo_server *server, started_thread *thread) {
+    thread_join(thread);
+    weivel_standard_wire_connection_close(server->connection);
+    weivel_standard_wire_listener_close(server->listener);
+    flag_destroy(&server->connected);
+}
+
+static void echo_round_trip(weivel_standard_wire_connection *connection, size_t length, unsigned seed,
+                            uint64_t call) {
+    weivel_standard_wire_buffer sent = empty_buffer();
+    weivel_standard_wire_buffer received = empty_buffer();
+    uint64_t call_back = 0;
+    build_frame(&sent, call, length, seed);
+    CHECK(weivel_standard_wire_write_frame(connection, sent.bytes, sent.length) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(weivel_standard_wire_read_frame(connection, NULL, &received) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(received.length == sent.length && frame_holds(&received, seed, &call_back) && call_back == call);
+    free(sent.bytes);
+    weivel_standard_wire_buffer_release(&received);
+}
+
+static void frames_cross_whole_and_the_close_ends_the_stream(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    weivel_standard_wire_connection *connection = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_DONE);
+    echo_round_trip(connection, 64, 7, 1);
+    echo_round_trip(connection, 0, 0, 2);
+    echo_round_trip(connection, LARGE_PAYLOAD, 3, 3);
+    echo_round_trip(connection, 64, 9, UINT64_MAX);
+    weivel_standard_wire_connection_close(connection);
+    stop_echo(&server, &thread);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(server.frames_echoed == 4);
+    CHECK(server.last_read == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+}
+
+static void a_wrong_secret_or_version_is_refused_on_both_sides(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_refusal refusal;
+    memset(&refusal, 0, sizeof refusal);
+    refusal.size = (uint32_t)sizeof refusal;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect(endpoint, &WRONG_SESSION, &connection, &refusal) ==
+          WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(connection == NULL && refusal.detail != NULL);
+    weivel_standard_refusal_release(&refusal);
+    stop_echo(&server, &thread);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_REFUSED && server.connection == NULL);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect_speaking(endpoint, WEIVEL_STANDARD_WIRE_VERSION + 1, &SESSION,
+                                                &connection, &refusal) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(refusal.detail != NULL && strstr(refusal.detail, "version") != NULL);
+    weivel_standard_refusal_release(&refusal);
+    stop_echo(&server, &thread);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_REFUSED);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    {
+        weivel_standard_wire_session short_session = session_of(TEST_SECRET, 31, 0);
+        CHECK(weivel_standard_wire_connect(endpoint, &short_session, &connection, NULL) ==
+              WEIVEL_STANDARD_WIRE_MALFORMED);
+    }
+    weivel_standard_wire_listener_interrupt(server.listener);
+    stop_echo(&server, &thread);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+}
+
+static void an_interrupt_ends_a_blocked_accept_and_a_blocked_read(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    sleep_milliseconds(50);
+    weivel_standard_wire_listener_interrupt(server.listener);
+    CHECK(wait_for(&server.connected));
+    stop_echo(&server, &thread);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(wait_for(&server.connected));
+    sleep_milliseconds(50);
+    weivel_standard_wire_interrupt(server.connection);
+    thread_join(&thread);
+    CHECK(server.last_read == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    CHECK(weivel_standard_wire_read_frame(server.connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    weivel_standard_wire_connection_close(connection);
+    weivel_standard_wire_connection_close(server.connection);
+    weivel_standard_wire_listener_close(server.listener);
+    flag_destroy(&server.connected);
+    weivel_standard_wire_buffer_release(&frame);
+}
+
+static uint64_t call_of(const weivel_standard_wire_buffer *frame) {
+    weivel_standard_wire_header header;
+    const uint8_t *payload = NULL;
+    size_t length = 0;
+    memset(&header, 0, sizeof header);
+    header.size = (uint32_t)sizeof header;
+    if (weivel_standard_wire_frame_parse(frame->bytes, frame->length, &header, &payload, &length) !=
+        WEIVEL_STATUS_OK) {
+        return 0;
+    }
+    return header.call;
+}
+
+typedef struct writer {
+    weivel_standard_wire_connection *connection;
+    unsigned identity;
+    int failures;
+} writer;
+
+static void write_many(void *argument) {
+    writer *self = argument;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    unsigned at;
+    for (at = 0; at < FRAMES_PER_WRITER; at++) {
+        size_t length = 1 + (size_t)((self->identity * 7919u + at * 104729u) % LARGEST_WRITTEN_FRAME);
+        build_frame(&frame, ((uint64_t)self->identity << 32) | at, length, self->identity * 31u + at);
+        if (weivel_standard_wire_write_frame(self->connection, frame.bytes, frame.length) !=
+            WEIVEL_STANDARD_WIRE_DONE) {
+            self->failures++;
+        }
+    }
+    free(frame.bytes);
+}
+
+static void many_writers_never_interleave_their_frames(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    started_thread threads[WRITERS];
+    writer writers[WRITERS];
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    unsigned next[WRITERS] = {0};
+    unsigned received;
+    int intact = 1;
+    unsigned at;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_DONE);
+    for (at = 0; at < WRITERS; at++) {
+        writers[at].connection = connection;
+        writers[at].identity = at + 1;
+        writers[at].failures = 0;
+        CHECK(thread_start(&threads[at], write_many, &writers[at]));
+    }
+    for (received = 0; received < WRITERS * FRAMES_PER_WRITER && intact; received++) {
+        uint64_t call = 0;
+        unsigned identity;
+        unsigned sequence;
+        if (weivel_standard_wire_read_frame(connection, NULL, &frame) != WEIVEL_STANDARD_WIRE_DONE) {
+            intact = 0;
+            break;
+        }
+        call = call_of(&frame);
+        identity = (unsigned)(call >> 32);
+        sequence = (unsigned)(call & 0xFFFFFFFFu);
+        if (identity < 1 || identity > WRITERS || sequence != next[identity - 1] ||
+            !frame_holds(&frame, identity * 31u + sequence, &call)) {
+            intact = 0;
+            break;
+        }
+        next[identity - 1]++;
+    }
+    for (at = 0; at < WRITERS; at++) {
+        thread_join(&threads[at]);
+        CHECK(writers[at].failures == 0);
+    }
+    CHECK(intact && received == WRITERS * FRAMES_PER_WRITER);
+    weivel_standard_wire_connection_close(connection);
+    stop_echo(&server, &thread);
+    weivel_standard_wire_buffer_release(&frame);
+}
+
+static void a_frame_past_the_readers_limit_is_refused(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer sent = empty_buffer();
+    weivel_standard_wire_buffer frame = empty_buffer();
+    weivel_standard_wire_limits limits;
+    memset(&limits, 0, sizeof limits);
+    limits.size = (uint32_t)sizeof limits;
+    limits.frame_bytes = 100;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_DONE);
+    build_frame(&sent, 1, 1000, 1);
+    CHECK(weivel_standard_wire_write_frame(connection, sent.bytes, sent.length) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(weivel_standard_wire_read_frame(connection, &limits, &frame) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(frame.capacity < 1000);
+    CHECK(weivel_standard_wire_write_frame(connection, sent.bytes, sent.length - 1) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    weivel_standard_wire_connection_close(connection);
+    stop_echo(&server, &thread);
+    free(sent.bytes);
+    weivel_standard_wire_buffer_release(&frame);
+}
+
+static void malformed_calls_are_refused(void) {
+    weivel_standard_wire_listener *listener = NULL;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    char long_endpoint[2048];
+    memset(long_endpoint, 'x', sizeof long_endpoint - 1);
+    long_endpoint[sizeof long_endpoint - 1] = '\0';
+    CHECK(weivel_standard_wire_listen(NULL, &listener, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_listen(long_endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_connect(long_endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_connect("x", NULL, &connection, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_accept(NULL, &connection, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_handshake(NULL, &SESSION, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    weivel_standard_wire_connection_retain(NULL);
+    weivel_standard_wire_listener_retain(NULL);
+    CHECK(weivel_standard_wire_read_frame(NULL, NULL, &frame) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_write_frame(NULL, frame.bytes, 0) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(listener == NULL && connection == NULL);
+    weivel_standard_wire_interrupt(NULL);
+    weivel_standard_wire_listener_interrupt(NULL);
+    weivel_standard_wire_connection_close(NULL);
+    weivel_standard_wire_listener_close(NULL);
+}
+
+static void something_already_at_the_endpoint_is_refused(void) {
+    char endpoint[600];
+    weivel_standard_wire_listener *first;
+    weivel_standard_wire_listener *second = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    first = listen_at(endpoint);
+    CHECK(weivel_standard_wire_listen(endpoint, &second, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(second == NULL);
+    weivel_standard_wire_listener_close(first);
+}
+
+#if defined(_WIN32)
+
+static void only_a_local_pipe_name_is_an_endpoint(void) {
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_listener *listener = NULL;
+    CHECK(weivel_standard_wire_connect("\\\\server\\pipe\\weivel", &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_listen("C:\\weivel", &listener, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_listen("\\\\.\\pipe\\a\\b", &listener, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
+    CHECK(weivel_standard_wire_connect("\\\\.\\pipe\\weivel-nothing-listens-here", &SESSION,
+                                       &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+}
+
+static PSID token_user(void) {
+    static BYTE buffer[256];
+    HANDLE token;
+    DWORD needed = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return NULL;
+    }
+    if (!GetTokenInformation(token, TokenUser, buffer, sizeof buffer, &needed)) {
+        CloseHandle(token);
+        return NULL;
+    }
+    CloseHandle(token);
+    return ((TOKEN_USER *)buffer)->User.Sid;
+}
+
+static void the_pipe_grants_its_user_alone(void) {
+    char endpoint[600];
+    wchar_t wide[600];
+    weivel_standard_wire_listener *listener;
+    PSID owner = NULL;
+    PACL access = NULL;
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    ACCESS_ALLOWED_ACE *entry = NULL;
+    PSID user = token_user();
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    MultiByteToWideChar(CP_UTF8, 0, endpoint, -1, wide, 600);
+    {
+        HANDLE opened = CreateFileW(wide, READ_CONTROL, 0, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD looked = opened == INVALID_HANDLE_VALUE
+                           ? GetLastError()
+                           : GetSecurityInfo(opened, SE_KERNEL_OBJECT,
+                                             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, NULL,
+                                             &access, NULL, &descriptor);
+        if (looked != ERROR_SUCCESS) {
+            fprintf(stderr, "the pipe's security: %lu\n", (unsigned long)looked);
+        }
+        CHECK(looked == ERROR_SUCCESS);
+        if (opened != INVALID_HANDLE_VALUE) {
+            CloseHandle(opened);
+        }
+    }
+    CHECK(user != NULL && owner != NULL && EqualSid(owner, user));
+    CHECK(access != NULL && access->AceCount == 2);
+    CHECK(access != NULL && GetAce(access, 0, (void **)&entry) && entry->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+          EqualSid((PSID)&entry->SidStart, user) && (entry->Mask & FILE_CREATE_PIPE_INSTANCE) == 0 &&
+          (entry->Mask & (WRITE_DAC | WRITE_OWNER)) == 0);
+    CHECK(access != NULL && GetAce(access, 1, (void **)&entry) && entry->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+          (entry->Mask & (FILE_CREATE_PIPE_INSTANCE | WRITE_DAC | WRITE_OWNER)) == 0);
+    if (descriptor != NULL) {
+        LocalFree(descriptor);
+    }
+    weivel_standard_wire_listener_close(listener);
+}
+
+/** The same user stands no instance of its own beside the listener's, and cannot take back the right to. */
+static void no_process_stands_an_instance_beside_the_listeners(void) {
+    char endpoint[600];
+    wchar_t wide[600];
+    weivel_standard_wire_listener *listener;
+    HANDLE squatter;
+    HANDLE rewriter;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    MultiByteToWideChar(CP_UTF8, 0, endpoint, -1, wide, 600);
+    squatter = CreateNamedPipeW(wide, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                                PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, NULL);
+    CHECK(squatter == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+    if (squatter != INVALID_HANDLE_VALUE) {
+        CloseHandle(squatter);
+    }
+    rewriter = CreateFileW(wide, GENERIC_READ | WRITE_DAC, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(rewriter == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+    if (rewriter != INVALID_HANDLE_VALUE) {
+        CloseHandle(rewriter);
+    }
+    weivel_standard_wire_listener_close(listener);
+}
+
+#define SQUAT_TRIALS 100
+
+typedef struct squatter {
+    wchar_t name[128];
+    volatile LONG going;
+    volatile LONG done;
+    volatile LONG won;
+    HANDLE instance;
+} squatter;
+
+/** Spins making an instance of the name, as a process racing the listener's listen would. */
+static void squat(void *argument) {
+    squatter *racing = argument;
+    while (!racing->going) {
+    }
+    while (!racing->done) {
+        HANDLE made = CreateNamedPipeW(racing->name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                       PIPE_TYPE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, NULL);
+        if (made != INVALID_HANDLE_VALUE) {
+            racing->instance = made;
+            InterlockedExchange(&racing->won, 1);
+            return;
+        }
+    }
+}
+
+/** However the race falls, listen never succeeds beside an instance another process made. */
+static void a_listener_never_stands_beside_a_foreign_instance(void) {
+    int trial;
+    int beside = 0;
+    for (trial = 0; trial < SQUAT_TRIALS; trial++) {
+        char endpoint[600];
+        squatter racing;
+        started_thread thread;
+        weivel_standard_wire_listener *listener = NULL;
+        weivel_standard_wire_outcome outcome;
+        memset(&racing, 0, sizeof racing);
+        fresh_endpoint(endpoint, sizeof endpoint);
+        MultiByteToWideChar(CP_UTF8, 0, endpoint, -1, racing.name, 128);
+        CHECK(thread_start(&thread, squat, &racing));
+        InterlockedExchange(&racing.going, 1);
+        outcome = weivel_standard_wire_listen(endpoint, &listener, NULL);
+        Sleep(2);
+        InterlockedExchange(&racing.done, 1);
+        thread_join(&thread);
+        if (outcome == WEIVEL_STANDARD_WIRE_DONE && racing.won) {
+            beside++;
+        }
+        if (racing.instance != NULL) {
+            CloseHandle(racing.instance);
+        }
+        weivel_standard_wire_listener_close(listener);
+    }
+    if (beside > 0) {
+        fprintf(stderr, "listen succeeded beside a foreign instance in %d of %d trials\n", beside, SQUAT_TRIALS);
+    }
+    CHECK(beside == 0);
+}
+
+static void keep_another_user_out(void) {
+    a_listener_never_stands_beside_a_foreign_instance();
+    only_a_local_pipe_name_is_an_endpoint();
+    the_pipe_grants_its_user_alone();
+    no_process_stands_an_instance_beside_the_listeners();
+}
+
+#else
+
+static void the_socket_is_made_for_its_user_alone(void) {
+    char endpoint[600];
+    weivel_standard_wire_listener *listener;
+    struct stat status;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    CHECK(lstat(endpoint, &status) == 0 && S_ISSOCK(status.st_mode) && (status.st_mode & 0777) == 0600 &&
+          status.st_uid == geteuid());
+    weivel_standard_wire_listener_close(listener);
+    CHECK(lstat(endpoint, &status) != 0);
+}
+
+static void a_directory_others_reach_is_refused(void) {
+    char directory[600];
+    char endpoint[700];
+    weivel_standard_wire_listener *listener = NULL;
+    weivel_standard_wire_connection *connection = NULL;
+    snprintf(directory, sizeof directory, "%s/open", endpoints_directory());
+    CHECK(mkdir(directory, 0700) == 0 && chmod(directory, 0755) == 0);
+    snprintf(endpoint, sizeof endpoint, "%s/e", directory);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(listener == NULL && connection == NULL);
+    rmdir(directory);
+}
+
+static void something_not_a_socket_is_refused(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *connection = NULL;
+    FILE *file;
+    snprintf(endpoint, sizeof endpoint, "%s/plain", endpoints_directory());
+    file = fopen(endpoint, "w");
+    CHECK(file != NULL);
+    if (file != NULL) {
+        fclose(file);
+    }
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_REFUSED);
+    remove(endpoint);
+}
+
+/** Run as root, as in a container, a child dropping to another user must not get through. */
+static void another_user_is_refused(void) {
+    char endpoint[600];
+    weivel_standard_wire_listener *listener;
+    pid_t child;
+    int status = 0;
+    if (geteuid() != 0) {
+        printf("wire_endpoint_test: not root, so no second user to try\n");
+        return;
+    }
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    child = fork();
+    if (child == 0) {
+        weivel_standard_wire_connection *connection = NULL;
+        if (setgid(65534) != 0 || setuid(65534) != 0) {
+            _exit(3);
+        }
+        _exit(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+                      WEIVEL_STANDARD_WIRE_DONE
+                  ? 1
+                  : 0);
+    }
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    weivel_standard_wire_listener_close(listener);
+}
+
+/** In a child dropped to another user: listens in a directory of its own and exits 0 when its accept refuses. */
+static void listen_as_another_user(int report) {
+    char directory[] = "/tmp/weivel-wire-other-XXXXXX";
+    char endpoint[64];
+    weivel_standard_wire_listener *listener = NULL;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_outcome accepted;
+    if (setgid(65534) != 0 || setuid(65534) != 0 || mkdtemp(directory) == NULL) {
+        _exit(3);
+    }
+    snprintf(endpoint, sizeof endpoint, "%s/e", directory);
+    if (weivel_standard_wire_listen(endpoint, &listener, NULL) != WEIVEL_STANDARD_WIRE_DONE ||
+        write(report, endpoint, sizeof endpoint) != (ssize_t)sizeof endpoint) {
+        _exit(4);
+    }
+    accepted = weivel_standard_wire_accept(listener, &connection, NULL);
+    weivel_standard_wire_listener_close(listener);
+    rmdir(directory);
+    _exit(accepted == WEIVEL_STANDARD_WIRE_REFUSED ? 0 : 5);
+}
+
+/** Root reaches any directory, so only the listener's own check of who connected keeps root's connection out. */
+static void a_listener_refuses_a_connection_from_another_user(void) {
+    int ends[2];
+    char endpoint[64];
+    struct sockaddr_un address;
+    weivel_standard_wire_connection *connection = NULL;
+    int raw;
+    int status = 0;
+    pid_t child;
+    if (geteuid() != 0 || pipe(ends) != 0) {
+        return;
+    }
+    child = fork();
+    if (child == 0) {
+        close(ends[0]);
+        listen_as_another_user(ends[1]);
+    }
+    close(ends[1]);
+    CHECK(read(ends[0], endpoint, sizeof endpoint) == (ssize_t)sizeof endpoint);
+    close(ends[0]);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_REFUSED);
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
+    raw = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(raw >= 0 && connect(raw, (const struct sockaddr *)&address, sizeof address) == 0);
+    close(raw);
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void keep_another_user_out(void) {
+    a_listener_refuses_a_connection_from_another_user();
+    the_socket_is_made_for_its_user_alone();
+    a_directory_others_reach_is_refused();
+    something_not_a_socket_is_refused();
+    another_user_is_refused();
+}
+
+#endif
+
+int main(void) {
+    SESSION = session_of(TEST_SECRET, sizeof TEST_SECRET - 1, 0);
+    WRONG_SESSION = session_of(TEST_WRONG_SECRET, sizeof TEST_WRONG_SECRET - 1, 0);
+    if (!endpoints_begin()) {
+        fprintf(stderr, "wire_endpoint_test: no directory for the endpoints\n");
+        return 2;
+    }
+    frames_cross_whole_and_the_close_ends_the_stream();
+    a_wrong_secret_or_version_is_refused_on_both_sides();
+    an_interrupt_ends_a_blocked_accept_and_a_blocked_read();
+    many_writers_never_interleave_their_frames();
+    a_frame_past_the_readers_limit_is_refused();
+    malformed_calls_are_refused();
+    something_already_at_the_endpoint_is_refused();
+    keep_another_user_out();
+    endpoints_end();
+    return check_summary("wire_endpoint_test");
+}

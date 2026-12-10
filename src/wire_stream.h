@@ -1,0 +1,62 @@
+#ifndef WEIVEL_STANDARD_WIRE_STREAM_H
+#define WEIVEL_STANDARD_WIRE_STREAM_H
+
+#include "weivel/wire_endpoint.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/**
+ * The byte stream a connection runs over, one implementation per platform, as the file module is split: a Unix
+ * domain socket, or a named pipe. Each checks who is at the other end before it hands out a stream, and supplies the
+ * clock and the randomness the handshake needs; frames, the handshake, the counts and the locks are
+ * `wire_endpoint.c`'s.
+ */
+typedef struct wire_stream wire_stream;
+typedef struct wire_stream_listener wire_stream_listener;
+
+/** Why a stream call did not end DONE: a sentence, and the system's error number, 0 when there is none. */
+typedef struct wire_stream_error {
+    const char *reason;
+    long code;
+} wire_stream_error;
+
+/** A receive that ran past its wait, which only a handshake's reads give one. */
+#define WIRE_STREAM_TIMED_OUT ((weivel_standard_wire_outcome)100)
+/** A receive that waits as long as it takes. */
+#define WIRE_STREAM_FOREVER UINT32_MAX
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endpoint, wire_stream_listener **listener,
+                                                                wire_stream_error *error);
+
+/** Waits for a connection from the listener's own user; REFUSED, the connection closed, for another user. */
+weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_listener *listener, wire_stream **stream,
+                                                                wire_stream_error *error);
+
+/** Connects within `milliseconds`, so a listener whose queue is full or whose pipe is busy ends in time. */
+weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
+                                                                 wire_stream **stream, wire_stream_error *error);
+
+/**
+ * Reads exactly `length` bytes, waiting at most `milliseconds` for each piece, or for ever. END_OF_STREAM when the
+ * other side closed, or the stream was interrupted, before any of them arrived; BROKEN when it closed part way,
+ * `*received` saying how many came; WIRE_STREAM_TIMED_OUT when a wait ran out.
+ */
+weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *stream, void *bytes, size_t length,
+                                                                 size_t *received, uint32_t milliseconds);
+
+/** Writes all `length` bytes; END_OF_STREAM when the other side has gone or the stream was interrupted. */
+weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length);
+
+void weivel_standard_wire_stream_interrupt(wire_stream *stream);
+void weivel_standard_wire_stream_close(wire_stream *stream);
+void weivel_standard_wire_stream_listener_interrupt(wire_stream_listener *listener);
+void weivel_standard_wire_stream_listener_close(wire_stream_listener *listener);
+
+/** Milliseconds from a fixed point, never going back, for the handshake's deadline. */
+uint64_t weivel_standard_wire_stream_now(void);
+
+/** Fills `bytes` from the operating system's random source; 0 when it cannot. */
+int weivel_standard_wire_stream_random(void *bytes, size_t length);
+
+#endif

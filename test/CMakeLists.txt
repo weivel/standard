@@ -192,3 +192,37 @@ foreach(scenario
             -DCHECK_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/layouts/layouts_check.cmake
             -P ${CMAKE_CURRENT_SOURCE_DIR}/layouts/layouts_check_test.cmake)
 endforeach()
+
+function(wire_test name source)
+    standard_test(${name} ${source} ${ARGN})
+    target_sources(${name} PRIVATE wire/samples.c)
+    target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    weivel_describe(${name}
+        HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/probe.h
+        PREFIX wire_probe_described_
+        SERVICE probe SYMBOL wire_probe_description)
+    weivel_describe(${name}
+        HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/refused.h
+        PREFIX wire_refused_described_
+        SERVICE takes_definition SYMBOL wire_takes_definition_description
+        SERVICE answers_definition SYMBOL wire_answers_definition_description
+        SERVICE carries_definition SYMBOL wire_carries_definition_description
+        SERVICE carries_description SYMBOL wire_carries_description_description)
+endfunction()
+wire_test(wire_codec_test wire_codec_test weivel_standard)
+wire_test(wire_codec_shared_test wire_codec_test weivel_standard_shared)
+wire_test(wire_memory_test wire_memory_test weivel_standard_testing)
+foreach(transport_test wire_endpoint_test wire_handshake_test)
+    standard_test(${transport_test} ${transport_test} weivel_standard)
+    target_sources(${transport_test} PRIVATE test_threads.c wire/endpoints.c)
+    target_include_directories(${transport_test} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    set_tests_properties(${transport_test} PROPERTIES TIMEOUT 120)
+endforeach()
+standard_test(host_plan_test host_plan_test weivel_standard_testing)
+target_include_directories(host_plan_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+wire_test(wire_vectors_test wire_vectors_test weivel_standard)
+target_compile_definitions(wire_vectors_test PRIVATE WEIVEL_WIRE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/wire/vectors")
+standard_test(hmac_test hmac_test weivel_standard)
+target_include_directories(hmac_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+wire_test(wire_stack_test wire_stack_test weivel_standard)
+target_sources(wire_stack_test PRIVATE test_threads.c)

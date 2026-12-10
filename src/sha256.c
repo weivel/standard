@@ -1,5 +1,7 @@
 #include "weivel/sha256.h"
 
+#include "hmac.h"
+
 #include "allocation.h"
 #include "report.h"
 
@@ -62,44 +64,69 @@ static void compress(uint32_t state[8], const uint8_t *block) {
     }
 }
 
-/** The one or two blocks that close a message: its last partial block, the 0x80 marker, zeros, the bit length. */
-static size_t build_tail(const uint8_t *rest, size_t rest_length, uint64_t bit_length, uint8_t tail[2 * BLOCK_BYTES]) {
-    size_t tail_length = rest_length + 1 + 8 <= BLOCK_BYTES ? BLOCK_BYTES : 2 * BLOCK_BYTES;
+static void write_digest(const uint32_t state[8], uint8_t out[WEIVEL_STANDARD_SHA256_BYTES]) {
     unsigned at;
-    memset(tail, 0, 2 * BLOCK_BYTES);
-    if (rest_length > 0) {
-        memcpy(tail, rest, rest_length);
-    }
-    tail[rest_length] = 0x80;
-    for (at = 0; at < 8; at++) {
-        tail[tail_length - 1 - at] = (uint8_t)(bit_length >> (8 * at));
-    }
-    return tail_length;
-}
-
-void weivel_standard_sha256(const void *bytes, size_t length, uint8_t out[WEIVEL_STANDARD_SHA256_BYTES]) {
-    uint32_t state[8];
-    const uint8_t *cursor = bytes;
-    size_t whole_blocks = length / BLOCK_BYTES;
-    size_t at;
-    uint8_t tail[2 * BLOCK_BYTES];
-    size_t tail_length;
-    const uint8_t *rest;
-    memcpy(state, INITIAL_STATE, sizeof state);
-    for (at = 0; at < whole_blocks; at++) {
-        compress(state, cursor + at * BLOCK_BYTES);
-    }
-    rest = whole_blocks == 0 ? cursor : cursor + whole_blocks * BLOCK_BYTES;
-    tail_length = build_tail(rest, length % BLOCK_BYTES, (uint64_t)length * 8, tail);
-    for (at = 0; at < tail_length; at += BLOCK_BYTES) {
-        compress(state, tail + at);
-    }
     for (at = 0; at < 8; at++) {
         out[at * 4] = (uint8_t)(state[at] >> 24);
         out[at * 4 + 1] = (uint8_t)(state[at] >> 16);
         out[at * 4 + 2] = (uint8_t)(state[at] >> 8);
         out[at * 4 + 3] = (uint8_t)state[at];
     }
+}
+
+void weivel_standard_sha256_begin(weivel_standard_sha256_context *context) {
+    memcpy(context->state, INITIAL_STATE, sizeof context->state);
+    context->pending_length = 0;
+    context->length = 0;
+}
+
+void weivel_standard_sha256_add(weivel_standard_sha256_context *context, const void *bytes, size_t length) {
+    const uint8_t *cursor = bytes;
+    context->length += length;
+    while (length > 0) {
+        size_t taken = BLOCK_BYTES - context->pending_length;
+        if (context->pending_length == 0 && length >= BLOCK_BYTES) {
+            compress(context->state, cursor);
+            cursor += BLOCK_BYTES;
+            length -= BLOCK_BYTES;
+            continue;
+        }
+        if (taken > length) {
+            taken = length;
+        }
+        memcpy(context->pending + context->pending_length, cursor, taken);
+        context->pending_length += taken;
+        cursor += taken;
+        length -= taken;
+        if (context->pending_length == BLOCK_BYTES) {
+            compress(context->state, context->pending);
+            context->pending_length = 0;
+        }
+    }
+}
+
+void weivel_standard_sha256_finish(weivel_standard_sha256_context *context, uint8_t out[WEIVEL_STANDARD_SHA256_BYTES]) {
+    uint64_t bit_length = context->length * 8;
+    uint8_t closing[BLOCK_BYTES + 8];
+    size_t closing_length = context->pending_length < BLOCK_BYTES - 8 ? BLOCK_BYTES - context->pending_length
+                                                                       : 2 * BLOCK_BYTES - context->pending_length;
+    unsigned at;
+    memset(closing, 0, sizeof closing);
+    closing[0] = 0x80;
+    for (at = 0; at < 8; at++) {
+        closing[closing_length - 1 - at] = (uint8_t)(bit_length >> (8 * at));
+    }
+    weivel_standard_sha256_add(context, closing, closing_length);
+    write_digest(context->state, out);
+}
+
+void weivel_standard_sha256(const void *bytes, size_t length, uint8_t out[WEIVEL_STANDARD_SHA256_BYTES]) {
+    weivel_standard_sha256_context context;
+    weivel_standard_sha256_begin(&context);
+    if (length > 0) {
+        weivel_standard_sha256_add(&context, bytes, length);
+    }
+    weivel_standard_sha256_finish(&context, out);
 }
 
 void weivel_standard_sha256_hex(const void *bytes, size_t length, char out[WEIVEL_STANDARD_SHA256_HEX_LENGTH + 1]) {
