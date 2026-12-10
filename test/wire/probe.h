@@ -3,13 +3,15 @@
 
 /**
  * @file
- * A contract that reaches every kind the wire carries, described by weivel-describe for the codec's tests. Nothing
- * implements it: the tests encode what a consumer would hand in and decode it as a provider would receive it.
+ * A contract that reaches every kind the wire carries, described by weivel-describe into the shared test library
+ * `weivel_standard_wire_probe` for the codec's tests and the conformance kit's byte vectors. Nothing implements it:
+ * the tests encode what a consumer would hand in and decode it as a provider would receive it.
  */
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "export.h"
 #include "weivel/description.h"
 #include "weivel/services.h"
 #include "weivel/value.h"
@@ -145,6 +147,6 @@ typedef struct probe {
 } probe;
 
 /** The probe's description, written by weivel-describe. */
-const weivel_standard_description *wire_probe_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_probe_description(void);
 
 #endif

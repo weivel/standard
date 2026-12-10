@@ -193,21 +193,30 @@ foreach(scenario
             -P ${CMAKE_CURRENT_SOURCE_DIR}/layouts/layouts_check_test.cmake)
 endforeach()
 
+add_library(weivel_standard_wire_probe SHARED)
+target_compile_definitions(weivel_standard_wire_probe PRIVATE WIRE_PROBE_BUILDING)
+standard_strict_warnings(weivel_standard_wire_probe)
+set_target_properties(weivel_standard_wire_probe PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
+weivel_describe(weivel_standard_wire_probe
+    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/probe.h
+    PREFIX wire_probe_described_
+    EXPORT WIRE_PROBE_API
+    SERVICE probe SYMBOL wire_probe_description)
+weivel_describe(weivel_standard_wire_probe
+    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/refused.h
+    PREFIX wire_refused_described_
+    EXPORT WIRE_PROBE_API
+    SERVICE takes_definition SYMBOL wire_takes_definition_description
+    SERVICE answers_definition SYMBOL wire_answers_definition_description
+    SERVICE carries_definition SYMBOL wire_carries_definition_description
+    SERVICE carries_description SYMBOL wire_carries_description_description)
+
 function(wire_test name source)
-    standard_test(${name} ${source} ${ARGN})
+    standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)
     target_sources(${name} PRIVATE wire/samples.c)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
-    weivel_describe(${name}
-        HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/probe.h
-        PREFIX wire_probe_described_
-        SERVICE probe SYMBOL wire_probe_description)
-    weivel_describe(${name}
-        HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/refused.h
-        PREFIX wire_refused_described_
-        SERVICE takes_definition SYMBOL wire_takes_definition_description
-        SERVICE answers_definition SYMBOL wire_answers_definition_description
-        SERVICE carries_definition SYMBOL wire_carries_definition_description
-        SERVICE carries_description SYMBOL wire_carries_description_description)
 endfunction()
 wire_test(wire_codec_test wire_codec_test weivel_standard)
 wire_test(wire_codec_shared_test wire_codec_test weivel_standard_shared)
