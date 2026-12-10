@@ -29,7 +29,22 @@ The implementation of the library, one file per part and a few helpers they shar
 - [sha256.c](../../../src/sha256.c) - SHA-256 and the download check
 - [sized.c](../../../src/sized.c) - copying a caller's sized struct into the library's full copy and back
 - [sized.h](../../../src/sized.h) - the size-prefixed struct helpers
+- [utf8.c](../../../src/utf8.c) - the UTF-8 check the JSON reader and the wire decoder share
+- [utf8.h](../../../src/utf8.h) - the UTF-8 check's declaration
 - [validate.c](../../../src/validate.c) - the validator: the schema's rules and V1 and V2, walked together, every wrong field listed once
 - [value_copy.c](../../../src/value_copy.c) - copying a value tree whole into one allocation, refusing one it cannot walk
 - [value_copy.h](../../../src/value_copy.h) - the copy's declaration and what it refuses
+- [wire_bytes.h](../../../src/wire_bytes.h) - little-endian reads and writes, the buffer's growth and the limits as a caller's sized struct reads
+- [wire_contract.c](../../../src/wire_contract.c) - making a description ready to cross: names resolved, and every operation that crosses checked to reach nothing that never does
+- [wire_contract.h](../../../src/wire_contract.h) - the resolved contract the encoder and the decoder walk
+- [wire_decode.c](../../../src/wire_decode.c) - the decoder: a first pass that checks and measures the bytes, then one that fills exactly what it measured
+- [wire_encode.c](../../../src/wire_encode.c) - the encoder: one part of a call, walked through the contract and bounded by the limits
+- [wire_endpoint.c](../../../src/wire_endpoint.c) - the transport's frames, its HELLO and the secret's constant-time check, over the platform's stream
+- [wire_endpoint_internal.h](../../../src/wire_endpoint_internal.h) - connecting while speaking a given version, for the tests
+- [wire_frame.c](../../../src/wire_frame.c) - the frame's header, its length, the buffer and the limits
+- [wire_stream.h](../../../src/wire_stream.h) - the byte stream the transport runs over, one implementation per platform
+- [wire_stream_posix.c](../../../src/wire_stream_posix.c) - the stream on POSIX: a Unix domain socket in a private directory, mode 0600, its peer's user checked
+- [wire_stream_windows.c](../../../src/wire_stream_windows.c) - the stream on Windows: a local named pipe for its user alone, overlapped so reads and writes never wait on each other
+- [wire_walk.c](../../../src/wire_walk.c) - what the encoder and the decoder share: the first failure, its refusal, and the checks of a call
+- [wire_walk.h](../../../src/wire_walk.h) - the shared walk's declarations
 <!-- end generated -->

@@ -1,0 +1,38 @@
+#ifndef WEIVEL_STANDARD_WIRE_WALK_H
+#define WEIVEL_STANDARD_WIRE_WALK_H
+
+#include "report.h"
+#include "wire_contract.h"
+
+#include "weivel/value.h"
+#include "weivel/wire.h"
+
+#include <stddef.h>
+
+#define WIRE_HANDLES_FIRST_SHAPE (offsetof(weivel_standard_wire_handles, find) + sizeof(void (*)(void)))
+#define WIRE_TREE_FIRST_SHAPE (offsetof(weivel_standard_value_tree, storage) + sizeof(void *))
+#define WIRE_BUFFER_FIRST_SHAPE (offsetof(weivel_standard_wire_buffer, capacity) + sizeof(size_t))
+
+/** The first thing an encode or a decode could not do: where, why, and whether memory ran out. */
+typedef struct wire_failure {
+    int failed;
+    int out_of_memory;
+    char *path;
+    const char *reason;
+} wire_failure;
+
+/** Records the first failure, at `path`, and answers 0 so a walk can return it. */
+int weivel_standard_wire_fail(wire_failure *failure, const weivel_standard_field_path *path, const char *reason);
+
+/** Records that memory ran out, and answers 0. */
+int weivel_standard_wire_fail_memory(wire_failure *failure);
+
+/** Fills the refusal from the failure and frees what it held; MALFORMED, or OUT_OF_MEMORY. */
+weivel_status weivel_standard_wire_report(wire_failure *failure, weivel_standard_refusal *refusal);
+
+/** The checks an encode and a decode share before they touch anything: OK, or MALFORMED with the refusal filled. */
+weivel_status weivel_standard_wire_check_call(const weivel_standard_wire_contract *contract, size_t operation,
+                                              weivel_standard_wire_part part, void *const *arguments,
+                                              weivel_standard_refusal *refusal);
+
+#endif

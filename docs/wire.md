@@ -1,0 +1,66 @@
+# The wire
+
+A session runs one host program per language, each in its own process, and a plugin in one may need a capability only
+a plugin in another provides. The wire is how such a call crosses: one program serves the capability on an endpoint,
+the other connects and stands a mirror of it in its own core, and every call of the mirror travels as bytes. The codec
+and the frame are in `include/weivel/wire.h` and `src/wire_*.c`; the default transport is in
+`include/weivel/wire_endpoint.h`, `src/wire_endpoint.c` and one `src/wire_stream_*.c` per platform. The design is
+weivel's records spec `2026-12-10-calls-between-processes-design.md`, approved in revs 21 and 22.
+
+## One encoding, written by every language
+
+The bytes do not depend on any process's layout. The codec walks the operation's description, the same one a binding
+binds the definition by (see [descriptions.md](descriptions.md)), and writes each value it reaches in a fixed form:
+scalars little-endian, a text or bytes as a length and its bytes, a struct as its members in order, a list, an array
+or a value tree as a count and its items. So a TypeScript program writes the same bytes from its own objects as C does
+from its structs, and no language reads another's memory; what holds them equal is a set of byte vectors, kept in
+`test/wire/vectors/` in the conformance kit's shape until the kit takes them.
+
+A few things never travel because they are layout or belong to one side: a struct's leading `size` (the reader sets
+its own), an answer's `storage` (the reader fills it with what it allocated, so the consumer's release frees it as any
+other), and a SIZE that counts something (the count before the elements is it). A handle crosses as an id: the side
+that answered it keeps a table from id to handle, the other side maps the id to whatever stands for it there, and the
+codec only calls the two functions the caller hands in.
+
+A call has three parts, each encoded on its own: the inputs, the answers on OK, and the refusal on REFUSED. An
+operation that answers a status crosses, and so does a release of a handle, as a one-way message; a release of an
+answer or of a refusal never does, because the side that called the provider copies each answer into the frame and
+releases it at once.
+
+## What does not cross yet
+
+A context never crosses, since each side has its own. A definition handed in or answered, a description and a
+definition described beside one cannot cross in this version: a callback across processes needs the far side to call
+back, which is a later slice. A contract is checked once, when it is made ready to cross, and one that reaches any of
+these from an operation that crosses is refused whole, naming the operation and the member, so a capability either
+crosses entirely or is not exported at all.
+
+## Bytes from another process are not trusted
+
+Every length and count is checked against what is left of the bytes before anything is allocated, and against limits
+on the frame's size, the nodes a part holds, the memory it may take and how deep it nests. A decode reads the bytes
+twice: once to check them and measure what they need, then once to fill exactly that, so a part cut short, a length
+that lies or a count past what is left is refused before a single block is taken. A refused decode leaves the
+consumer's answers as they were. The same limits bound an encode, so a cycle in a caller's memory ends at the depth
+limit rather than looping.
+
+## The transport
+
+The default transport is a Unix domain socket on Linux and macOS and a named pipe on Windows, carrying whole frames in
+order. A host may replace it with anything that does the same; nothing in the codec knows which transport carried the
+bytes.
+
+Only the user who made an endpoint can reach it. On POSIX the socket lives in a directory of that user's that nobody
+else may enter, since some systems ignore a socket's own mode, it is made with mode 0600 before it listens, and each
+side asks the kernel who the other side is and refuses another user. On Windows the pipe is created as the name's first
+instance, owned by the user, with a security descriptor granting that user alone, refusing remote clients, and the
+connecting side refuses a pipe another user owns. On both, the first frame each way is a HELLO: the connecting side
+sends the wire version and the session's secret, compared in constant time, and a wrong secret or another version is
+refused before any call crosses. A program learns the endpoint and the secret from its plan (see
+[services.md](services.md#host-what-a-program-runs)); where an endpoint lives is the provider's to decide, as weivel
+names no file, pipe or socket of its own.
+
+One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
+number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be
+ended from another thread, which is how a program shuts a connection down. The other side closing is read as the end
+of the stream, after which the import side fails every call still waiting.

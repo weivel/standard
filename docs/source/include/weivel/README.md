@@ -17,4 +17,6 @@ The public headers, each one a part of the standard: the declarations, and in th
 - [standard.h](../../../../include/weivel/standard.h) - the refusal, the manifest read and its validation, the conventions every declaration follows
 - [standard_api.h](../../../../include/weivel/standard_api.h) - the export macro, decided once for static, shared and consuming builds
 - [value.h](../../../../include/weivel/value.h) - the typed value tree a definition hands data in
+- [wire.h](../../../../include/weivel/wire.h) - the wire: the frame, the codec that encodes and decodes one part of a described call, its limits and the handles it maps
+- [wire_endpoint.h](../../../../include/weivel/wire_endpoint.h) - the default transport: listening, accepting, connecting, reading and writing frames, and who may connect
 <!-- end generated -->
