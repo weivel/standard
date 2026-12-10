@@ -171,7 +171,12 @@ static weivel_standard_wire_outcome make_wake_pipe(wire_stream_listener *listene
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-/** 1 when the path holds a socket of this user's that nothing answers: one a listener that died left behind. */
+/**
+ * 1 when the path holds a socket of this user's that nothing answers: one a listener that died left behind.
+ *
+ * @implNote The probe connects without blocking: a blocking connect to a live listener whose backlog is full waits on
+ * Linux until that listener accepts, which may be never, and EAGAIN says something answers.
+ */
 static int is_abandoned_socket(const struct sockaddr_un *address) {
     struct stat status;
     int probe;
@@ -183,6 +188,7 @@ static int is_abandoned_socket(const struct sockaddr_un *address) {
     if (probe < 0) {
         return 0;
     }
+    fcntl(probe, F_SETFL, fcntl(probe, F_GETFL) | O_NONBLOCK);
     refused = connect(probe, (const struct sockaddr *)address, sizeof *address) != 0 && errno == ECONNREFUSED;
     close(probe);
     return refused;
@@ -412,18 +418,29 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
     return make_stream(made, stream);
 }
 
-/** 1 when bytes wait to be read, 0 when the wait ran out. */
+static int poll_timeout(uint32_t milliseconds) {
+    if (milliseconds == WIRE_STREAM_FOREVER) {
+        return -1;
+    }
+    return milliseconds > INT32_MAX ? INT32_MAX : (int)milliseconds;
+}
+
+/**
+ * 1 when bytes wait to be read or the stream ended, 0 when the wait ran out.
+ *
+ * @implNote A wait for ever polls too, rather than leaving recv to sleep: macOS's recv on a Unix socket lets go of the
+ * socket's lock between checking for a shutdown and going to sleep (to lock the peer in order), so an interrupt that
+ * lands there is never seen and the reader sleeps for ever. poll checks and registers under one lock, and once it
+ * reports the socket readable recv returns without sleeping.
+ */
 static int wait_readable(int socket, uint32_t milliseconds) {
     struct pollfd watched;
     int ready;
-    if (milliseconds == WIRE_STREAM_FOREVER) {
-        return 1;
-    }
     watched.fd = socket;
     watched.events = POLLIN;
     do {
         watched.revents = 0;
-        ready = poll(&watched, 1, milliseconds > INT32_MAX ? INT32_MAX : (int)milliseconds);
+        ready = poll(&watched, 1, poll_timeout(milliseconds));
     } while (ready < 0 && errno == EINTR);
     return ready != 0;
 }
