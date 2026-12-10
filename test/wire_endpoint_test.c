@@ -22,13 +22,17 @@
 #include <aclapi.h>
 #include <process.h>
 #else
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
 #define WRITERS 4
-#define FRAMES_PER_WRITER 200
+#define FRAMES_PER_WRITER 40
+/** Past what one send moves at once, so frames written without the connection's lock would interleave. */
+#define LARGEST_WRITTEN_FRAME ((size_t)512 * 1024)
 #define LARGE_PAYLOAD ((size_t)1024 * 1024)
 
 static const uint8_t SECRET[] = "a session secret, 32 bytes long!";
@@ -278,7 +282,7 @@ static void write_many(void *argument) {
     weivel_standard_wire_buffer frame = empty_buffer();
     unsigned at;
     for (at = 0; at < FRAMES_PER_WRITER; at++) {
-        size_t length = 1 + (size_t)((self->identity * 7919u + at * 104729u) % 9000u);
+        size_t length = 1 + (size_t)((self->identity * 7919u + at * 104729u) % LARGEST_WRITTEN_FRAME);
         build_frame(&frame, ((uint64_t)self->identity << 32) | at, length, self->identity * 31u + at);
         if (weivel_standard_wire_write_frame(self->connection, frame.bytes, frame.length) !=
             WEIVEL_STANDARD_WIRE_DONE) {
@@ -544,7 +548,60 @@ static void another_user_is_refused(void) {
     weivel_standard_wire_listener_close(listener);
 }
 
+/** In a child dropped to another user: listens in a directory of its own and exits 0 when its accept refuses. */
+static void listen_as_another_user(int report) {
+    char directory[] = "/tmp/weivel-wire-other-XXXXXX";
+    char endpoint[64];
+    weivel_standard_wire_listener *listener = NULL;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_outcome accepted;
+    if (setgid(65534) != 0 || setuid(65534) != 0 || mkdtemp(directory) == NULL) {
+        _exit(3);
+    }
+    snprintf(endpoint, sizeof endpoint, "%s/e", directory);
+    if (weivel_standard_wire_listen(endpoint, &listener, NULL) != WEIVEL_STANDARD_WIRE_DONE ||
+        write(report, endpoint, sizeof endpoint) != (ssize_t)sizeof endpoint) {
+        _exit(4);
+    }
+    accepted = weivel_standard_wire_accept(listener, SECRET, sizeof SECRET - 1, &connection, NULL);
+    weivel_standard_wire_listener_close(listener);
+    rmdir(directory);
+    _exit(accepted == WEIVEL_STANDARD_WIRE_REFUSED ? 0 : 5);
+}
+
+/** Root reaches any directory, so only the listener's own check of who connected keeps root's connection out. */
+static void a_listener_refuses_a_connection_from_another_user(void) {
+    int ends[2];
+    char endpoint[64];
+    struct sockaddr_un address;
+    weivel_standard_wire_connection *connection = NULL;
+    int raw;
+    int status = 0;
+    pid_t child;
+    if (geteuid() != 0 || pipe(ends) != 0) {
+        return;
+    }
+    child = fork();
+    if (child == 0) {
+        close(ends[0]);
+        listen_as_another_user(ends[1]);
+    }
+    close(ends[1]);
+    CHECK(read(ends[0], endpoint, sizeof endpoint) == (ssize_t)sizeof endpoint);
+    close(ends[0]);
+    CHECK(weivel_standard_wire_connect(endpoint, SECRET, sizeof SECRET - 1, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_REFUSED);
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
+    raw = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(raw >= 0 && connect(raw, (const struct sockaddr *)&address, sizeof address) == 0);
+    close(raw);
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 static void keep_another_user_out(void) {
+    a_listener_refuses_a_connection_from_another_user();
     the_socket_is_made_for_its_user_alone();
     a_directory_others_reach_is_refused();
     something_not_a_socket_is_refused();
