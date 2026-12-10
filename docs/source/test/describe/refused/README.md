@@ -7,6 +7,7 @@ One header per way a header can fall outside the description grammar, each of wh
 - [array_uncounted.h](../../../../../test/describe/refused/array_uncounted.h) - an array with no count beside it
 - [bit_field.h](../../../../../test/describe/refused/bit_field.h) - a bit field member
 - [blocking_release.h](../../../../../test/describe/refused/blocking_release.h) - a release tagged as blocking
+- [borrows_release.h](../../../../../test/describe/refused/borrows_release.h) - a release tagged as borrowing
 - [bound_twice.h](../../../../../test/describe/refused/bound_twice.h) - one uint32 bound to two enums
 - [bytes_uncounted.h](../../../../../test/describe/refused/bytes_uncounted.h) - bytes with no length beside them
 - [clause_ambiguous.h](../../../../../test/describe/refused/clause_ambiguous.h) - a clause naming an enum with two uint32 members to choose from

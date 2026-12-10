@@ -380,6 +380,8 @@ static void print_description_layouts(void) {
     FIELD(weivel_standard_description, definitions);
     FIELD(weivel_standard_description, definition_count);
     FIELD(weivel_standard_description, answered_by);
+    FIELD(weivel_standard_description, borrowing);
+    FIELD(weivel_standard_description, borrowing_count);
     SIZE(weivel_standard_description);
 }
 

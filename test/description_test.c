@@ -494,6 +494,46 @@ static void blocks_in_nothing_named(probe_description *probe) {
     probe->blocking[0] = NULL;
 }
 
+static void borrows_in_no_operation(probe_description *probe) {
+    static const char *const named[1] = {"probe_visit"};
+    probe->description.borrowing = named;
+    probe->description.borrowing_count = 1;
+}
+
+static void borrows_in_a_release(probe_description *probe) {
+    static const char *const named[1] = {"release_tree"};
+    probe->description.borrowing = named;
+    probe->description.borrowing_count = 1;
+}
+
+static void borrows_where_nothing_is_lent(probe_description *probe) {
+    static const char *const named[1] = {"run"};
+    probe->description.borrowing = named;
+    probe->description.borrowing_count = 1;
+}
+
+static void borrows_twice(probe_description *probe) {
+    static const char *const named[2] = {"run", "run"};
+    probe->description.borrowing = named;
+    probe->description.borrowing_count = 2;
+}
+
+static void borrows_in_nothing_named(probe_description *probe) {
+    static const char *const named[1] = {NULL};
+    probe->description.borrowing = named;
+    probe->description.borrowing_count = 1;
+}
+
+static void counts_borrowing_it_does_not_hold(probe_description *probe) {
+    probe->description.borrowing = NULL;
+    probe->description.borrowing_count = 1;
+}
+
+static void refuses_with_a_definition(probe_description *probe) {
+    probe->refusal[3].kind = WEIVEL_STANDARD_DESCRIBED_DEFINITION;
+    probe->refusal[3].type = "probe_counter";
+}
+
 static void counts_blocking_it_does_not_hold(probe_description *probe) {
     probe->description.blocking = NULL;
 }
@@ -722,6 +762,18 @@ static const refused_case REFUSED[] = {
     {"a blocking name listed twice", blocks_twice, DUPLICATE, "blocking[1]", "repeats a name listed before it"},
     {"a blocking name that is NULL", blocks_in_nothing_named, MISSING, "blocking[0]",
      "is NULL, and a description requires it"},
+    {"a borrowing name naming no operation", borrows_in_no_operation, INVALID, "borrowing[0]",
+     "names an operation the description does not hold"},
+    {"a borrowing name naming a release", borrows_in_a_release, INVALID, "borrowing[0]", "names a release"},
+    {"a borrowing name naming an operation lent nothing", borrows_where_nothing_is_lent, INVALID, "borrowing[0]",
+     "handed no definition"},
+    {"a borrowing name listed twice", borrows_twice, DUPLICATE, "borrowing[1]", "repeats a name listed before it"},
+    {"a borrowing name that is NULL", borrows_in_nothing_named, MISSING, "borrowing[0]",
+     "is NULL, and a description requires it"},
+    {"borrowing counted and not held", counts_borrowing_it_does_not_hold, MISSING, "borrowing",
+     "is NULL"},
+    {"a refusal carrying a definition", refuses_with_a_definition, INVALID, "operations[0].parameters[3].type",
+     "reaching a definition"},
     {"blocking counted and not held", counts_blocking_it_does_not_hold, MISSING, "blocking",
      "is NULL beside a count above zero"},
     {"a definition member no nested description defines", defines_no_nested, INVALID, "types[5].members[1].type",

@@ -868,6 +868,7 @@ static const refused_case REFUSED_CASES[] = {
     {REFUSED("implicit_overflow.h"), 3, "`PROBE_PAST`, numbered past 2^32 - 1, " GRAMMAR},
     {REFUSED("repeated_entry.h"), 4, "the entry `PROBE_FAST` repeats a name declared before it"},
     {REFUSED("blocking_release.h"), 13, "the release `release_answer` is tagged `@blocking`"},
+    {REFUSED("borrows_release.h"), 13, "the release `release_answer` is tagged `@borrows`"},
     {REFUSED("definition_input_mutable.h"), 12, "the parameter `counter` of type `probe_counter *` is not in "
                                                 "weivel's description grammar"},
     {REFUSED("described_definition_alone.h"), 3, "`definition` is a `const void *`: a definition described beside it "
