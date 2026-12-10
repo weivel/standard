@@ -3,12 +3,14 @@
 
 /**
  * @file
- * Contracts each reaching one kind the wire refuses, described by weivel-describe for the codec's tests.
+ * Contracts each reaching one kind the wire refuses, described by weivel-describe into the shared test library
+ * `weivel_standard_wire_probe` beside the probe.
  */
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "export.h"
 #include "weivel/description.h"
 #include "weivel/services.h"
 
@@ -60,9 +62,9 @@ typedef struct carries_description {
     weivel_status (*offer)(void *context, uint64_t amount, offered *answer);
 } carries_description;
 
-const weivel_standard_description *wire_takes_definition_description(void);
-const weivel_standard_description *wire_answers_definition_description(void);
-const weivel_standard_description *wire_carries_definition_description(void);
-const weivel_standard_description *wire_carries_description_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_takes_definition_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_answers_definition_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_carries_description_description(void);
 
 #endif
