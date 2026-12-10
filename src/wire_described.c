@@ -56,7 +56,7 @@ typedef struct aligned_value {
     weivel_standard_value value;
 } aligned_value;
 
-/** One description being read: how many nodes it has counted, and how deep it is nested. */
+/** One description being read, and how many nodes it has counted. */
 typedef struct describing {
     wire_reader *reader;
     size_t nodes;
@@ -369,6 +369,9 @@ int weivel_standard_wire_read_description(wire_reader *reader, void *slot, const
         return 0;
     }
     if (present) {
+        if (++reader->descriptions > WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART) {
+            return weivel_standard_wire_fail(&reader->failure, path, "the part holds more descriptions than the limit");
+        }
         state.reader = reader;
         state.nodes = 0;
         if (!read_description_body(&state, 0, &made, path)) {
@@ -407,51 +410,6 @@ static int same_text(const char *first, const char *second) {
     return first == NULL ? second == NULL : second != NULL && strcmp(first, second) == 0;
 }
 
-/** The local struct of `name` in the description the contract was made from, or one nested in it, and its owner. */
-static const type_t *local_type_named(const description_t *local, const char *name, unsigned depth,
-                                      description_t *owner) {
-    description_t own;
-    const type_t *found;
-    size_t at;
-    if (local == NULL || depth > WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT) {
-        return NULL;
-    }
-    weivel_standard_sized_read(&own, sizeof own, local);
-    found = type_named(&own, name, NULL);
-    if (found != NULL) {
-        *owner = own;
-        return found;
-    }
-    for (at = 0; at < own.definition_count; at++) {
-        found = local_type_named(own.definitions[at], name, depth + 1, owner);
-        if (found != NULL) {
-            return found;
-        }
-    }
-    return NULL;
-}
-
-/** The local description whose `definition` is `name`, the one the contract was made from or one nested in it. */
-static const description_t *local_definition_named(const description_t *local, const char *name, unsigned depth) {
-    description_t own;
-    const description_t *found;
-    size_t at;
-    if (local == NULL || depth > WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT) {
-        return NULL;
-    }
-    weivel_standard_sized_read(&own, sizeof own, local);
-    if (own.definition != NULL && strcmp(own.definition, name) == 0) {
-        return local;
-    }
-    for (at = 0; at < own.definition_count; at++) {
-        found = local_definition_named(own.definitions[at], name, depth + 1);
-        if (found != NULL) {
-            return found;
-        }
-    }
-    return NULL;
-}
-
 static int is_marked(const unsigned char *marks, size_t at) {
     return (marks[at / 8] >> (at % 8)) & 1u;
 }
@@ -460,9 +418,36 @@ static void mark(unsigned char *marks, size_t at) {
     marks[at / 8] = (unsigned char)(marks[at / 8] | (1u << (at % 8)));
 }
 
+static const enum_t *enum_named(const description_t *description, const char *name) {
+    size_t at;
+    for (at = 0; at < description->enum_count; at++) {
+        if (description->enums[at].name != NULL && strcmp(description->enums[at].name, name) == 0) {
+            return &description->enums[at];
+        }
+    }
+    return NULL;
+}
+
+/** Whether the enum `name` has the same entries, names and numbers in order, received and here. */
+static int same_enum(const description_t *received, const description_t *local, const char *name) {
+    const enum_t *mine = enum_named(received, name);
+    const enum_t *theirs = enum_named(local, name);
+    size_t at;
+    if (mine == NULL || theirs == NULL || mine->entry_count != theirs->entry_count) {
+        return mine == NULL && theirs == NULL;
+    }
+    for (at = 0; at < mine->entry_count; at++) {
+        if (!same_text(mine->entries[at].name, theirs->entries[at].name) ||
+            mine->entries[at].number != theirs->entries[at].number) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /**
- * Whether the received struct at `at` has the canonical form of the local `known`: its members alike in order, and
- * each struct they name alike by the same rule. A struct met again on the way is taken as alike, its first meeting
+ * Whether the received struct at `at` has the canonical form of the local `known`: its members alike in order, each
+ * enum they name alike entry by entry, and each struct they name alike by the same rule. A struct met again on the way is taken as alike, its first meeting
  * deciding.
  */
 static int same_form(const description_t *received, size_t at, const description_t *local, const type_t *known,
@@ -486,6 +471,10 @@ static int same_form(const description_t *received, size_t at, const description
             !same_text(mine->release, theirs->release)) {
             return 0;
         }
+        if (mine->kind == WEIVEL_STANDARD_DESCRIBED_U32 && mine->type != NULL &&
+            !same_enum(received, local, mine->type)) {
+            return 0;
+        }
         if (!holds_a_struct(mine->kind, mine->element)) {
             continue;
         }
@@ -496,6 +485,90 @@ static int same_form(const description_t *received, size_t at, const description
         }
     }
     return 1;
+}
+
+/** What a search of the local descriptions found for a received name. */
+typedef enum local_match { NOT_KNOWN = 0, KNOWN_ALIKE = 1, KNOWN_OTHERWISE = 2 } local_match;
+
+/** The local struct named like the received one at `at` and of its form, among every local description. */
+typedef struct known_struct {
+    const description_t *received;
+    size_t at;
+    description_t owner;
+    const type_t *known;
+    local_match match;
+} known_struct;
+
+static void search_local_types(const description_t *local, unsigned depth, known_struct *search) {
+    description_t own;
+    const type_t *named;
+    size_t at;
+    if (local == NULL || depth > WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT || search->match == KNOWN_ALIKE) {
+        return;
+    }
+    weivel_standard_sized_read(&own, sizeof own, local);
+    named = type_named(&own, search->received->types[search->at].name, NULL);
+    if (named != NULL) {
+        unsigned char walked[WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT / 8];
+        memset(walked, 0, sizeof walked);
+        if (same_form(search->received, search->at, &own, named, walked)) {
+            search->owner = own;
+            search->known = named;
+            search->match = KNOWN_ALIKE;
+            return;
+        }
+        search->match = KNOWN_OTHERWISE;
+    }
+    for (at = 0; at < own.definition_count; at++) {
+        search_local_types(own.definitions[at], depth + 1, search);
+    }
+}
+
+/** The local description defining `name` and equal to `received`, among every local description. */
+typedef struct known_definition {
+    const description_t *received;
+    const description_t *known;
+    local_match match;
+} known_definition;
+
+static void search_local_definitions(const description_t *local, unsigned depth, known_definition *search) {
+    description_t own;
+    size_t at;
+    int equal = 0;
+    if (local == NULL || depth > WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT || search->match == KNOWN_ALIKE) {
+        return;
+    }
+    weivel_standard_sized_read(&own, sizeof own, local);
+    if (strcmp(own.definition, search->received->definition) == 0) {
+        if (weivel_standard_wire_descriptions_equal(search->received, local, &equal) == WEIVEL_STATUS_OK && equal) {
+            search->known = local;
+            search->match = KNOWN_ALIKE;
+            return;
+        }
+        search->match = KNOWN_OTHERWISE;
+    }
+    for (at = 0; at < own.definition_count; at++) {
+        search_local_definitions(own.definitions[at], depth + 1, search);
+    }
+}
+
+/** 1 when a local description defines a definition named `name`. */
+static int defines_locally(const description_t *local, const char *name, unsigned depth) {
+    description_t own;
+    size_t at;
+    if (local == NULL || depth > WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT) {
+        return 0;
+    }
+    weivel_standard_sized_read(&own, sizeof own, local);
+    if (strcmp(own.definition, name) == 0) {
+        return 1;
+    }
+    for (at = 0; at < own.definition_count; at++) {
+        if (defines_locally(own.definitions[at], name, depth + 1)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static size_t round_up(size_t value, size_t alignment) {
@@ -653,12 +726,7 @@ static size_t local_alignment(const description_t *local, const type_t *type, un
 static int lay_out_as_known(laying_out *state, size_t at, const description_t *local, const type_t *known) {
     type_t *type = &state->types[at];
     member_t *members = (member_t *)(void *)type->members;
-    unsigned char walked[WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT / 8];
     size_t member;
-    memset(walked, 0, sizeof walked);
-    if (!same_form(state->description, at, local, known, walked)) {
-        return fail_layout(state, "a received struct is named like one this program knows and has another form");
-    }
     for (member = 0; member < type->member_count; member++) {
         members[member].offset = known->members[member].offset;
         members[member].size = known->members[member].size;
@@ -670,8 +738,8 @@ static int lay_out_as_known(laying_out *state, size_t at, const description_t *l
 }
 
 static int lay_out_type(laying_out *state, size_t at) {
-    description_t owner;
-    const type_t *known;
+    const description_t *local = state->reader->contract == NULL ? NULL : state->reader->contract->description;
+    known_struct search;
     if (state->scratch.marks[at] == LAID_OUT) {
         return 1;
     }
@@ -679,11 +747,21 @@ static int lay_out_type(laying_out *state, size_t at) {
         return fail_layout(state, "a received struct holds itself by value");
     }
     state->scratch.marks[at] = LAYING_OUT;
-    known = is_definition_struct(state, at)
-                ? NULL
-                : local_type_named(state->reader->contract == NULL ? NULL : state->reader->contract->description,
-                                   state->types[at].name, 0, &owner);
-    if (known != NULL ? !lay_out_as_known(state, at, &owner, known) : !lay_out_naturally(state, at)) {
+    memset(&search, 0, sizeof search);
+    search.received = state->description;
+    search.at = at;
+    search_local_types(local, 0, &search);
+    if (is_definition_struct(state, at)) {
+        if (search.match != NOT_KNOWN && !defines_locally(local, state->types[at].name, 0)) {
+            return fail_layout(state, "a received definition's struct is named like a struct this program knows");
+        }
+        search.match = NOT_KNOWN;
+    }
+    if (search.match == KNOWN_OTHERWISE) {
+        return fail_layout(state, "a received struct is named like one this program knows and has another form");
+    }
+    if (search.match == KNOWN_ALIKE ? !lay_out_as_known(state, at, &search.owner, search.known)
+                                    : !lay_out_naturally(state, at)) {
         return 0;
     }
     state->scratch.marks[at] = LAID_OUT;
@@ -696,20 +774,18 @@ static int lay_out_type(laying_out *state, size_t at) {
  */
 static int settle(laying_out *state, const description_t *received, const description_t **made) {
     const description_t *local = state->reader->contract == NULL ? NULL : state->reader->contract->description;
-    const description_t *known;
-    int equal = 0;
+    known_definition search;
     if (weivel_standard_description_check(received, NULL) != WEIVEL_STATUS_OK) {
         return fail_layout(state, "a received description fails its check once laid out");
     }
-    known = local_definition_named(local, received->definition, 0);
-    if (known == NULL) {
-        *made = received;
-        return 1;
-    }
-    if (weivel_standard_wire_descriptions_equal(received, known, &equal) != WEIVEL_STATUS_OK || !equal) {
+    search.received = received;
+    search.known = NULL;
+    search.match = NOT_KNOWN;
+    search_local_definitions(local, 0, &search);
+    if (search.match == KNOWN_OTHERWISE) {
         return fail_layout(state, "a received description defines a definition this program knows, differently");
     }
-    *made = known;
+    *made = search.match == KNOWN_ALIKE ? search.known : received;
     return 1;
 }
 

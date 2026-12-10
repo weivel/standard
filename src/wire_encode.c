@@ -20,6 +20,10 @@ typedef struct wire_writer {
     size_t nodes;
     /** How many definitions and descriptions, not NULL, the parameter being written holds so far. */
     size_t holdings;
+    /** How many descriptions, not NULL, the part holds so far. */
+    size_t descriptions;
+    /** 1 while the part is walked to be measured, naming nothing and keeping nothing. */
+    int measuring;
     wire_failure failure;
 } wire_writer;
 
@@ -221,6 +225,9 @@ static int write_description(wire_writer *writer, const weivel_standard_descript
     if (description == NULL) {
         return write_u8(writer, 0, path);
     }
+    if (++writer->descriptions > WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART) {
+        return weivel_standard_wire_fail(&writer->failure, path, "the part holds more descriptions than the limit");
+    }
     if (!description_crosses(writer, description, path) || !write_u8(writer, 1, path)) {
         return 0;
     }
@@ -238,62 +245,85 @@ static int write_description(wire_writer *writer, const weivel_standard_descript
 }
 
 /** The sender's own definition: its id and the operations it offers, every release among them. */
-static int write_senders_definition(wire_writer *writer, const weivel_standard_description *description,
-                                    const void *definition, uint64_t id, const weivel_standard_field_path *path) {
-    uint8_t mask[WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT / 8];
-    weivel_standard_description own;
+/** A definition's offered mask: one bit per operation its description lists, every release among them. */
+typedef struct offered_mask {
+    uint8_t bytes[WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT / 8];
     size_t length;
+    size_t operations;
+} offered_mask;
+
+/** Reads what a definition offers and refuses one lacking a release, before anything names it. */
+static int offers_what_it_must(wire_writer *writer, const weivel_standard_description *description,
+                               const void *definition, offered_mask *mask, const weivel_standard_field_path *path) {
+    weivel_standard_description own;
     size_t at;
     weivel_standard_sized_read(&own, sizeof own, description);
-    length = (own.operation_count + 7) / 8;
-    if (length > sizeof mask) {
+    mask->operations = own.operation_count;
+    mask->length = own.operation_count / 8 + (own.operation_count % 8 != 0);
+    if (mask->length > sizeof mask->bytes) {
         return weivel_standard_wire_fail(&writer->failure, path, "a definition lists more operations than the wire "
                                                                  "carries");
     }
-    if (weivel_standard_wire_offered(description, definition, mask, length) != WEIVEL_STATUS_OK) {
+    if (weivel_standard_wire_offered(description, definition, mask->bytes, mask->length) != WEIVEL_STATUS_OK) {
         return weivel_standard_wire_fail(&writer->failure, path, "a definition's size is below its first shape");
     }
     for (at = 0; at < own.operation_count; at++) {
-        if (own.operations[at].returns == WEIVEL_STANDARD_DESCRIBED_NOTHING && !((mask[at / 8] >> (at % 8)) & 1u)) {
+        if (own.operations[at].returns == WEIVEL_STANDARD_DESCRIBED_NOTHING &&
+            !((mask->bytes[at / 8] >> (at % 8)) & 1u)) {
             return weivel_standard_wire_fail(&writer->failure, path,
                                              "a definition lacks a release its description lists");
         }
     }
-    return write_u8(writer, WEIVEL_STANDARD_WIRE_SENDERS, path) && write_u64(writer, id, path) &&
-           write_count(writer, own.operation_count, path) && write_bytes(writer, mask, length, path);
+    return 1;
 }
 
-static int write_definition(wire_writer *writer, const weivel_standard_description *description,
-                            const void *definition, const weivel_standard_field_path *path) {
+/** Whose a definition is and its id: while measuring, the sender's under a stand-in id, naming nothing. */
+static int names_definition(wire_writer *writer, const weivel_standard_description *description,
+                            const void *definition, uint32_t *whose, uint64_t *id,
+                            const weivel_standard_field_path *path) {
     weivel_status (*name)(void *, const weivel_standard_description *, const void *, uint32_t *, uint64_t *);
     const void *function;
-    uint32_t whose = 0;
-    uint64_t id = 0;
     weivel_status status;
-    if (definition == NULL) {
-        return write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
+    if (writer->measuring) {
+        *whose = WEIVEL_STANDARD_WIRE_SENDERS;
+        *id = 1;
+        return 1;
     }
-    function = weivel_standard_wire_handles_function(writer->handles, offsetof(weivel_standard_wire_handles, name_definition));
+    function = weivel_standard_wire_handles_function(writer->handles,
+                                                     offsetof(weivel_standard_wire_handles, name_definition));
     if (function == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "a definition crosses and no handles name it");
     }
     memcpy(&name, &function, sizeof name);
-    status = name(writer->handles->context, description, definition, &whose, &id);
+    status = name(writer->handles->context, description, definition, whose, id);
     if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
         return weivel_standard_wire_fail_memory(&writer->failure);
     }
-    if (status != WEIVEL_STATUS_OK || id == 0 ||
-        (whose != WEIVEL_STANDARD_WIRE_SENDERS && whose != WEIVEL_STANDARD_WIRE_RECEIVERS)) {
+    if (status != WEIVEL_STATUS_OK || *id == 0 ||
+        (*whose != WEIVEL_STANDARD_WIRE_SENDERS && *whose != WEIVEL_STANDARD_WIRE_RECEIVERS)) {
         return weivel_standard_wire_fail(&writer->failure, path, "the handles named no id for a definition");
     }
-    if (!count_nodes(writer, 1, path)) {
+    return 1;
+}
+
+static int write_definition(wire_writer *writer, const weivel_standard_description *description,
+                            const void *definition, const weivel_standard_field_path *path) {
+    offered_mask mask;
+    uint32_t whose = 0;
+    uint64_t id = 0;
+    if (definition == NULL) {
+        return write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
+    }
+    if (!offers_what_it_must(writer, description, definition, &mask, path) || !count_nodes(writer, 1, path) ||
+        !names_definition(writer, description, definition, &whose, &id, path)) {
         return 0;
     }
     writer->holdings++;
     if (whose == WEIVEL_STANDARD_WIRE_RECEIVERS) {
         return write_u8(writer, WEIVEL_STANDARD_WIRE_RECEIVERS, path) && write_u64(writer, id, path);
     }
-    return write_senders_definition(writer, description, definition, id, path);
+    return write_u8(writer, WEIVEL_STANDARD_WIRE_SENDERS, path) && write_u64(writer, id, path) &&
+           write_count(writer, mask.operations, path) && write_bytes(writer, mask.bytes, mask.length, path);
 }
 
 /** A described definition, described by the DESCRIPTION member beside it, which must be there when it is. */
@@ -541,7 +571,7 @@ static int write_held_answer(wire_writer *writer, size_t at, const wire_field *f
     if (!write_u64(writer, 0, path) || !write_answer(writer, field, answer, path)) {
         return 0;
     }
-    if (writer->holdings == 0) {
+    if (writer->holdings == 0 || writer->measuring) {
         return 1;
     }
     function = weivel_standard_wire_handles_function(writer->handles, offsetof(weivel_standard_wire_handles, hold_answer));
@@ -586,6 +616,30 @@ static int write_parameter(wire_writer *writer, const wire_operation *operation,
     return write_answer(writer, field, answer, &path);
 }
 
+/**
+ * Writes every parameter of the part into the buffer. Measuring, it names and keeps nothing, so the walk that follows
+ * finds the buffer already grown to what it needs and fails only where the handles refuse.
+ */
+static int write_part(const weivel_standard_wire_contract *contract, const wire_operation *called,
+                      weivel_standard_wire_part part, void *const *arguments,
+                      const weivel_standard_wire_handles *handles, const weivel_standard_wire_limits *limits,
+                      weivel_standard_wire_buffer *buffer, int measuring, wire_writer *writer) {
+    size_t at;
+    memset(writer, 0, sizeof *writer);
+    writer->contract = contract;
+    writer->buffer = buffer;
+    writer->handles = handles;
+    writer->limits = weivel_standard_wire_limits_read(limits);
+    writer->measuring = measuring;
+    for (at = 0; at < called->parameter_count; at++) {
+        if (weivel_standard_wire_part_holds(called, part, &called->parameters[at]) &&
+            !write_parameter(writer, called, at, part, arguments)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 weivel_status weivel_standard_wire_encode(const weivel_standard_wire_contract *contract, size_t operation,
                                           weivel_standard_wire_part part, void *const *arguments,
                                           const weivel_standard_wire_handles *handles,
@@ -594,7 +648,6 @@ weivel_status weivel_standard_wire_encode(const weivel_standard_wire_contract *c
     wire_writer writer;
     const wire_operation *called;
     size_t length_before;
-    size_t at;
     weivel_status status = weivel_standard_wire_check_call(contract, operation, part, arguments, refusal);
     if (status != WEIVEL_STATUS_OK) {
         return status;
@@ -603,19 +656,17 @@ weivel_status weivel_standard_wire_encode(const weivel_standard_wire_contract *c
         return weivel_standard_refuse_call(refusal, "the buffer is NULL or below its first shape",
                                            "pass an empty buffer with its size set");
     }
-    memset(&writer, 0, sizeof writer);
-    writer.contract = contract;
-    writer.buffer = buffer;
-    writer.handles = handles;
-    writer.limits = weivel_standard_wire_limits_read(limits);
     called = &contract->operations[operation];
     length_before = buffer->length;
-    for (at = 0; at < called->parameter_count; at++) {
-        if (weivel_standard_wire_part_holds(called, part, &called->parameters[at]) &&
-            !write_parameter(&writer, called, at, part, arguments)) {
-            buffer->length = length_before;
-            return weivel_standard_wire_report(&writer.failure, refusal);
-        }
+    if (contract->reaches_definitions && !write_part(contract, called, part, arguments, handles, limits, buffer, 1,
+                                                    &writer)) {
+        buffer->length = length_before;
+        return weivel_standard_wire_report(&writer.failure, refusal);
+    }
+    buffer->length = length_before;
+    if (!write_part(contract, called, part, arguments, handles, limits, buffer, 0, &writer)) {
+        buffer->length = length_before;
+        return weivel_standard_wire_report(&writer.failure, refusal);
     }
     return WEIVEL_STATUS_OK;
 }

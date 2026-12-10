@@ -211,7 +211,8 @@ weivel_describe(weivel_standard_wire_probe
     SERVICE takes_definition SYMBOL wire_takes_definition_description
     SERVICE answers_definition SYMBOL wire_answers_definition_description
     SERVICE carries_definition SYMBOL wire_carries_definition_description
-    SERVICE carries_description SYMBOL wire_carries_description_description)
+    SERVICE carries_description SYMBOL wire_carries_description_description
+    SERVICE ninefold SYMBOL wire_ninefold_description)
 
 function(wire_test name source)
     standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)

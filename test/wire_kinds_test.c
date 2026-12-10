@@ -38,6 +38,7 @@ typedef struct crossing_table {
     uint64_t next_id;
     uint64_t next_held;
     int refuse;
+    int records_nothing;
     const weivel_standard_description *recorded;
     uint64_t held[MOST_PARAMETERS];
     uint8_t offered[8];
@@ -119,27 +120,25 @@ static weivel_status name_definition(void *context, const weivel_standard_descri
     return WEIVEL_STATUS_OK;
 }
 
-static weivel_status find_definition(void *context, const weivel_standard_description **description, uint32_t whose,
-                                     uint64_t id, const uint8_t *offered, const void **definition) {
+static weivel_status find_definition(void *context, const weivel_standard_description *description, uint32_t whose,
+                                     uint64_t id, const uint8_t *offered, size_t offered_length,
+                                     const weivel_standard_description **recorded, const void **definition) {
     crossing_table *table = context;
     crossing_entry *known = entry_with(table, id, whose == WEIVEL_STANDARD_WIRE_SENDERS);
     if (table->refuse) {
         return WEIVEL_STATUS_REFUSED;
     }
-    if (offered != NULL) {
-        memcpy(table->offered, offered, (*description)->operation_count / 8 + 1);
+    if (offered_length > sizeof table->offered) {
+        return WEIVEL_STATUS_REFUSED;
     }
+    memcpy(table->offered, offered == NULL ? table->offered : offered, offered_length);
     if (known == NULL && whose == WEIVEL_STANDARD_WIRE_RECEIVERS) {
         return WEIVEL_STATUS_REFUSED;
     }
     if (known == NULL) {
-        known = add_entry(table, make_stand_in(*description, offered), id, 1, *description);
+        known = add_entry(table, make_stand_in(description, offered), id, 1, description);
     }
-    if (table->recorded != NULL) {
-        *description = table->recorded;
-    } else if (whose == WEIVEL_STANDARD_WIRE_RECEIVERS) {
-        *description = known->description;
-    }
+    *recorded = table->records_nothing ? NULL : table->recorded != NULL ? table->recorded : known->description;
     *definition = known->pointer;
     return WEIVEL_STATUS_OK;
 }
@@ -248,6 +247,18 @@ static void releases_offered_first(void *context, offered_first *answer) {
     (void)answer;
 }
 
+static weivel_status offers_many_nothing(void *context, uint64_t amount, offer_list *answer) {
+    (void)context;
+    (void)amount;
+    (void)answer;
+    return WEIVEL_STATUS_OK;
+}
+
+static void releases_offer_list(void *context, offer_list *answer) {
+    (void)context;
+    (void)answer;
+}
+
 /** A carries_description of every operation, to cross as a described definition its own description describes. */
 static carries_description a_carrier(void) {
     carries_description made;
@@ -257,6 +268,8 @@ static carries_description a_carrier(void) {
     made.offer_first = offers_nothing_first;
     made.release_offered = releases_offered;
     made.release_offered_first = releases_offered_first;
+    made.offer_many = offers_many_nothing;
+    made.release_offer_list = releases_offer_list;
     return made;
 }
 
@@ -960,6 +973,237 @@ static void mutated_kinds_never_reach_past_the_payload(void) {
     weivel_standard_wire_contract_release(contract);
 }
 
+static void an_operation_count_past_the_bytes_is_refused_on_any_width(void) {
+    static handmade made;
+    made.length = 0;
+    put_u64(&made, 1);
+    put_u8(&made, 1);
+    put_u64(&made, 5);
+    put_u32(&made, 0xFFFFFFFFu);
+    put_u8(&made, 0);
+    an_offer_is_refused(&made, "end before what they say follows");
+}
+
+/** Crosses an offer whose described definition the sender stands in for, so it crosses as the receiver's own. */
+static weivel_status offer_back(crossing_table *receiver, const weivel_standard_description *description) {
+    weivel_standard_wire_contract *contract = contract_of(wire_carries_description_description());
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    crossing_table sender;
+    weivel_standard_wire_handles sending;
+    weivel_standard_wire_handles receiving = handles_of(receiver);
+    answers_definition lender;
+    offered answer;
+    offered arrived;
+    offered *answer_at = &answer;
+    offered *arrived_at = &arrived;
+    uint64_t amount = 0;
+    void *arguments[2] = {&amount, &answer_at};
+    void *into[2] = {&amount, &arrived_at};
+    void *storages[2] = {0};
+    weivel_status status;
+    memset(&lender, 0, sizeof lender);
+    lender.size = (uint32_t)sizeof lender;
+    lender.lend = (weivel_status(*)(void *, const listener **))(void (*)(void))stand_in_operation;
+    memset(&sender, 0, sizeof sender);
+    add_entry(&sender, &lender, 77, 1, description);
+    sending = handles_of(&sender);
+    memset(&answer, 0, sizeof answer);
+    answer.size = (uint32_t)sizeof answer;
+    answer.served = &lender;
+    answer.served_description = description;
+    memset(&arrived, 0, sizeof arrived);
+    arrived.size = (uint32_t)sizeof arrived;
+    status = weivel_standard_wire_encode(contract, OFFER, WEIVEL_STANDARD_WIRE_ANSWERS, arguments, &sending, NULL,
+                                         &buffer, NULL);
+    if (status == WEIVEL_STATUS_OK) {
+        status = weivel_standard_wire_decode(contract, OFFER, WEIVEL_STANDARD_WIRE_ANSWERS, buffer.bytes,
+                                             buffer.length, into, &receiving, NULL, storages, NULL);
+    }
+    weivel_standard_wire_storage_release(storages[1]);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(contract);
+    return status;
+}
+
+static void the_handles_must_record_the_description_of_each_id(void) {
+    crossing_table receiver;
+    listener own = a_listener(1);
+    answers_definition lent;
+    memset(&lent, 0, sizeof lent);
+    memset(&receiver, 0, sizeof receiver);
+    add_entry(&receiver, &own, 77, 0, wire_takes_definition_description()->definitions[0]);
+    CHECK(offer_back(&receiver, wire_answers_definition_description()) == WEIVEL_STATUS_MALFORMED);
+    memset(&receiver, 0, sizeof receiver);
+    add_entry(&receiver, &lent, 77, 0, wire_answers_definition_description());
+    CHECK(offer_back(&receiver, wire_answers_definition_description()) == WEIVEL_STATUS_OK);
+    memset(&receiver, 0, sizeof receiver);
+    add_entry(&receiver, &lent, 77, 0, wire_answers_definition_description());
+    receiver.records_nothing = 1;
+    CHECK(offer_back(&receiver, wire_answers_definition_description()) == WEIVEL_STATUS_MALFORMED);
+}
+
+static void a_refused_encode_names_nothing(void) {
+    weivel_standard_wire_contract *contract = contract_of(wire_takes_definition_description());
+    crossing_table sender;
+    weivel_standard_wire_handles sending;
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_wire_limits limits;
+    listener heard = a_listener(0);
+    uint64_t topic = 7;
+    const listener *given = &heard;
+    void *arguments[2] = {&topic, &given};
+    memset(&sender, 0, sizeof sender);
+    sending = handles_of(&sender);
+    memset(&limits, 0, sizeof limits);
+    limits.size = (uint32_t)sizeof limits;
+    limits.frame_bytes = 12;
+    CHECK(weivel_standard_wire_encode(contract, TAKES_SUBSCRIBE, WEIVEL_STANDARD_WIRE_INPUTS, arguments, &sending,
+                                      &limits, &buffer, NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(sender.count == 0 && buffer.length == 0);
+    weivel_standard_wire_buffer_release(&buffer);
+    free_table(&sender);
+    weivel_standard_wire_contract_release(contract);
+}
+
+static void the_definitions_a_part_holds_count_against_its_memory(void) {
+    weivel_standard_wire_contract *contract = contract_of(wire_takes_definition_description());
+    crossing_table receiver;
+    weivel_standard_wire_handles receiving;
+    weivel_standard_wire_limits limits;
+    static const uint8_t bytes[] = {7, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1};
+    uint64_t topic = 0;
+    const listener *arrived = NULL;
+    void *into[2] = {&topic, &arrived};
+    void *storages[2] = {0};
+    memset(&receiver, 0, sizeof receiver);
+    receiving = handles_of(&receiver);
+    memset(&limits, 0, sizeof limits);
+    limits.size = (uint32_t)sizeof limits;
+    limits.memory_bytes = 8;
+    CHECK(weivel_standard_wire_decode(contract, TAKES_SUBSCRIBE, WEIVEL_STANDARD_WIRE_INPUTS, bytes, sizeof bytes,
+                                      into, &receiving, &limits, storages, NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(receiver.count == 0 && arrived == NULL);
+    limits.memory_bytes = 0;
+    CHECK(weivel_standard_wire_decode(contract, TAKES_SUBSCRIBE, WEIVEL_STANDARD_WIRE_INPUTS, bytes, sizeof bytes,
+                                      into, &receiving, &limits, storages, NULL) == WEIVEL_STATUS_OK);
+    free_table(&receiver);
+    weivel_standard_wire_contract_release(contract);
+}
+
+enum { OFFER_MANY = 4 };
+
+/** Encodes a list of `count` offers of one listener, each beside its description. */
+static weivel_status offer_many(size_t count, weivel_standard_wire_buffer *buffer) {
+    weivel_standard_wire_contract *contract = contract_of(wire_carries_description_description());
+    crossing_table sender;
+    weivel_standard_wire_handles sending;
+    listener served = a_listener(1);
+    offered offers[WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART + 1];
+    offer_list answer;
+    offer_list *answer_at = &answer;
+    uint64_t amount = 0;
+    void *arguments[2] = {&amount, &answer_at};
+    weivel_status status;
+    size_t at;
+    memset(&sender, 0, sizeof sender);
+    sending = handles_of(&sender);
+    for (at = 0; at < count; at++) {
+        memset(&offers[at], 0, sizeof offers[at]);
+        offers[at].size = (uint32_t)sizeof offers[at];
+        offers[at].served = &served;
+        offers[at].served_description = wire_takes_definition_description()->definitions[0];
+    }
+    memset(&answer, 0, sizeof answer);
+    answer.size = (uint32_t)sizeof answer;
+    answer.offers = offers;
+    answer.offer_count = count;
+    status = weivel_standard_wire_encode(contract, OFFER_MANY, WEIVEL_STANDARD_WIRE_ANSWERS, arguments, &sending,
+                                         NULL, buffer, NULL);
+    free_table(&sender);
+    weivel_standard_wire_contract_release(contract);
+    return status;
+}
+
+static weivel_status decode_offers(const uint8_t *bytes, size_t length) {
+    weivel_standard_wire_contract *contract = contract_of(wire_carries_description_description());
+    crossing_table receiver;
+    weivel_standard_wire_handles receiving;
+    offer_list arrived;
+    offer_list *arrived_at = &arrived;
+    uint64_t amount = 0;
+    void *into[2] = {&amount, &arrived_at};
+    void *storages[2] = {0};
+    weivel_status status;
+    memset(&receiver, 0, sizeof receiver);
+    receiving = handles_of(&receiver);
+    memset(&arrived, 0, sizeof arrived);
+    arrived.size = (uint32_t)sizeof arrived;
+    status = weivel_standard_wire_decode(contract, OFFER_MANY, WEIVEL_STANDARD_WIRE_ANSWERS, bytes, length, into,
+                                         &receiving, NULL, storages, NULL);
+    weivel_standard_wire_storage_release(storages[1]);
+    free_table(&receiver);
+    weivel_standard_wire_contract_release(contract);
+    return status;
+}
+
+static void a_part_carries_a_bounded_number_of_descriptions(void) {
+    enum { MOST = WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART };
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    uint8_t *more;
+    size_t entry;
+    CHECK(offer_many(MOST + 1, &buffer) == WEIVEL_STATUS_MALFORMED);
+    CHECK(offer_many(MOST, &buffer) == WEIVEL_STATUS_OK);
+    CHECK(decode_offers(buffer.bytes, buffer.length) == WEIVEL_STATUS_OK);
+    entry = (buffer.length - 12) / MOST;
+    more = malloc(buffer.length + entry);
+    memcpy(more, buffer.bytes, buffer.length);
+    memcpy(more + buffer.length, buffer.bytes + 12, entry);
+    more[8] = (uint8_t)(MOST + 1);
+    CHECK(decode_offers(more, buffer.length + entry) == WEIVEL_STATUS_MALFORMED);
+    free(more);
+    weivel_standard_wire_buffer_release(&buffer);
+}
+
+/** A description of `d` beside a struct `offered_first` of the local form, its enum's second entry `rare`. */
+static void put_shaded_description(handmade *made, uint32_t rare) {
+    put_text(made, "d");
+    put_u32(made, 2);
+    put_text(made, "d");
+    put_u32(made, 2);
+    put_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, NULL);
+    put_member(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, NULL);
+    put_text(made, "offered_first");
+    put_u32(made, 4);
+    put_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, NULL);
+    put_member(made, "served_description", WEIVEL_STANDARD_DESCRIBED_DESCRIPTION, NULL);
+    put_member(made, "served", WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION, "served_description");
+    put_member(made, "shade", WEIVEL_STANDARD_DESCRIBED_U32, "offer_shade");
+    put_u32(made, 1);
+    put_text(made, "offer_shade");
+    put_u32(made, 2);
+    put_text(made, "OFFER_SHADE_PLAIN");
+    put_u32(made, 1);
+    put_text(made, "OFFER_SHADE_RARE");
+    put_u32(made, rare);
+    put_u32(made, 0);
+    put_u32(made, 0);
+    put_u32(made, 0);
+    put_u32(made, 0);
+}
+
+static void a_known_struct_is_held_to_its_form_enums_and_definitions_included(void) {
+    static handmade made;
+    begin_offer(&made);
+    put_shaded_description(&made, 2);
+    an_offer_arrives(&made);
+    begin_offer(&made);
+    put_shaded_description(&made, 3);
+    an_offer_is_refused(&made, "named like one this program knows and has another form");
+    begin_offer(&made);
+    put_bare_description(&made, "offered", 0);
+    an_offer_is_refused(&made, "definition's struct is named like a struct this program knows");
+}
+
 int main(void) {
     a_definition_handed_in_crosses_as_the_senders_id_with_what_it_offers();
     bytes_that_are_no_definition_are_refused();
@@ -973,5 +1217,11 @@ int main(void) {
     the_offered_operations_are_the_ones_held_within_its_size();
     a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blocking();
     mutated_kinds_never_reach_past_the_payload();
+    an_operation_count_past_the_bytes_is_refused_on_any_width();
+    the_handles_must_record_the_description_of_each_id();
+    a_refused_encode_names_nothing();
+    the_definitions_a_part_holds_count_against_its_memory();
+    a_part_carries_a_bounded_number_of_descriptions();
+    a_known_struct_is_held_to_its_form_enums_and_definitions_included();
     return check_summary("wire_kinds_test");
 }

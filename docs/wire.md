@@ -16,7 +16,7 @@ scalars little-endian, a text or bytes as a length and its bytes, a struct as it
 or a value tree as a count and its items. So a TypeScript program writes the same bytes from its own objects as C does
 from its structs, and no language reads another's memory; what holds them equal is the conformance kit's byte vectors,
 `vectors/standard/wire/`, which every codec sits against the contracts of the test library
-`weivel_standard_wire_probe` (`test/wire/probe.h` and `test/wire/refused.h`).
+`weivel_standard_wire_probe` (`test/wire/probe.h` and `test/wire/kinds.h`).
 
 A few things never travel because they are layout or belong to one side: a struct's leading `size` (the reader sets
 its own), an answer's `storage` (the reader fills it with what it allocated, so the consumer's release frees it as any
@@ -58,8 +58,16 @@ id, the call it crossed in and how many, so the side that handed it across frees
 holding received in a call that answers anything but OK, or whose operation borrows, ends with that answer, each side
 counting the same event, and the definitions an answer held end with that answer's release. A received description
 may hold at most WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT nodes and WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT
-structs in any one of its descriptions, and nest WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT deep, since checking and laying
-one out costs more than its bytes.
+structs in any one of its descriptions, and nest WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT deep, and a part may carry at
+most WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART descriptions, since checking and laying one out costs more than its
+bytes: the check compares a list's names pairwise, 0.155 s for one list of 4000 members in an MSVC Debug build.
+
+The table a side keeps is the caller's, so the codec holds the caller to it where it can. A definition arriving is
+handed to the caller, which must say what description it recorded for that id: for the receiver's own, the one it
+handed across with; for a stand-in, the one it was made by. The codec refuses an answer recording none, or one whose
+canonical form differs from the bytes', so no table can stand a definition in by another description. An encode
+reaching a definition first walks the part naming nothing and grows the buffer to what it needs, so a refused encode
+named nothing unless the caller's own function refused it.
 
 ## Bytes from another process are not trusted
 
