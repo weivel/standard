@@ -35,7 +35,8 @@ typedef struct wire_reader {
 typedef struct wire_deferred {
     /** Its whose byte in the payload, which the id and the offered mask follow. */
     const uint8_t *at;
-    const char *name;
+    /** Its whole path, as a refusal names it, made when it was read and freed with the reader. */
+    char *path;
     void *slot;
     /** What describes it: a DEFINITION's nested description, or NULL for a DESCRIBED_DEFINITION. */
     const weivel_standard_description *description;

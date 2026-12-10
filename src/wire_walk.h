@@ -24,6 +24,9 @@ typedef struct wire_failure {
 /** Records the first failure, at `path`, and answers 0 so a walk can return it. */
 int weivel_standard_wire_fail(wire_failure *failure, const weivel_standard_field_path *path, const char *reason);
 
+/** Records the first failure at a path already made into text, as a refusal names it, and answers 0. */
+int weivel_standard_wire_fail_at(wire_failure *failure, const char *path, const char *reason);
+
 /** Records that memory ran out, and answers 0. */
 int weivel_standard_wire_fail_memory(wire_failure *failure);
 
