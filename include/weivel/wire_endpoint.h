@@ -17,9 +17,10 @@
  *   nothing answers, is replaced; anything else there is refused.
  * - Windows: the endpoint is a local pipe name, `\\.\pipe\<name>`. The listener makes the pipe as its first instance,
  *   owned by the user, makes its WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT instances at once, then takes away the right
- *   to make more and the owner's right to change that, so no other process, of this user or not, can stand an
- *   instance of its own beside them; it refuses remote clients, and the connecting side refuses a pipe another user
- *   owns.
+ *   to make more and the owner's right to change that, and counts the instances: a process of the same user that
+ *   slipped one in while the listener was making its own is found by the count, and the listen refused, so a
+ *   listener never stands beside an instance it did not make. It refuses remote clients, and the connecting side
+ *   refuses a pipe another user owns.
  * - Both: a handshake proves the session's secret both ways without sending it. The connecting side sends a nonce;
  *   the listener answers its own nonce and an HMAC-SHA256 of both under the secret, which the connecting side checks
  *   before it sends anything else, then answers its own HMAC, which the listener checks. A process that does not hold
@@ -32,10 +33,12 @@
  * system's random source for each session, and an endpoint's name should be random per session too.
  *
  * Handshakes. weivel_standard_wire_accept hands out a connection as soon as the kernel vouches for its user, and
- * weivel_standard_wire_handshake then runs on it within a deadline, so one slow or silent peer never holds up the
- * next. A listener holds at most WEIVEL_STANDARD_WIRE_PENDING_LIMIT connections whose handshake has not ended and
- * WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT connections in all, and refuses the next. weivel_standard_wire_connect runs
- * its side within the same kind of deadline. A write has no deadline: a program that writes to a peer that stopped
+ * weivel_standard_wire_handshake then runs on it within a deadline; run each handshake on a thread of its own, since
+ * one run inline on the accepting thread lets an idle peer hold up every client behind it for the deadline. A
+ * listener holds at most WEIVEL_STANDARD_WIRE_PENDING_LIMIT connections whose handshake has not ended and
+ * WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT connections in all, and refuses the next. weivel_standard_wire_connect waits
+ * at most the session's deadline for the listener to take the connection, then runs its side of the handshake within
+ * a deadline of its own. A write has no deadline: a program that writes to a peer that stopped
  * reading waits, so it never answers a call on the thread that reads the connection.
  *
  * Threads and lifetime. One connection is safe for one thread reading and any number of threads writing at once: a
@@ -80,6 +83,11 @@ typedef enum weivel_standard_wire_outcome {
 #define WEIVEL_STANDARD_WIRE_PENDING_LIMIT 8u
 /** The most connections a listener holds at once; on Windows, the pipe instances it makes. */
 #define WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT 32u
+/**
+ * How long, in milliseconds, a listener's close on Windows waits for the other side to read what was written before
+ * it hands the pipe instance back, which discards whatever is still unread.
+ */
+#define WEIVEL_STANDARD_WIRE_DRAIN_DEADLINE 5000u
 
 /**
  * What both sides of a connection share for a session. Every field is read during the call only. First shape ends at
@@ -199,8 +207,9 @@ WEIVEL_STANDARD_API void weivel_standard_wire_interrupt(weivel_standard_wire_con
  * Gives back one reference; the last one ends the traffic, closes the connection and frees it. A no-op for NULL.
  *
  * @implNote On Windows a connection the listener accepted hands its pipe instance back for the next client, which
- * discards whatever the other side has not read yet, as a named pipe does; a listener whose last frames must arrive
- * waits for the other side to close first, as it would for a peer that might crash.
+ * would discard whatever the other side has not read yet, so the instance is handed back on the system's thread pool
+ * once the other side has read it or left, or WEIVEL_STANDARD_WIRE_DRAIN_DEADLINE has passed; the close itself
+ * returns at once.
  */
 WEIVEL_STANDARD_API void weivel_standard_wire_connection_close(weivel_standard_wire_connection *connection);
 

@@ -66,6 +66,7 @@ typedef struct handshake_terms {
     size_t secret_length;
     uint8_t fingerprint[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
     uint32_t version;
+    uint32_t wait;
     uint64_t deadline;
 } handshake_terms;
 
@@ -435,6 +436,7 @@ static int read_terms(const weivel_standard_wire_session *session, uint32_t vers
     }
     terms->version = version;
     wait = read.deadline_milliseconds == 0 ? WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE : read.deadline_milliseconds;
+    terms->wait = wait;
     terms->deadline = weivel_standard_wire_stream_now() + wait;
     return 1;
 }
@@ -714,10 +716,12 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_speaking(const char *e
     if (!read_terms(session, version, &terms)) {
         return refuse_session(refusal);
     }
-    outcome = weivel_standard_wire_stream_connect(endpoint, &stream, &error);
+    outcome = weivel_standard_wire_stream_connect(endpoint, terms.wait, &stream, &error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
-        return refuse_stream(refusal, outcome, &error);
+        return refuse_stream(refusal, outcome == WIRE_STREAM_TIMED_OUT ? WEIVEL_STANDARD_WIRE_REFUSED : outcome,
+                             &error);
     }
+    terms.deadline = weivel_standard_wire_stream_now() + terms.wait;
     outcome = make_connection(stream, SIDE_CONNECTED, &made);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return outcome;

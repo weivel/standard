@@ -33,8 +33,9 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endp
 weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_listener *listener, wire_stream **stream,
                                                                 wire_stream_error *error);
 
-weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, wire_stream **stream,
-                                                                 wire_stream_error *error);
+/** Connects within `milliseconds`, so a listener whose queue is full or whose pipe is busy ends in time. */
+weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
+                                                                 wire_stream **stream, wire_stream_error *error);
 
 /**
  * Reads exactly `length` bytes, waiting at most `milliseconds` for each piece, or for ever. END_OF_STREAM when the

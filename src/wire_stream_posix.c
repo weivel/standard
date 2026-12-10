@@ -342,10 +342,49 @@ static weivel_standard_wire_outcome check_socket(const char *endpoint, wire_stre
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, wire_stream **stream,
-                                                                 wire_stream_error *error) {
+/**
+ * Connects without blocking, so a listener whose queue is full holds the caller no longer than `milliseconds`: Linux
+ * answers EAGAIN for a full queue of a Unix socket and is retried, and a connect in progress is waited on.
+ */
+static int connect_within(int socket, const struct sockaddr_un *address, uint32_t milliseconds, int *reason) {
+    uint64_t until = weivel_standard_wire_stream_now() + milliseconds;
+    int flags = fcntl(socket, F_GETFL);
+    int connected = 0;
+    fcntl(socket, F_SETFL, flags | O_NONBLOCK);
+    for (;;) {
+        uint64_t now = weivel_standard_wire_stream_now();
+        if (connect(socket, (const struct sockaddr *)address, sizeof *address) == 0 || errno == EISCONN) {
+            connected = 1;
+            break;
+        }
+        *reason = errno;
+        if (now >= until || (*reason != EAGAIN && *reason != EINPROGRESS && *reason != EALREADY &&
+                             *reason != EINTR)) {
+            break;
+        }
+        if (*reason == EINPROGRESS || *reason == EALREADY) {
+            struct pollfd watched;
+            watched.fd = socket;
+            watched.events = POLLOUT;
+            watched.revents = 0;
+            poll(&watched, 1, (int)(until - now));
+        } else {
+            struct timespec pause = {0, 10 * 1000000L};
+            nanosleep(&pause, NULL);
+        }
+    }
+    fcntl(socket, F_SETFL, flags);
+    if (!connected && (*reason == EAGAIN || *reason == EINPROGRESS || *reason == EALREADY || *reason == EINTR)) {
+        *reason = ETIMEDOUT;
+    }
+    return connected;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
+                                                                 wire_stream **stream, wire_stream_error *error) {
     struct sockaddr_un address;
     int made;
+    int reason = 0;
     weivel_standard_wire_outcome outcome = address_of(endpoint, &address, error);
     if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
         outcome = check_directory(endpoint, error);
@@ -360,13 +399,11 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
     if (made < 0) {
         return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no socket could be made", errno);
     }
-    while (connect(made, (const struct sockaddr *)&address, sizeof address) != 0) {
-        int reason = errno;
-        if (reason == EINTR) {
-            continue;
-        }
+    if (!connect_within(made, &address, milliseconds, &reason)) {
         close(made);
-        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
+        return reason == ETIMEDOUT
+                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the listener took no connection in time", 0)
+                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
     }
     if (!peer_is_this_user(made)) {
         close(made);
