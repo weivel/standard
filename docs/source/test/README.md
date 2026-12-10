@@ -3,6 +3,8 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../test/CMakeLists.txt) - every test target, the fixtures' compile definitions and the scripted scenarios
 - [abi_test.c](../../../test/abi_test.c) - every public struct against a caller compiled before and after a field was appended
+- [case_deadline.c](../../../test/case_deadline.c) - running a test case by name under a watchdog that ends the process when it outlives its deadline
+- [case_deadline.h](../../../test/case_deadline.h) - `run_case` and the `RUN_CASE` macro
 - [check.h](../../../test/check.h) - the `CHECK` macro and the summary every test ends with
 - [describe/](describe/) - headers and scripts for the `weivel-describe` tests
 - [describe_elsewhere_test.c](../../../test/describe_elsewhere_test.c) - the description written when a definition is described elsewhere, both headers scanned
@@ -54,6 +56,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind crossing, the refusals of a contract, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
 - [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
 - [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close
+- [wire_lock_test.c](../../../test/wire_lock_test.c) - Linux only: the endpoint lock counts only on the file at its path, and the lock file is unlinked while its lock is held
 - [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec with each allocation failing in turn
 - [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
 <!-- end generated -->
