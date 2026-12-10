@@ -68,7 +68,7 @@ typedef struct weivel_standard_host_plugin {
 
 /**
  * Capabilities the program serves to host programs in other processes, an element of the plan: no size, and it never
- * grows. The program listens at `endpoint` (`weivel/wire_endpoint.h`) and serves, to whoever connects with `secret`,
+ * grows. The program listens at `endpoint` (`weivel/wire_endpoint.h`) and serves, to whoever proves it holds `secret`,
  * every implementation a plugin it activated provides of each capability `capabilities` names, as
  * `weivel/wire.h` encodes the calls; it never serves a capability it holds only as an import. What `endpoint` names,
  * and where, is the provider's, as weivel names no file, pipe or socket of its own.
@@ -79,7 +79,10 @@ typedef struct weivel_standard_host_export {
     size_t capability_count;
     /** Where the program listens: a socket path, or a local pipe name on Windows. */
     const char *endpoint;
-    /** The session's secret a connecting program must send, 1 to 256 bytes. */
+    /**
+     * The session's secret a connecting program must prove it holds, 32 to 256 bytes from the operating system's
+     * random source; it never crosses itself.
+     */
     const uint8_t *secret;
     size_t secret_length;
 } weivel_standard_host_export;
@@ -92,7 +95,7 @@ typedef struct weivel_standard_host_export {
 typedef struct weivel_standard_host_import {
     /** Where the exporting program listens. */
     const char *endpoint;
-    /** The secret that program checks, 1 to 256 bytes. */
+    /** The secret that program checks, 32 to 256 bytes. */
     const uint8_t *secret;
     size_t secret_length;
 } weivel_standard_host_import;

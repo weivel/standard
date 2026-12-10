@@ -85,7 +85,10 @@ typedef enum weivel_standard_wire_kind {
     WEIVEL_STANDARD_WIRE_ONE_WAY = 3,
     /** What one side exports, which the other reads first. Its payload is the export's, not this codec's. */
     WEIVEL_STANDARD_WIRE_LIST = 4,
-    /** The first frame each way on a connection: the wire version and, from the side that connected, the secret. */
+    /**
+     * The handshake's frames, before any other on a connection: each side's nonce and its HMAC proof of the secret,
+     * which never crosses itself (`weivel/wire_endpoint.h`).
+     */
     WEIVEL_STANDARD_WIRE_HELLO = 5
 } weivel_standard_wire_kind;
 

@@ -123,12 +123,13 @@ After a subscription's release returns, its listener is never heard again; a rel
 
 A plan may also name what crosses to host programs in other processes (see [wire.md](wire.md)). `exports` lists
 capabilities the program serves: each names capability ids, the endpoint it listens at and the session's secret, and
-the program serves every implementation its own plugins provide of those capabilities to whoever connects with the
-secret, never one it holds only as an import, so no cycle of programs forms. `imports` lists endpoints to connect to,
+the program serves every implementation its own plugins provide of those capabilities to whoever proves it holds
+the secret, never one it holds only as an import, so no cycle of programs forms. `imports` lists endpoints to connect to,
 each with its secret: the program reads what the other side exports and stands a mirror plugin for it in its own core,
 so a plugin consuming the capability resolves it as any other. Both are appended after `event_queue_capacity`, so a
 plan from a provider compiled before them names none, and both are the provider's to decide, endpoint and secret
-included, as which plugins to activate already is.
+included, as which plugins to activate already is: a secret of 32 to 256 bytes from the operating system's random
+source, and an endpoint named at random, both new for each session.
 
 ## The value tree
 
