@@ -75,6 +75,21 @@ static void quiet_broken_pipe(int descriptor) {
 #endif
 }
 
+/**
+ * @implNote macOS gives a Unix stream socket 8 KiB send and receive buffers by default (`net.local.stream.sendspace`
+ * and `recvspace`), so a 1 MiB frame took 3.1 to 3.6 ms on CI against 0.13 to 0.29 ms on Linux and Windows; other
+ * systems keep their own defaults. A refused size leaves the default, which is slower and still correct.
+ */
+static void widen_buffers(int descriptor) {
+#if defined(__APPLE__)
+    int size = 256 * 1024;
+    setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
+    setsockopt(descriptor, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
+#else
+    (void)descriptor;
+#endif
+}
+
 static int open_socket(void) {
 #if defined(SOCK_CLOEXEC)
     int made = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -84,6 +99,7 @@ static int open_socket(void) {
     if (made >= 0) {
         keep_from_children(made);
         quiet_broken_pipe(made);
+        widen_buffers(made);
     }
     return made;
 }
@@ -97,6 +113,7 @@ static int accept_connection(int listening) {
     if (accepted >= 0) {
         keep_from_children(accepted);
         quiet_broken_pipe(accepted);
+        widen_buffers(accepted);
     }
     return accepted;
 }
