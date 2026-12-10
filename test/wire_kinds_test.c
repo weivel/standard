@@ -798,6 +798,15 @@ static void a_received_description_laid_out_to_nonsense_is_refused(void) {
     put_two_structs(&made, WEIVEL_STANDARD_DESCRIBED_U64, NULL, "b");
     an_offer_arrives(&made);
     begin_offer(&made);
+    put_text(&made, NULL);
+    put_u32(&made, 0);
+    put_u32(&made, 0);
+    put_u32(&made, 0);
+    put_u32(&made, 0);
+    put_u32(&made, 0);
+    put_u32(&made, 0);
+    an_offer_is_refused(&made, "fails its check once laid out");
+    begin_offer(&made);
     put_two_structs(&made, WEIVEL_STANDARD_DESCRIBED_U64, NULL, "b");
     made.bytes[made.length - 1] = 0;
     made.length -= 4;
