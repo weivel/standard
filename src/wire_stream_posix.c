@@ -171,7 +171,12 @@ static weivel_standard_wire_outcome make_wake_pipe(wire_stream_listener *listene
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-/** 1 when the path holds a socket of this user's that nothing answers: one a listener that died left behind. */
+/**
+ * 1 when the path holds a socket of this user's that nothing answers: one a listener that died left behind.
+ *
+ * @implNote The probe connects without blocking: a blocking connect to a live listener whose backlog is full waits on
+ * Linux until that listener accepts, which may be never, and EAGAIN says something answers.
+ */
 static int is_abandoned_socket(const struct sockaddr_un *address) {
     struct stat status;
     int probe;
@@ -183,6 +188,7 @@ static int is_abandoned_socket(const struct sockaddr_un *address) {
     if (probe < 0) {
         return 0;
     }
+    fcntl(probe, F_SETFL, fcntl(probe, F_GETFL) | O_NONBLOCK);
     refused = connect(probe, (const struct sockaddr *)address, sizeof *address) != 0 && errno == ECONNREFUSED;
     close(probe);
     return refused;

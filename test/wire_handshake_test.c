@@ -187,37 +187,78 @@ static void a_socket_a_dead_listener_left_is_replaced(void) {
     weivel_standard_wire_listener_close(listener);
 }
 
+#define FILLERS 64
+
+/** Connects without waiting until the listener's backlog is full, none of the connections ever accepted. */
+static void fill_backlog(const char *endpoint, int fillers[FILLERS]) {
+    struct sockaddr_un address;
+    size_t at;
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
+    for (at = 0; at < FILLERS; at++) {
+        fillers[at] = socket(AF_UNIX, SOCK_STREAM, 0);
+        fcntl(fillers[at], F_SETFL, fcntl(fillers[at], F_GETFL) | O_NONBLOCK);
+        connect(fillers[at], (const struct sockaddr *)&address, sizeof address);
+    }
+}
+
+static void close_fillers(int fillers[FILLERS]) {
+    size_t at;
+    for (at = 0; at < FILLERS; at++) {
+        close(fillers[at]);
+    }
+}
+
 /** A listener that accepts nothing, its backlog full: connecting gives up at the deadline rather than wait for ever. */
 static void connecting_to_a_full_backlog_ends_at_the_deadline(void) {
     char endpoint[600];
     weivel_standard_wire_listener *listener;
     weivel_standard_wire_connection *connection = NULL;
     weivel_standard_wire_session hurried = session_of(TEST_SECRET, sizeof TEST_SECRET - 1, SHORT_DEADLINE);
-    struct sockaddr_un address;
-    int fillers[64];
-    size_t at;
+    int fillers[FILLERS];
     uint64_t began;
     fresh_endpoint(endpoint, sizeof endpoint);
     listener = listen_at(endpoint);
-    memset(&address, 0, sizeof address);
-    address.sun_family = AF_UNIX;
-    memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
-    for (at = 0; at < sizeof fillers / sizeof fillers[0]; at++) {
-        fillers[at] = socket(AF_UNIX, SOCK_STREAM, 0);
-        fcntl(fillers[at], F_SETFL, fcntl(fillers[at], F_GETFL) | O_NONBLOCK);
-        connect(fillers[at], (const struct sockaddr *)&address, sizeof address);
-    }
+    fill_backlog(endpoint, fillers);
     began = weivel_standard_wire_stream_now();
     CHECK(weivel_standard_wire_connect(endpoint, &hurried, &connection, NULL) != WEIVEL_STANDARD_WIRE_DONE);
     CHECK(weivel_standard_wire_stream_now() - began < 3000);
-    for (at = 0; at < sizeof fillers / sizeof fillers[0]; at++) {
-        close(fillers[at]);
+    close_fillers(fillers);
+    weivel_standard_wire_listener_close(listener);
+}
+
+/**
+ * A second listen at the path of a listener that answers but takes nothing, its backlog full, ends at once: the probe
+ * for an abandoned socket never waits for room in that backlog.
+ */
+static void a_listen_beside_a_listener_with_a_full_backlog_ends_at_once(void) {
+    char endpoint[600];
+    weivel_standard_wire_listener *listener;
+    weivel_standard_wire_listener *second = NULL;
+    weivel_standard_wire_outcome outcome;
+    int fillers[FILLERS];
+    uint64_t began;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    fill_backlog(endpoint, fillers);
+    began = weivel_standard_wire_stream_now();
+    outcome = weivel_standard_wire_listen(endpoint, &second, NULL);
+    CHECK(weivel_standard_wire_stream_now() - began < 3000);
+#if !defined(__APPLE__)
+    /* macOS answers a full backlog with the same ECONNREFUSED as a dead socket, so there the probe cannot tell them. */
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_REFUSED);
+#endif
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        weivel_standard_wire_listener_close(second);
     }
+    close_fillers(fillers);
     weivel_standard_wire_listener_close(listener);
 }
 
 static void keep_impostors_out(void) {
     RUN_CASE(connecting_to_a_full_backlog_ends_at_the_deadline);
+    RUN_CASE(a_listen_beside_a_listener_with_a_full_backlog_ends_at_once);
     RUN_CASE(a_process_standing_in_for_the_listener_learns_nothing_and_is_refused);
     RUN_CASE(a_socket_a_dead_listener_left_is_replaced);
 }
