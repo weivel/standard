@@ -476,7 +476,67 @@ static void no_process_stands_an_instance_beside_the_listeners(void) {
     weivel_standard_wire_listener_close(listener);
 }
 
+#define SQUAT_TRIALS 100
+
+typedef struct squatter {
+    wchar_t name[128];
+    volatile LONG going;
+    volatile LONG done;
+    volatile LONG won;
+    HANDLE instance;
+} squatter;
+
+/** Spins making an instance of the name, as a process racing the listener's listen would. */
+static void squat(void *argument) {
+    squatter *racing = argument;
+    while (!racing->going) {
+    }
+    while (!racing->done) {
+        HANDLE made = CreateNamedPipeW(racing->name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                       PIPE_TYPE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, NULL);
+        if (made != INVALID_HANDLE_VALUE) {
+            racing->instance = made;
+            InterlockedExchange(&racing->won, 1);
+            return;
+        }
+    }
+}
+
+/** However the race falls, listen never succeeds beside an instance another process made. */
+static void a_listener_never_stands_beside_a_foreign_instance(void) {
+    int trial;
+    int beside = 0;
+    for (trial = 0; trial < SQUAT_TRIALS; trial++) {
+        char endpoint[600];
+        squatter racing;
+        started_thread thread;
+        weivel_standard_wire_listener *listener = NULL;
+        weivel_standard_wire_outcome outcome;
+        memset(&racing, 0, sizeof racing);
+        fresh_endpoint(endpoint, sizeof endpoint);
+        MultiByteToWideChar(CP_UTF8, 0, endpoint, -1, racing.name, 128);
+        CHECK(thread_start(&thread, squat, &racing));
+        InterlockedExchange(&racing.going, 1);
+        outcome = weivel_standard_wire_listen(endpoint, &listener, NULL);
+        Sleep(2);
+        InterlockedExchange(&racing.done, 1);
+        thread_join(&thread);
+        if (outcome == WEIVEL_STANDARD_WIRE_DONE && racing.won) {
+            beside++;
+        }
+        if (racing.instance != NULL) {
+            CloseHandle(racing.instance);
+        }
+        weivel_standard_wire_listener_close(listener);
+    }
+    if (beside > 0) {
+        fprintf(stderr, "listen succeeded beside a foreign instance in %d of %d trials\n", beside, SQUAT_TRIALS);
+    }
+    CHECK(beside == 0);
+}
+
 static void keep_another_user_out(void) {
+    a_listener_never_stands_beside_a_foreign_instance();
     only_a_local_pipe_name_is_an_endpoint();
     the_pipe_grants_its_user_alone();
     no_process_stands_an_instance_beside_the_listeners();

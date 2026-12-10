@@ -70,7 +70,9 @@ The socket is made with mode 0600 before it listens, and each side asks the kern
 another user; a socket a crashed listener left behind, which nothing answers, is replaced. On Windows the pipe is
 created as the name's first instance, owned by the user; the listener makes all its instances at once, then keeps a
 security descriptor granting reading and writing alone, to the user and, through OWNER RIGHTS, to the owner, so no
-process, of this user or another, can make an instance of its own beside them or change that. Remote clients are
+process, of this user or another, can make an instance of its own beside them or change that once it is narrowed. A
+process of the same user can still slip an instance in while the listener is making its own, so the listener then
+counts the pipe's instances, and refuses the listen when there are more than it made. Remote clients are
 refused, and the connecting side refuses a pipe another user owns.
 
 Neither side sends the secret. The connecting side sends a nonce; the listener answers its own nonce and an HMAC-SHA256
@@ -85,17 +87,18 @@ session, and the endpoint's name should be random per session too; both are the 
 [services.md](services.md#host-what-a-program-runs)), as weivel names no file, pipe or socket of its own.
 
 Accepting hands a connection out as soon as the kernel vouches for its user, and the handshake then runs on it, on any
-thread, within a deadline of five seconds unless the session names another, so a silent or slow peer never holds up
-the next one. A peer that leaves during its handshake, or runs past the deadline, is refused, never read as the end of
+thread, within a deadline of five seconds unless the session names another. A program runs each handshake on a thread
+of its own, so a silent or slow peer never holds up the next one. A peer that leaves during its handshake, or runs past the deadline, is refused, never read as the end of
 the listener's own stream. A listener holds at most 8 connections whose handshake has not ended and 32 in all, and
-refuses the next. Connecting runs its side of the handshake within the same kind of deadline.
+refuses the next. Connecting waits at most that deadline for the listener to take the connection, a full queue
+or busy pipe included, then runs its side of the handshake within a deadline of its own.
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be
 ended from another thread, which is how a program shuts a connection down; a connection and a listener are counted, so
 each thread that uses one holds a reference and an interrupt can race a close without touching anything freed. On Windows a listener reuses each pipe instance for the next client, and handing one back discards
-whatever the other side has not read yet, so a listener whose last frames must arrive waits for the other side to
-close first. A write
+whatever the other side has not read yet, so a closed instance is handed back on the system's thread pool once the
+other side has read everything or left, or after five seconds; the close itself never waits. A write
 has no deadline: a peer that stops reading makes its writer wait, so a program never answers a call on the thread that
 reads the connection. The other side closing is read as the end
 of the stream, after which the import side fails every call still waiting.

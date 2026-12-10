@@ -22,6 +22,7 @@
 #include <string.h>
 
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -183,7 +184,37 @@ static void a_socket_a_dead_listener_left_is_replaced(void) {
     weivel_standard_wire_listener_close(listener);
 }
 
+/** A listener that accepts nothing, its backlog full: connecting gives up at the deadline rather than wait for ever. */
+static void connecting_to_a_full_backlog_ends_at_the_deadline(void) {
+    char endpoint[600];
+    weivel_standard_wire_listener *listener;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_session hurried = session_of(TEST_SECRET, sizeof TEST_SECRET - 1, SHORT_DEADLINE);
+    struct sockaddr_un address;
+    int fillers[64];
+    size_t at;
+    uint64_t began;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
+    for (at = 0; at < sizeof fillers / sizeof fillers[0]; at++) {
+        fillers[at] = socket(AF_UNIX, SOCK_STREAM, 0);
+        fcntl(fillers[at], F_SETFL, fcntl(fillers[at], F_GETFL) | O_NONBLOCK);
+        connect(fillers[at], (const struct sockaddr *)&address, sizeof address);
+    }
+    began = weivel_standard_wire_stream_now();
+    CHECK(weivel_standard_wire_connect(endpoint, &hurried, &connection, NULL) != WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(weivel_standard_wire_stream_now() - began < 3000);
+    for (at = 0; at < sizeof fillers / sizeof fillers[0]; at++) {
+        close(fillers[at]);
+    }
+    weivel_standard_wire_listener_close(listener);
+}
+
 static void keep_impostors_out(void) {
+    connecting_to_a_full_backlog_ends_at_the_deadline();
     a_process_standing_in_for_the_listener_learns_nothing_and_is_refused();
     a_socket_a_dead_listener_left_is_replaced();
 }
@@ -414,6 +445,30 @@ static void an_interrupt_racing_a_close_touches_nothing_freed(void) {
     CHECK(every_read_ended);
 }
 
+/** A listener's last frame reaches the other side even when the listener closes the moment it wrote it. */
+static void a_frame_written_just_before_the_close_arrives(void) {
+    char endpoint[600];
+    handshaking_listener serving;
+    started_thread thread;
+    weivel_standard_wire_connection *connection;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    uint8_t answer[WEIVEL_STANDARD_WIRE_HEADER_SIZE];
+    fresh_endpoint(endpoint, sizeof endpoint);
+    connection = connected_pair(endpoint, &serving, &thread);
+    memset(answer, 0, sizeof answer);
+    wire_put_u32(answer, (uint32_t)(sizeof answer - 4));
+    wire_put_u32(answer + 4, WEIVEL_STANDARD_WIRE_ANSWER);
+    wire_put_u64(answer + 8, 77);
+    CHECK(weivel_standard_wire_write_frame(serving.connection, answer, sizeof answer) == WEIVEL_STANDARD_WIRE_DONE);
+    weivel_standard_wire_connection_close(serving.connection);
+    CHECK(weivel_standard_wire_read_frame(connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(frame.length == sizeof answer && frame.bytes != NULL && frame.bytes[8] == 77);
+    CHECK(weivel_standard_wire_read_frame(connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    weivel_standard_wire_buffer_release(&frame);
+    weivel_standard_wire_connection_close(connection);
+    weivel_standard_wire_listener_close(serving.listener);
+}
+
 static void nothing_crosses_before_the_handshake(void) {
     char endpoint[600];
     weivel_standard_wire_listener *listener;
@@ -450,6 +505,7 @@ int main(void) {
     a_listener_that_never_answers_is_refused_at_the_deadline();
     an_interrupt_racing_a_close_touches_nothing_freed();
     nothing_crosses_before_the_handshake();
+    a_frame_written_just_before_the_close_arrives();
     endpoints_end();
     return check_summary("wire_handshake_test");
 }
