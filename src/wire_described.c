@@ -678,11 +678,12 @@ static int lay_out_type(laying_out *state, size_t at) {
  */
 static int settle(laying_out *state, const description_t *received, const description_t **made) {
     const description_t *local = state->reader->contract == NULL ? NULL : state->reader->contract->description;
-    const description_t *known = local_definition_named(local, received->definition, 0);
+    const description_t *known;
     int equal = 0;
     if (weivel_standard_description_check(received, NULL) != WEIVEL_STATUS_OK) {
         return fail_layout(state, "a received description fails its check once laid out");
     }
+    known = local_definition_named(local, received->definition, 0);
     if (known == NULL) {
         *made = received;
         return 1;
