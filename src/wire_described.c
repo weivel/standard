@@ -80,7 +80,24 @@ static int read_items(describing *state, size_t smallest, size_t stride, size_t 
            wire_take_array(state->reader, *count, stride, items, path);
 }
 
+/** A name the description may leave absent: a member's `type`, `count` or `release`. */
 static int read_name(describing *state, const char **name, const weivel_standard_field_path *path) {
+    return wire_read_text(state->reader, name, path);
+}
+
+/**
+ * A name every description holds: refused when absent, before anything lays the description out, since the layout
+ * compares names before the check runs.
+ */
+static int read_required_name(describing *state, const char **name, const weivel_standard_field_path *path) {
+    int present = 0;
+    if (!wire_read_presence(state->reader, &present, path)) {
+        return 0;
+    }
+    state->reader->position--;
+    if (!present) {
+        return fail(state, path, "a description's name is absent where one is required");
+    }
     return wire_read_text(state->reader, name, path);
 }
 
@@ -98,7 +115,7 @@ static int read_u32_into(describing *state, uint32_t *into, const weivel_standar
 static int read_member(describing *state, member_t *member, const weivel_standard_field_path *path) {
     member_t read;
     memset(&read, 0, sizeof read);
-    if (!count_node(state, path) || !read_name(state, &read.name, path) || !read_u32_into(state, &read.kind, path) ||
+    if (!count_node(state, path) || !read_required_name(state, &read.name, path) || !read_u32_into(state, &read.kind, path) ||
         !read_u32_into(state, &read.element, path) || !read_name(state, &read.type, path) ||
         !read_name(state, &read.count, path) || !read_name(state, &read.release, path)) {
         return 0;
@@ -114,7 +131,7 @@ static int read_type(describing *state, type_t *type, const weivel_standard_fiel
     void *members = NULL;
     size_t at;
     memset(&read, 0, sizeof read);
-    if (!count_node(state, path) || !read_name(state, &read.name, path) ||
+    if (!count_node(state, path) || !read_required_name(state, &read.name, path) ||
         !read_items(state, SMALLEST_MEMBER, sizeof(member_t), &read.member_count, &members, path)) {
         return 0;
     }
@@ -136,7 +153,7 @@ static int read_enum(describing *state, enum_t *enumeration, const weivel_standa
     void *entries = NULL;
     size_t at;
     memset(&read, 0, sizeof read);
-    if (!count_node(state, path) || !read_name(state, &read.name, path) ||
+    if (!count_node(state, path) || !read_required_name(state, &read.name, path) ||
         !read_items(state, SMALLEST_ENTRY, sizeof(entry_t), &read.entry_count, &entries, path)) {
         return 0;
     }
@@ -144,7 +161,7 @@ static int read_enum(describing *state, enum_t *enumeration, const weivel_standa
         weivel_standard_field_path item = {path, "entries", at};
         entry_t entry;
         memset(&entry, 0, sizeof entry);
-        if (!count_node(state, &item) || !read_name(state, &entry.name, &item) ||
+        if (!count_node(state, &item) || !read_required_name(state, &entry.name, &item) ||
             !read_u32_into(state, &entry.number, &item)) {
             return 0;
         }
@@ -162,8 +179,8 @@ static int read_enum(describing *state, enum_t *enumeration, const weivel_standa
 static int read_parameter(describing *state, parameter_t *parameter, const weivel_standard_field_path *path) {
     parameter_t read;
     memset(&read, 0, sizeof read);
-    if (!count_node(state, path) || !read_name(state, &read.name, path) || !read_u32_into(state, &read.kind, path) ||
-        !read_u32_into(state, &read.role, path) || !read_u32_into(state, &read.element, path) ||
+    if (!count_node(state, path) || !read_required_name(state, &read.name, path) ||
+        !read_u32_into(state, &read.kind, path) || !read_u32_into(state, &read.role, path) || !read_u32_into(state, &read.element, path) ||
         !read_name(state, &read.type, path) || !read_name(state, &read.count, path) ||
         !read_name(state, &read.release, path)) {
         return 0;
@@ -179,7 +196,8 @@ static int read_operation(describing *state, operation_t *operation, const weive
     void *parameters = NULL;
     size_t at;
     memset(&read, 0, sizeof read);
-    if (!count_node(state, path) || !read_name(state, &read.name, path) || !read_u32_into(state, &read.returns, path) ||
+    if (!count_node(state, path) || !read_required_name(state, &read.name, path) ||
+        !read_u32_into(state, &read.returns, path) ||
         !read_items(state, SMALLEST_PARAMETER, sizeof(parameter_t), &read.parameter_count, &parameters, path)) {
         return 0;
     }
@@ -207,7 +225,7 @@ static int read_names(describing *state, const char *const **names, size_t *coun
     for (at = 0; at < *count; at++) {
         weivel_standard_field_path item = {&list, NULL, at};
         const char *name = NULL;
-        if (!count_node(state, &item) || !read_name(state, &name, &item)) {
+        if (!count_node(state, &item) || !read_required_name(state, &name, &item)) {
             return 0;
         }
         if (items != NULL) {
@@ -328,7 +346,7 @@ static int read_description_body(describing *state, unsigned nesting, const desc
     memset(&read, 0, sizeof read);
     read.size = (uint32_t)sizeof read;
     if (!count_node(state, path) || !wire_take(state->reader, sizeof read, &taken, path) ||
-        !read_name(state, &read.definition, path) || !read_types(state, &read, path) ||
+        !read_required_name(state, &read.definition, path) || !read_types(state, &read, path) ||
         !read_enums(state, &read, path) || !read_operations(state, &read, path) ||
         !read_names(state, &read.blocking, &read.blocking_count, "blocking", path) ||
         !read_names(state, &read.borrowing, &read.borrowing_count, "borrowing", path) ||
