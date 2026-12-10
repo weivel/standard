@@ -535,7 +535,9 @@ static const weivel_standard_description config_description = {
     .blocking_count = sizeof(config_blocking) / sizeof(config_blocking[0]),
     .definitions = NULL,
     .definition_count = 0,
-    .answered_by = NULL};
+    .answered_by = NULL,
+    .borrowing = NULL,
+    .borrowing_count = 0};
 
 const weivel_standard_description *describe_config(void);
 

@@ -25,10 +25,11 @@ definition's own description, nested whole inside this one, so an answer can car
 in the same pass.
 
 A parameter may also hand a definition in: an input of kind DEFINITION is one the caller made in its own language, as
-a plugin hands `weivel.events` the listener it wants called (`weivel/events.h`). It is borrowed for the call, so the
-provider copies what it keeps of it, and calls through that copy later only while the operation's doc says the caller
-keeps the definition's `context` alive. A binding builds such a definition from its own callable and the nested
-description, which is why a definition is the one kind of input that names a description of its own.
+a plugin hands `weivel.events` the listener it wants called (`weivel/events.h`). The provider copies what it keeps of
+it, the struct included, and how long it may call through that copy is read from the description, as
+[How long a definition handed in lives](#how-long-a-definition-handed-in-lives) says. A binding builds such a
+definition from its own callable and the nested description, which is why a definition is the one kind of input that
+names a description of its own.
 
 A definition whose struct is known only when it is answered, as one a provider makes for one plugin, travels in a
 struct as a DESCRIBED_DEFINITION beside the DESCRIPTION member that describes it, its `type` naming that member. A
@@ -46,14 +47,50 @@ A struct may point at its own type, or at one reaching it, through a pointer or 
 blocks, so a binding following one walks a struct it may already be inside. A struct holding itself by value has no
 finite size and is refused.
 
+## How long a definition handed in lives
+
+A provider may call a definition handed to it after the call that handed it in has returned:
+
+- never, when that call answered anything but OK, or its operation is named in the description's `borrowing`, which
+  `weivel-describe` fills from the `@borrows` tag, so a visitor handed in on every call is let go at each answer;
+- otherwise until every handle the call answered has been released, when it answered at least one: the HANDLEs among
+  its answers that are not NULL, those in the structs its answers reach included, each occurrence counting once, so a
+  pointer answered twice is a handle of each answer holding it and is released once for each;
+- otherwise until the definition it was handed to is released.
+
+So `weivel.events`' listener lives until its subscription's release has returned, as its header says. An operation
+that keeps only the latest of what it is handed should answer a handle for it, or every one it was handed stays held
+until the definition is released.
+
+## How long an answer lives
+
+An answer is the consumer's while a release is named for it: it lives until the consumer hands it to that release.
+An answer whose operation names no release for it, a text, or a struct or a tree answered without one, is the
+provider's, and stays valid until the definition that answered it is released; a definition answered so lives as
+long. An answer that must live less declares a release, which is what releases are for. A scalar is copied and has
+no life of its own. A binding that copies such an answer, out of another binding's memory or out of bytes as a mirror
+does, keeps its copy as long, and may keep one copy of every equal answer of the same parameter of the same
+operation, so an operation polled again and again does not grow it.
+
+## What a provider must expect of a definition handed to it
+
+Any operation of a definition handed in or answered may answer REFUSED at any time, whatever its contract otherwise
+promises: the definition may stand for one in another program that has ended, no longer holds it, or refuses past its
+bounds ([wire.md](wire.md)). A call into it may wait without a deadline, and may call back into the provider on another
+thread before it answers. So a provider holds no lock across a call into a definition handed to it, and calls one from
+no thread that other work waits on.
+
+A refusal carries no definition and no description: a refusal is released as soon as it is read, so nothing it
+carried could be kept alive, and the check refuses a REFUSAL whose struct reaches one.
+
 ## Trust: the check
 
 A binding calls `weivel_standard_description_check` before it reads anything else of a description, and binds nothing
 of one the check refuses. The check is the one place the rules of a well-formed description live: every name is set
 and none repeats, every offset lies inside its struct with the size its kind has, every count names a size beside it,
-every release names an operation that answers nothing, every operation takes the context first, and nested descriptions
-are checked as a whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of
-followed. It reads only, and stops at the first fault, whose path it gives (as `types[2].members[1].count`). Putting
+every release names an operation that answers nothing, every operation takes the context first, every `borrowing`
+name is an operation handed a definition, no refusal reaches a definition, and nested descriptions are checked as a
+whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only, and stops at the first fault, whose path it gives (as `types[2].members[1].count`). Putting
 the rules here once means no language implementation has to rediscover them, and a malformed description from a
 library cannot reach a binding as a wrong pointer arithmetic.
 

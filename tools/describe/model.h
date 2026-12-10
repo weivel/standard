@@ -63,7 +63,7 @@ typedef struct describe_item {
 /**
  * A function pointer of a definition: an operation answering the status type (`returns` STATUS) or a release
  * (`returns` NOTHING), whose `frees` names the type its one parameter after the context points at. `blocking` when
- * its doc carries the tag `@blocking`, which only an operation may.
+ * its doc carries the tag `@blocking`, and `borrowing` when it carries `@borrows`, which only an operation may.
  */
 typedef struct describe_operation {
     char *name;
@@ -75,6 +75,7 @@ typedef struct describe_operation {
     size_t parameter_count;
     char *frees;
     int blocking;
+    int borrowing;
 } describe_operation;
 
 /**

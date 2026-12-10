@@ -412,11 +412,25 @@ static describe_outcome resolve_blocking(resolving *state, describe_operation *o
     return DESCRIBE_DONE;
 }
 
+static describe_outcome resolve_borrowing(resolving *state, describe_operation *operation) {
+    operation->borrowing = carries_tag(operation->doc, "@borrows");
+    if (operation->borrowing && operation->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING) {
+        return describe_refuse(state->refusal, operation->where.file, operation->where.line,
+                               "the release `%s` is tagged `@borrows`, and a release is handed no definition; take "
+                               "the tag off it",
+                               operation->name);
+    }
+    return DESCRIBE_DONE;
+}
+
 static describe_outcome resolve_operation(resolving *state, describe_operation *operation) {
     describe_outcome outcome = resolve_returns(state, operation);
     size_t at;
     if (outcome == DESCRIBE_DONE) {
         outcome = resolve_blocking(state, operation);
+    }
+    if (outcome == DESCRIBE_DONE) {
+        outcome = resolve_borrowing(state, operation);
     }
     if (outcome != DESCRIBE_DONE) {
         return outcome;
