@@ -19,6 +19,19 @@ int weivel_standard_wire_fail(wire_failure *failure, const weivel_standard_field
     return 0;
 }
 
+int weivel_standard_wire_fail_at(wire_failure *failure, const char *path, const char *reason) {
+    if (failure->failed) {
+        return 0;
+    }
+    failure->failed = 1;
+    failure->reason = reason;
+    failure->path = weivel_standard_format_text("%s", path);
+    if (failure->path == NULL) {
+        failure->out_of_memory = 1;
+    }
+    return 0;
+}
+
 int weivel_standard_wire_fail_memory(wire_failure *failure) {
     if (!failure->failed) {
         failure->failed = 1;

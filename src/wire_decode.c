@@ -203,8 +203,11 @@ static int read_definition(wire_reader *reader, const weivel_standard_descriptio
         reader->deferred_capacity++;
         return 1;
     }
+    reader->deferred[reader->deferred_count].path = weivel_standard_path_text(path);
+    if (reader->deferred[reader->deferred_count].path == NULL) {
+        return weivel_standard_wire_fail_memory(&reader->failure);
+    }
     reader->deferred[reader->deferred_count].at = at;
-    reader->deferred[reader->deferred_count].name = path->key;
     reader->deferred[reader->deferred_count].slot = slot;
     reader->deferred[reader->deferred_count].description = description;
     reader->deferred[reader->deferred_count].description_slot = description_slot;
@@ -741,6 +744,16 @@ static void clear_inputs(const part_call *call) {
     }
 }
 
+static void release_deferred(wire_reader *reader) {
+    size_t at;
+    for (at = 0; at < reader->deferred_count; at++) {
+        weivel_standard_memory_release(reader->deferred[at].path);
+    }
+    weivel_standard_memory_release(reader->deferred);
+    reader->deferred = NULL;
+    reader->deferred_count = 0;
+}
+
 typedef weivel_status (*finds_definition)(void *, const weivel_standard_description **, uint32_t, uint64_t,
                                           const uint8_t *, const void **);
 typedef weivel_status (*keeps_held_answer)(void *, size_t, const void *, uint64_t);
@@ -779,13 +792,12 @@ static int deferred_are_whole(wire_reader *reader) {
     for (at = 0; at < reader->deferred_count; at++) {
         const wire_deferred *deferred = &reader->deferred[at];
         const weivel_standard_description *description = deferred_description(deferred);
-        weivel_standard_field_path path = {NULL, deferred->name, 0};
         if (description == NULL) {
-            return weivel_standard_wire_fail(&reader->failure, &path,
+            return weivel_standard_wire_fail_at(&reader->failure, deferred->path,
                                              "a described definition has no description beside it");
         }
         if (deferred->at[0] == WEIVEL_STANDARD_WIRE_SENDERS && !offers_what_it_must(description, deferred->at)) {
-            return weivel_standard_wire_fail(&reader->failure, &path,
+            return weivel_standard_wire_fail_at(&reader->failure, deferred->path,
                                              "a definition's offered mask does not fit its description, or leaves "
                                              "a release out");
         }
@@ -796,7 +808,6 @@ static int deferred_are_whole(wire_reader *reader) {
 static int resolve_definition(wire_reader *reader, finds_definition find, const wire_deferred *deferred) {
     const weivel_standard_description *described = deferred_description(deferred);
     const weivel_standard_description *recorded = described;
-    weivel_standard_field_path path = {NULL, deferred->name, 0};
     uint32_t whose = deferred->at[0];
     const void *definition = NULL;
     int equal = 1;
@@ -806,12 +817,13 @@ static int resolve_definition(wire_reader *reader, finds_definition find, const 
         return weivel_standard_wire_fail_memory(&reader->failure);
     }
     if (status != WEIVEL_STATUS_OK || definition == NULL || recorded == NULL) {
-        return weivel_standard_wire_fail(&reader->failure, &path, "the handles found nothing for a definition's id");
+        return weivel_standard_wire_fail_at(&reader->failure, deferred->path,
+                                            "the handles found nothing for a definition's id");
     }
     if (recorded != described &&
         (weivel_standard_wire_descriptions_equal(recorded, described, &equal) != WEIVEL_STATUS_OK || !equal)) {
-        return weivel_standard_wire_fail(&reader->failure, &path,
-                                         "a definition's id was recorded with another description");
+        return weivel_standard_wire_fail_at(&reader->failure, deferred->path,
+                                            "a definition's id was recorded with another description");
     }
     if (deferred->description_slot != NULL) {
         memcpy(deferred->description_slot, &recorded, sizeof recorded);
@@ -860,9 +872,9 @@ static int resolve_part(wire_reader *reader, const part_call *call) {
         return 0;
     }
     if (reader->deferred_count > 0 && function == NULL) {
-        weivel_standard_field_path path = {NULL, reader->deferred[0].name, 0};
         release_blocks(call);
-        return weivel_standard_wire_fail(&reader->failure, &path, "a definition crosses and no handles find it");
+        return weivel_standard_wire_fail_at(&reader->failure, reader->deferred[0].path,
+                                            "a definition crosses and no handles find it");
     }
     memcpy(&find, &function, sizeof find);
     for (at = 0; at < reader->deferred_count; at++) {
@@ -930,7 +942,7 @@ weivel_status weivel_standard_wire_decode(const weivel_standard_wire_contract *c
     }
     status = decode_part(&reader, &call, storages) ? WEIVEL_STATUS_OK : weivel_standard_wire_report(&reader.failure,
                                                                                                     refusal);
-    weivel_standard_memory_release(reader.deferred);
+    release_deferred(&reader);
     weivel_standard_memory_release(call.staged);
     return status;
 }
