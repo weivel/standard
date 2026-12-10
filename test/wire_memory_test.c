@@ -102,12 +102,14 @@ static weivel_status name_listener(void *context, const weivel_standard_descript
     return WEIVEL_STATUS_OK;
 }
 
-static weivel_status find_listener(void *context, const weivel_standard_description **description, uint32_t whose,
-                                   uint64_t id, const uint8_t *offered, const void **definition) {
-    (void)description;
+static weivel_status find_listener(void *context, const weivel_standard_description *description, uint32_t whose,
+                                   uint64_t id, const uint8_t *offered, size_t offered_length,
+                                   const weivel_standard_description **recorded, const void **definition) {
     (void)whose;
     (void)id;
     (void)offered;
+    (void)offered_length;
+    *recorded = description;
     *definition = context;
     return WEIVEL_STATUS_OK;
 }

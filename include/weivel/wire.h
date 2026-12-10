@@ -52,8 +52,10 @@
  *
  * Trust. A description is the local library's, checked; bytes are the other process's, and nothing in them is
  * trusted: every length and count is checked against what is left of the payload and against the limits before
- * anything is allocated, a decode allocates at most one block per parameter, sized by a first pass over the bytes,
- * and nothing it reads makes it read outside the payload or write outside what it allocated.
+ * anything is allocated, a decode allocates at most one block per parameter and one list of the definitions it
+ * holds, all sized by a first pass over the bytes and counted together against the memory limit (a refusal's path
+ * text, made only for the refusal returned, aside), and nothing it reads makes it read outside the payload or write
+ * outside what it allocated, whatever the width of `size_t`.
  */
 
 #include <stddef.h>
@@ -100,6 +102,14 @@
 
 /** The most structs any one description crossing, or one nested in it, may hold. */
 #define WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT 256u
+
+/**
+ * The most descriptions one part may carry, not counting those nested in them. Each costs its reader a check whose
+ * name comparisons grow with the square of a list's length, measured at 0.155 s for one of 4000 members in an MSVC
+ * Debug build, so a part is held to a few such checks rather than as many as its bytes could hold; an answer carries
+ * one or two.
+ */
+#define WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART 8u
 
 /** What a frame is. 0 is no kind. The kinds are append-only. */
 typedef enum weivel_standard_wire_kind {
@@ -235,7 +245,14 @@ typedef enum weivel_standard_wire_part {
  * A decode calls `find`, `find_definition` and `held_answer` only once every byte of the part is known to be whole
  * and every description crossing in it has been laid out and passed its check; `find_definition` and `held_answer`
  * after every `find`. So a decode refused after the first `find_definition` was refused by one of these functions,
- * and the caller undoes what it made for the earlier ones.
+ * or by the description one of them recorded, and the caller undoes what it made for the earlier ones.
+ *
+ * An encode of a part reaching a definition first walks the whole part naming nothing, measuring it with every
+ * definition counted at the sender's size, and reserves the buffer for it; only then does it call `name_definition`
+ * and `hold_answer`, in the part's order. So a refused encode either named nothing, or was refused by one of these
+ * two functions, and the caller undoes what it named and kept for the calls before the one that refused. A part whose
+ * definitions are all the receiver's own may then be refused at the frame limit by those few bytes it would not
+ * have taken.
  */
 typedef struct weivel_standard_wire_handles {
     uint32_t size;
@@ -267,16 +284,21 @@ typedef struct weivel_standard_wire_handles {
                                      const void *definition, uint32_t *whose, uint64_t *id);
     /**
      * Finds what a definition crossing stands for here: for the sender's, the stand-in for its id, made or found, laid
-     * out by `*description` and offering the operations `offered` marks; for the receiver's own, the definition it
-     * handed across under that id. Either may set `*description` to the description it recorded for the id, which
-     * must be canonically equal to the one the bytes say or the decode is refused; for a DESCRIBED_DEFINITION the
-     * decode then writes that recorded description into the DESCRIPTION member beside it.
+     * out by `description` and offering the operations `offered` marks; for the receiver's own, the definition it
+     * handed across under that id. It must answer in `*recorded` the description it holds for that id: for the
+     * receiver's own, the one recorded when it was handed across; for a stand-in already held, the one it was made
+     * by; for a stand-in made now, `description` itself. The decode refuses an answer recording none, and one
+     * recording a description not canonically equal to `description`, so a table can never stand a definition in by
+     * one description for bytes written by another. For a DESCRIBED_DEFINITION the decode then writes `*recorded`
+     * into the DESCRIPTION member beside it, so the pair the consumer reads is the one recorded.
      *
-     * @param offered the bitmask the sender sent, NULL for the receiver's own.
-     * @return OK with `*definition`, never NULL; anything else refuses the decode, OUT_OF_MEMORY passed on.
+     * @param offered the bitmask the sender sent, `offered_length` bytes; NULL and 0 for the receiver's own.
+     * @return OK with `*definition`, never NULL, and `*recorded`; anything else refuses the decode, OUT_OF_MEMORY
+     * passed on.
      */
-    weivel_status (*find_definition)(void *context, const weivel_standard_description **description,
-                                     uint32_t whose, uint64_t id, const uint8_t *offered, const void **definition);
+    weivel_status (*find_definition)(void *context, const weivel_standard_description *description, uint32_t whose,
+                                     uint64_t id, const uint8_t *offered, size_t offered_length,
+                                     const weivel_standard_description **recorded, const void **definition);
     /**
      * Keeps an answer that holds a definition, its release deferred, under an id, never 0, while encoding.
      *

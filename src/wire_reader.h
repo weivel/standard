@@ -29,14 +29,20 @@ typedef struct wire_reader {
     struct wire_deferred *deferred;
     size_t deferred_count;
     size_t deferred_capacity;
+    /** How many descriptions, not NULL, the part holds so far. */
+    size_t descriptions;
+    /**
+     * While a refusal's path is being found: the payload offset of the definition whose path is wanted, and the path
+     * once a walk reached it; SIZE_MAX and NULL otherwise.
+     */
+    size_t locating;
+    char *located;
 } wire_reader;
 
 /** A definition read but not yet resolved, since its description may lie later in its struct. */
 typedef struct wire_deferred {
     /** Its whose byte in the payload, which the id and the offered mask follow. */
     const uint8_t *at;
-    /** Its whole path, as a refusal names it, made when it was read and freed with the reader. */
-    char *path;
     void *slot;
     /** What describes it: a DEFINITION's nested description, or NULL for a DESCRIBED_DEFINITION. */
     const weivel_standard_description *description;
