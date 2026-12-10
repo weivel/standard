@@ -34,6 +34,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/description.c
     src/event_bus.c
     src/file_names.c
+    src/hmac.c
     src/identity.c
     src/json.c
     src/layout.c
