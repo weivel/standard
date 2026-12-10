@@ -1,6 +1,10 @@
 #include "wire_walk.h"
 
 #include "allocation.h"
+#include "utf8.h"
+
+#include <stdlib.h>
+#include <string.h>
 
 int weivel_standard_wire_fail(wire_failure *failure, const weivel_standard_field_path *path, const char *reason) {
     if (failure->failed) {
@@ -43,6 +47,43 @@ weivel_status weivel_standard_wire_report(wire_failure *failure, weivel_standard
     return weivel_standard_fill_refusal(refusal, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, texts)
                ? WEIVEL_STATUS_MALFORMED
                : WEIVEL_STATUS_OUT_OF_MEMORY;
+}
+
+static int compare_keys(const void *left, const void *right) {
+    const weivel_standard_entry *first = *(const weivel_standard_entry *const *)left;
+    const weivel_standard_entry *second = *(const weivel_standard_entry *const *)right;
+    if (first->key_length != second->key_length) {
+        return first->key_length < second->key_length ? -1 : 1;
+    }
+    return first->key_length == 0 ? 0 : memcmp(first->key, second->key, first->key_length);
+}
+
+int weivel_standard_wire_keys_repeat(const weivel_standard_entry *entries, size_t count, int *out_of_memory) {
+    const weivel_standard_entry **order;
+    size_t at;
+    int repeats = 0;
+    if (count < 2) {
+        return 0;
+    }
+    order = weivel_standard_memory_allocate(count * sizeof *order);
+    if (order == NULL) {
+        *out_of_memory = 1;
+        return 0;
+    }
+    for (at = 0; at < count; at++) {
+        order[at] = &entries[at];
+    }
+    qsort(order, count, sizeof *order, compare_keys);
+    for (at = 1; at < count && !repeats; at++) {
+        repeats = compare_keys(&order[at - 1], &order[at]) == 0;
+    }
+    weivel_standard_memory_release(order);
+    return repeats;
+}
+
+int weivel_standard_wire_text_is_clean(const char *text, size_t length) {
+    return length == 0 ||
+           (memchr(text, 0, length) == NULL && weivel_standard_first_invalid_utf8(text, length) == length);
 }
 
 static int part_is_published(weivel_standard_wire_part part) {

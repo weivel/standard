@@ -70,6 +70,9 @@ static int write_text(wire_writer *writer, const char *text, const weivel_standa
         return write_u8(writer, 0, path);
     }
     length = strlen(text);
+    if (!weivel_standard_wire_text_is_clean(text, length)) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a text holds ill-formed UTF-8");
+    }
     return count_nodes(writer, 1, path) && write_u8(writer, 1, path) && write_count(writer, length, path) &&
            write_bytes(writer, text, length, path);
 }
@@ -97,6 +100,7 @@ static int write_value_items(wire_writer *writer, const weivel_standard_value *v
 
 static int write_value_entries(wire_writer *writer, const weivel_standard_value *value, uint32_t depth,
                                size_t value_depth, const weivel_standard_field_path *path) {
+    int out_of_memory = 0;
     size_t at;
     if (value->count > 0 && value->entries == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "a record is NULL beside a count above zero");
@@ -107,14 +111,21 @@ static int write_value_entries(wire_writer *writer, const weivel_standard_value 
     for (at = 0; at < value->count; at++) {
         const weivel_standard_entry *entry = &value->entries[at];
         weivel_standard_field_path item = {path, NULL, at};
-        if (entry->key == NULL) {
-            return weivel_standard_wire_fail(&writer->failure, &item, "a record's key is NULL");
+        if (entry->key == NULL || !weivel_standard_wire_text_is_clean(entry->key, entry->key_length)) {
+            return weivel_standard_wire_fail(&writer->failure, &item,
+                                             "a record's key is NULL, or holds NUL or ill-formed UTF-8");
         }
         if (!write_count(writer, entry->key_length, &item) ||
             !write_bytes(writer, entry->key, entry->key_length, &item) ||
             !write_value(writer, &entry->value, depth + 1, value_depth + 1, &item)) {
             return 0;
         }
+    }
+    if (weivel_standard_wire_keys_repeat(value->entries, value->count, &out_of_memory)) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a record holds a key twice");
+    }
+    if (out_of_memory) {
+        return weivel_standard_wire_fail_memory(&writer->failure);
     }
     return 1;
 }
@@ -133,8 +144,9 @@ static int write_value_body(wire_writer *writer, const weivel_standard_value *va
         return isfinite(value->number) ? write_u64(writer, wire_double_bits(value->number), path)
                                        : weivel_standard_wire_fail(&writer->failure, path, "a number is not finite");
     case WEIVEL_STANDARD_VALUE_TEXT:
-        if (value->text == NULL) {
-            return weivel_standard_wire_fail(&writer->failure, path, "a text node is NULL");
+        if (value->text == NULL || !weivel_standard_wire_text_is_clean(value->text, value->length)) {
+            return weivel_standard_wire_fail(&writer->failure, path,
+                                             "a text node is NULL, or holds NUL or ill-formed UTF-8");
         }
         return write_count(writer, value->length, path) && write_bytes(writer, value->text, value->length, path);
     case WEIVEL_STANDARD_VALUE_LIST:

@@ -5,6 +5,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <stddef.h>
+
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -45,6 +47,8 @@ typedef struct started_thread {
 
 /** Starts `body` on a new thread; 0 when the platform would not start one. */
 int thread_start(started_thread *thread, thread_body body, void *argument);
+/** Starts `body` on a new thread whose stack holds `stack_bytes`, 0 meaning the platform's default. */
+int thread_start_with_stack(started_thread *thread, thread_body body, void *argument, size_t stack_bytes);
 void thread_join(started_thread *thread);
 
 #endif

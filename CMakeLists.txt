@@ -52,6 +52,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_contract.c
     src/wire_decode.c
     src/wire_encode.c
+    src/wire_fingerprint.c
     src/wire_endpoint.c
     src/wire_frame.c
     src/wire_walk.c)

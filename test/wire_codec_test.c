@@ -400,13 +400,13 @@ static weivel_status outline_crossing(const probe_node *root, const weivel_stand
 }
 
 static void a_struct_pointing_at_its_own_kind_crosses_within_the_depth_limit(void) {
-    probe_node *chain = outline_chain(200);
+    probe_node *chain = outline_chain(150);
     weivel_standard_wire_limits limits;
     weivel_standard_refusal refusal = empty_refusal();
     memset(&limits, 0, sizeof limits);
     limits.size = (uint32_t)sizeof limits;
     CHECK(outline_crossing(chain, NULL, NULL) == WEIVEL_STATUS_OK);
-    limits.depth = 150;
+    limits.depth = 100;
     CHECK(outline_crossing(chain, &limits, &refusal) == WEIVEL_STATUS_MALFORMED);
     CHECK(refusal.path != NULL && strncmp(refusal.path, "node.next.next", 14) == 0);
     weivel_standard_refusal_release(&refusal);
@@ -727,8 +727,8 @@ static void every_limit_holds(void) {
     weivel_standard_wire_limits limits;
     weivel_standard_wire_buffer whole = sample_bytes();
     size_t length;
-    uint8_t *deep = nested_lists(WEIVEL_STANDARD_VALUE_DEPTH_LIMIT, &length);
-    uint8_t *deeper = nested_lists(WEIVEL_STANDARD_VALUE_DEPTH_LIMIT + 1, &length);
+    uint8_t *deep = nested_lists(WEIVEL_STANDARD_WIRE_DEPTH_LIMIT - 1, &length);
+    uint8_t *deeper = nested_lists(WEIVEL_STANDARD_WIRE_DEPTH_LIMIT, &length);
     memset(&limits, 0, sizeof limits);
     limits.size = (uint32_t)sizeof limits;
     CHECK(decode_tree(deep, length - 5, NULL) == WEIVEL_STATUS_OK);
@@ -757,6 +757,102 @@ static void every_limit_holds(void) {
     free(deep);
     free(deeper);
     weivel_standard_wire_buffer_release(&whole);
+}
+
+static void a_record_holding_a_key_twice_is_refused_both_ways(void) {
+    static const uint8_t repeated[] = {1, 6, 2, 0, 0, 0, 1, 0, 0, 0, 'a', 1, 1, 0, 0, 0, 'a', 1};
+    static const uint8_t distinct[] = {1, 6, 2, 0, 0, 0, 1, 0, 0, 0, 'a', 1, 1, 0, 0, 0, 'b', 1};
+    static const weivel_standard_entry twice[] = {{"k", 1, {WEIVEL_STANDARD_VALUE_NULL, 0, 0, NULL, 0, NULL, NULL, 0}},
+                                                  {"k", 1, {WEIVEL_STANDARD_VALUE_NULL, 0, 0, NULL, 0, NULL, NULL, 0}}};
+    weivel_standard_value record = {WEIVEL_STANDARD_VALUE_RECORD, 0, 0, NULL, 0, NULL, twice, 2};
+    const weivel_standard_value *handed = &record;
+    void *unused = NULL;
+    void *sent[] = {&handed, &unused, &unused};
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_refusal refusal = empty_refusal();
+    CHECK(decode_tree(repeated, sizeof repeated, NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(decode_tree(distinct, sizeof distinct, NULL) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_wire_encode(probe_contract, PROBE_TREE, WEIVEL_STANDARD_WIRE_INPUTS, sent, NULL, NULL,
+                                      &buffer, &refusal) == WEIVEL_STATUS_MALFORMED);
+    check_text(refusal.path, "value", "a record holding a key twice: path");
+    CHECK(buffer.length == 0);
+    weivel_standard_refusal_release(&refusal);
+    weivel_standard_wire_buffer_release(&buffer);
+}
+
+static void the_encoder_refuses_a_text_no_reader_would_take(void) {
+    static const weivel_standard_value nul_inside = {WEIVEL_STANDARD_VALUE_TEXT, 0, 0, "a\0b", 3, NULL, NULL, 0};
+    static const weivel_standard_entry bad_key[] = {
+        {"\xC0", 1, {WEIVEL_STANDARD_VALUE_NULL, 0, 0, NULL, 0, NULL, NULL, 0}}};
+    weivel_standard_value keyed = {WEIVEL_STANDARD_VALUE_RECORD, 0, 0, NULL, 0, NULL, bad_key, 1};
+    const weivel_standard_value *handed = &nul_inside;
+    const char *key = "\xFF\xFE";
+    const char *const *keys = NULL;
+    size_t key_count = 0;
+    const uint8_t *bytes = NULL;
+    size_t length = 0;
+    void *unused = NULL;
+    void *tree[] = {&handed, &unused, &unused};
+    void *find[] = {&key, &keys, &key_count, &bytes, &length, &unused, &unused};
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    CHECK(encode(PROBE_TREE, WEIVEL_STANDARD_WIRE_INPUTS, tree, NULL, &buffer) == WEIVEL_STATUS_MALFORMED);
+    handed = &keyed;
+    CHECK(encode(PROBE_TREE, WEIVEL_STANDARD_WIRE_INPUTS, tree, NULL, &buffer) == WEIVEL_STATUS_MALFORMED);
+    CHECK(encode(PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, find, NULL, &buffer) == WEIVEL_STATUS_MALFORMED);
+    key = "fine";
+    CHECK(encode(PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, find, NULL, &buffer) == WEIVEL_STATUS_OK);
+    weivel_standard_wire_buffer_release(&buffer);
+}
+
+static void a_refused_input_decode_leaves_no_variable_pointing_anywhere(void) {
+    weivel_standard_wire_buffer whole = sample_bytes();
+    const probe_sample *received = (const probe_sample *)&whole;
+    const char *key = "stale";
+    const char *const *keys = (const char *const *)&whole;
+    size_t key_count = 9;
+    const uint8_t *bytes = (const uint8_t *)&whole;
+    size_t length = 9;
+    void *unused = NULL;
+    void *arrived[] = {&received, &unused, &unused};
+    void *find[] = {&key, &keys, &key_count, &bytes, &length, &unused, &unused};
+    void *storages[PROBE_PARAMETERS] = {0};
+    static const uint8_t cut[] = {1, 1, 0, 0, 0, 'k', 2, 0, 0, 0};
+    CHECK(weivel_standard_wire_decode(probe_contract, PROBE_REFLECT, WEIVEL_STANDARD_WIRE_INPUTS, whole.bytes,
+                                      whole.length - 1, arrived, NULL, NULL, storages, NULL) ==
+          WEIVEL_STATUS_MALFORMED);
+    CHECK(received == NULL);
+    CHECK(weivel_standard_wire_decode(probe_contract, PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, cut, sizeof cut, find,
+                                      NULL, NULL, storages, NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(key == NULL && keys == NULL && key_count == 0 && bytes == NULL && length == 0);
+    weivel_standard_wire_buffer_release(&whole);
+}
+
+static void a_fingerprint_names_the_revision_and_ignores_the_layout(void) {
+    const weivel_standard_description *original = wire_probe_description();
+    weivel_standard_description changed = *original;
+    weivel_standard_described_type types[32];
+    weivel_standard_described_member members[32];
+    uint8_t first[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    uint8_t second[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    uint8_t moved[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    uint8_t renamed[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    size_t point = type_named(original, "probe_node");
+    CHECK(original->type_count <= 32 && original->types[point].member_count <= 32);
+    CHECK(weivel_standard_wire_fingerprint(original, first, NULL) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_wire_fingerprint(original, second, NULL) == WEIVEL_STATUS_OK);
+    CHECK(memcmp(first, second, sizeof first) == 0);
+    memcpy(types, original->types, original->type_count * sizeof *types);
+    memcpy(members, original->types[point].members, original->types[point].member_count * sizeof *members);
+    types[point].members = members;
+    changed.types = types;
+    members[1].offset += 4;
+    CHECK(weivel_standard_wire_fingerprint(&changed, moved, NULL) == WEIVEL_STATUS_OK);
+    CHECK(memcmp(first, moved, sizeof first) == 0);
+    members[0].name = "title";
+    CHECK(weivel_standard_wire_fingerprint(&changed, renamed, NULL) == WEIVEL_STATUS_OK);
+    CHECK(memcmp(first, renamed, sizeof first) != 0);
+    CHECK(weivel_standard_wire_fingerprint(NULL, first, NULL) == WEIVEL_STATUS_MALFORMED);
+    CHECK(weivel_standard_wire_fingerprint(original, NULL, NULL) == WEIVEL_STATUS_MALFORMED);
 }
 
 static uint64_t fuzz_state = 0x9E3779B97F4A7C15ull;
@@ -946,6 +1042,10 @@ int main(void) {
     huge_counts_are_refused_against_what_is_left();
     a_value_tree_value_h_refuses_does_not_arrive();
     every_limit_holds();
+    a_record_holding_a_key_twice_is_refused_both_ways();
+    the_encoder_refuses_a_text_no_reader_would_take();
+    a_refused_input_decode_leaves_no_variable_pointing_anywhere();
+    a_fingerprint_names_the_revision_and_ignores_the_layout();
     random_bytes_never_reach_past_the_payload();
     mutated_encodings_never_reach_past_the_payload();
     a_frame_carries_its_header_and_length();

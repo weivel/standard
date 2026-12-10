@@ -67,10 +67,13 @@
 #define WEIVEL_STANDARD_WIRE_MEMORY_LIMIT (256u * 1024u * 1024u)
 
 /**
- * How deep a part may nest, each struct reached through a pointer or an array, and each value node, one step; a value
- * tree is also held to WEIVEL_STANDARD_VALUE_DEPTH_LIMIT below its own root.
+ * How deep a part may nest, each struct reached through a pointer or an array, and each value node, one step. The
+ * walk is recursive, so the deepest part a peer may send must fit the stack of whichever thread reads it: measured,
+ * 200 levels encode and decode within 128 KiB in an MSVC Debug build, the hungriest, so a 256 KiB stack holds them
+ * twice over. A value tree crossing the wire is held to it too, below the event bus's 1000, which would need about
+ * 640 KiB of stack there.
  */
-#define WEIVEL_STANDARD_WIRE_DEPTH_LIMIT 1100u
+#define WEIVEL_STANDARD_WIRE_DEPTH_LIMIT 200u
 
 /** What a frame is. 0 is no kind. The kinds are append-only. */
 typedef enum weivel_standard_wire_kind {
@@ -287,6 +290,25 @@ WEIVEL_STANDARD_API weivel_status weivel_standard_wire_decode(const weivel_stand
                                                               const weivel_standard_wire_handles *handles,
                                                               const weivel_standard_wire_limits *limits,
                                                               void **storages, weivel_standard_refusal *refusal);
+
+/** The bytes of a contract's fingerprint. */
+#define WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES 32
+
+/**
+ * The SHA-256 of a description's canonical form: every name, kind, element, role, return, enum number and named
+ * count, type and release, in the description's order, and no offset or size, so it is the same in every process
+ * and on every platform that describes the same contract, and differs when a revision of the contract adds, drops,
+ * renames or retypes anything. Two programs exchanging calls hand their fingerprints to the handshake
+ * (`weivel/wire_endpoint.h`), since the encoding is positional and reads a revision it does not share as garbage.
+ * The nested `definitions` and `answered_by` take no part.
+ *
+ * @param description checked with weivel_standard_description_check first. Required.
+ * @param refusal the caller's empty refusal, or NULL for none; filled on MALFORMED.
+ * @return OK with `out`; MALFORMED for a NULL argument or a description the check refuses; OUT_OF_MEMORY.
+ */
+WEIVEL_STANDARD_API weivel_status weivel_standard_wire_fingerprint(
+    const weivel_standard_description *description, uint8_t out[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES],
+    weivel_standard_refusal *refusal);
 
 /** Frees one block a decode allocated; a no-op for NULL. */
 WEIVEL_STANDARD_API void weivel_standard_wire_storage_release(void *storage);

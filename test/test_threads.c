@@ -80,13 +80,28 @@ static void *run_thread(void *started) {
 #endif
 
 int thread_start(started_thread *thread, thread_body body, void *argument) {
+    return thread_start_with_stack(thread, body, argument, 0);
+}
+
+int thread_start_with_stack(started_thread *thread, thread_body body, void *argument, size_t stack_bytes) {
     thread->body = body;
     thread->argument = argument;
 #if defined(_WIN32)
-    thread->handle = CreateThread(NULL, 0, run_thread, thread, 0, NULL);
+    thread->handle = CreateThread(NULL, stack_bytes, run_thread, thread,
+                                  stack_bytes == 0 ? 0 : STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     return thread->handle != NULL;
 #else
-    return pthread_create(&thread->handle, NULL, run_thread, thread) == 0;
+    {
+        pthread_attr_t attributes;
+        int started;
+        pthread_attr_init(&attributes);
+        if (stack_bytes != 0) {
+            pthread_attr_setstacksize(&attributes, stack_bytes);
+        }
+        started = pthread_create(&thread->handle, &attributes, run_thread, thread) == 0;
+        pthread_attr_destroy(&attributes);
+        return started;
+    }
 #endif
 }
 

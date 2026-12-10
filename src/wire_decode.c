@@ -4,7 +4,6 @@
 
 #include "allocation.h"
 #include "sized.h"
-#include "utf8.h"
 
 #include "weivel/value.h"
 
@@ -139,8 +138,7 @@ static int read_text_bytes(wire_reader *reader, size_t length, const char **text
     if (length == SIZE_MAX || !read_bytes(reader, length, &at, path)) {
         return length == SIZE_MAX ? weivel_standard_wire_fail(&reader->failure, path, "a text is too long") : 0;
     }
-    if (is_measuring(reader) && (memchr(at, 0, length) != NULL ||
-                                 weivel_standard_first_invalid_utf8((const char *)at, length) != length)) {
+    if (is_measuring(reader) && !weivel_standard_wire_text_is_clean((const char *)at, length)) {
         return weivel_standard_wire_fail(&reader->failure, path, "a text holds NUL or ill-formed UTF-8");
     }
     if (!take(reader, length + 1, &taken, path)) {
@@ -192,6 +190,16 @@ static int read_value_items(wire_reader *reader, weivel_standard_value *made, ui
     return 1;
 }
 
+/** Read while filling, once the keys are made: measuring checks the bytes, and filling holds the keys to compare. */
+static int record_keys_are_unique(wire_reader *reader, const weivel_standard_entry *entries, size_t count,
+                                  const weivel_standard_field_path *path) {
+    int out_of_memory = 0;
+    if (weivel_standard_wire_keys_repeat(entries, count, &out_of_memory)) {
+        return weivel_standard_wire_fail(&reader->failure, path, "a record holds a key twice");
+    }
+    return !out_of_memory || weivel_standard_wire_fail_memory(&reader->failure);
+}
+
 static int read_value_entries(wire_reader *reader, weivel_standard_value *made, uint32_t depth, size_t value_depth,
                               const weivel_standard_field_path *path) {
     weivel_standard_entry *entries;
@@ -218,7 +226,7 @@ static int read_value_entries(wire_reader *reader, weivel_standard_value *made, 
     }
     made->entries = count == 0 ? NULL : entries;
     made->count = count;
-    return 1;
+    return entries == NULL || record_keys_are_unique(reader, entries, count, path);
 }
 
 static int read_value_body(wire_reader *reader, weivel_standard_value *made, uint32_t depth, size_t value_depth,
@@ -774,6 +782,21 @@ static void commit_part(const wire_reader *reader, const part_call *call, void *
     }
 }
 
+/** After a refused decode of the inputs, so no variable is left pointing into a block that was freed. */
+static void clear_inputs(const part_call *call) {
+    size_t at;
+    for (at = 0; at < call->operation->parameter_count; at++) {
+        const wire_field *field = &call->operation->parameters[at];
+        if (!walks(call, at) || call->arguments[at] == NULL) {
+            continue;
+        }
+        memset(call->arguments[at], 0, answer_slot_size(field->kind));
+        if (field->count != WIRE_NO_INDEX && call->arguments[field->count] != NULL) {
+            memset(call->arguments[field->count], 0, sizeof(size_t));
+        }
+    }
+}
+
 static int decode_part(wire_reader *reader, const part_call *call, void **storages) {
     size_t at;
     for (at = 0; at < call->operation->parameter_count; at++) {
@@ -782,6 +805,9 @@ static int decode_part(wire_reader *reader, const part_call *call, void **storag
         }
     }
     if (!measure_part(reader, call) || !allocate_blocks(reader, call) || !fill_part(reader, call)) {
+        if (call->part == WEIVEL_STANDARD_WIRE_INPUTS) {
+            clear_inputs(call);
+        }
         return 0;
     }
     commit_part(reader, call, storages);
