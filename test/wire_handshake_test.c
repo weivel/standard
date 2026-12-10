@@ -8,6 +8,7 @@
 
 #include "test_threads.h"
 
+#include "case_deadline.h"
 #include "check.h"
 #include "wire/endpoints.h"
 #include "wire_bytes.h"
@@ -30,6 +31,8 @@
 
 #define SHORT_DEADLINE 300u
 #define RACES 40
+#define CASE_DEADLINE 30000u
+#define RUN_CASE(body) run_case(#body, body, CASE_DEADLINE)
 
 static weivel_standard_wire_session SESSION;
 
@@ -214,9 +217,9 @@ static void connecting_to_a_full_backlog_ends_at_the_deadline(void) {
 }
 
 static void keep_impostors_out(void) {
-    connecting_to_a_full_backlog_ends_at_the_deadline();
-    a_process_standing_in_for_the_listener_learns_nothing_and_is_refused();
-    a_socket_a_dead_listener_left_is_replaced();
+    RUN_CASE(connecting_to_a_full_backlog_ends_at_the_deadline);
+    RUN_CASE(a_process_standing_in_for_the_listener_learns_nothing_and_is_refused);
+    RUN_CASE(a_socket_a_dead_listener_left_is_replaced);
 }
 
 #else
@@ -496,16 +499,16 @@ int main(void) {
         fprintf(stderr, "wire_handshake_test: no directory for the endpoints\n");
         return 2;
     }
-    contracts_that_differ_are_refused_by_name();
+    RUN_CASE(contracts_that_differ_are_refused_by_name);
     keep_impostors_out();
-    a_connector_without_the_secret_is_refused();
-    a_silent_peer_is_refused_at_its_deadline_without_holding_up_the_next();
-    a_peer_that_leaves_is_refused_not_an_end_of_stream();
-    the_listener_refuses_past_its_pending_limit();
-    a_listener_that_never_answers_is_refused_at_the_deadline();
-    an_interrupt_racing_a_close_touches_nothing_freed();
-    nothing_crosses_before_the_handshake();
-    a_frame_written_just_before_the_close_arrives();
+    RUN_CASE(a_connector_without_the_secret_is_refused);
+    RUN_CASE(a_silent_peer_is_refused_at_its_deadline_without_holding_up_the_next);
+    RUN_CASE(a_peer_that_leaves_is_refused_not_an_end_of_stream);
+    RUN_CASE(the_listener_refuses_past_its_pending_limit);
+    RUN_CASE(a_listener_that_never_answers_is_refused_at_the_deadline);
+    RUN_CASE(an_interrupt_racing_a_close_touches_nothing_freed);
+    RUN_CASE(nothing_crosses_before_the_handshake);
+    RUN_CASE(a_frame_written_just_before_the_close_arrives);
     endpoints_end();
     return check_summary("wire_handshake_test");
 }
