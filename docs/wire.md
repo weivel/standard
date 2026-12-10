@@ -103,14 +103,26 @@ bytes.
 Only the user who made an endpoint can reach it. On POSIX the socket lives in a directory of that user's that nobody
 else may enter, since some systems ignore a socket's own mode; the directories above it are the provider's to choose.
 The socket is made with mode 0600 before it listens, and each side asks the kernel who the other side is and refuses
-another user. A listener holds an exclusive lock on a file beside its socket, `<endpoint>.lock` (mode 0600, never
-followed through a link), for its whole life; the system releases it when the listener's process dies. A listen takes
-that lock without waiting before it binds: when a listener that is alive holds it, the listen is refused at once;
-when it is taken, a socket of this user's at the path was left by a listener that died, or by one from before the
-lock, and is replaced, and anything else there is refused. Whether a listener lives is never judged by connecting to
-it, since macOS refuses a connection to a full backlog just as it does to a dead socket. A listener unlinks its socket,
-then its lock file, then lets the lock go, and a listen counts a lock only while the file it locked is still the one at
-the path, so two listeners never both hold an endpoint. On Windows the pipe is
+another user. The endpoint's directory must be on a local file system: locks over NFS or SMB are not supported.
+
+A listener holds an exclusive lock on a file beside its socket, `<endpoint>.lock`, for its whole life; the system
+releases it when the listener's process dies. The lock file must be a regular file of the user's alone, mode 0600, with
+one name, and is never followed through a link; where the system lets a user set it (Linux), the file carries the
+sticky bit, so the XDG runtime directory's cleanup leaves it in place. A listen takes that lock without waiting before
+it binds: when a listener that is alive holds it, the listen is refused at once; when it is taken, a socket of this
+user's at the path was left by a listener that died, or by one from before the lock, and is replaced, even when that
+older listener is still alive; anything else there is refused. Whether a listener lives is never judged by connecting
+to it, since macOS refuses a connection to a full backlog just as it does to a dead socket.
+
+A listener unlinks its socket, then its lock file, then lets the lock go, and a listen counts a lock only while the file
+it locked is still the one at the path, so the endpoint has one holder as long as nothing outside the listeners removes
+or replaces the lock file. If something does (a cleanup job, or a process of the user renaming over it), a second
+listen takes a lock on the new file and replaces the first listener's socket while that listener lives; the first one,
+on closing, sees that its lock is no longer on the file at the path and leaves the second's socket and lock file alone.
+
+The lock and the listening socket are inherited across fork, so they are let go only when every process that holds
+them has exited or run another program (both are close-on-exec); until then a listen at the endpoint is refused. On
+Windows the pipe is
 created as the name's first instance, owned by the user; the listener makes all its instances at once, then keeps a
 security descriptor granting reading and writing alone, to the user and, through OWNER RIGHTS, to the owner, so no
 process, of this user or another, can make an instance of its own beside them or change that once it is narrowed. A

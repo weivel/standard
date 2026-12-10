@@ -310,6 +310,88 @@ static void a_lock_file_that_is_a_link_is_refused(void) {
     unlink(lock_path);
 }
 
+/** Makes a file at `path` with exactly `mode`, whatever the umask. */
+static void make_file(const char *path, mode_t mode) {
+    int made = open(path, O_RDWR | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
+    CHECK(made >= 0 && fchmod(made, mode) == 0);
+    close(made);
+}
+
+/** A lock file others may read is not one of this user's alone, and the listen is refused. */
+static void a_lock_file_open_to_others_is_refused(void) {
+    char endpoint[600];
+    char lock_path[620];
+    weivel_standard_wire_listener *listener = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    lock_path_of(endpoint, lock_path, sizeof lock_path);
+    make_file(lock_path, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    unlink(lock_path);
+}
+
+/** A lock file with a second name could be locked through the other one, and the listen is refused. */
+static void a_lock_file_with_a_second_name_is_refused(void) {
+    char endpoint[600];
+    char lock_path[620];
+    char other[620];
+    weivel_standard_wire_listener *listener = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    lock_path_of(endpoint, lock_path, sizeof lock_path);
+    snprintf(other, sizeof other, "%s.other", endpoint);
+    make_file(other, S_IRUSR | S_IWUSR);
+    CHECK(link(other, lock_path) == 0);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    unlink(lock_path);
+    unlink(other);
+}
+
+/** A listener that closes takes its socket and its lock file with it. */
+static void a_closed_listener_leaves_nothing_at_the_endpoint(void) {
+    char endpoint[600];
+    char lock_path[620];
+    struct stat status;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    lock_path_of(endpoint, lock_path, sizeof lock_path);
+    weivel_standard_wire_listener_close(listen_at(endpoint));
+    CHECK(lstat(endpoint, &status) != 0);
+    CHECK(lstat(lock_path, &status) != 0);
+}
+
+/**
+ * Something outside the listeners replaces the lock file of a listener that lives, so a second listener takes the
+ * endpoint: the first one's close then leaves the second's socket and lock alone.
+ */
+static void a_displaced_listener_leaves_its_successor_alone(void) {
+    char endpoint[600];
+    char lock_path[620];
+    char replacement[620];
+    weivel_standard_wire_listener *first;
+    weivel_standard_wire_listener *second = NULL;
+    weivel_standard_wire_connection *accepted = NULL;
+    raw_connection raw;
+    int probe;
+    int connected;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    lock_path_of(endpoint, lock_path, sizeof lock_path);
+    snprintf(replacement, sizeof replacement, "%s.replacement", endpoint);
+    first = listen_at(endpoint);
+    make_file(replacement, S_IRUSR | S_IWUSR);
+    CHECK(rename(replacement, lock_path) == 0);
+    CHECK(weivel_standard_wire_listen(endpoint, &second, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    weivel_standard_wire_listener_close(first);
+    probe = open(lock_path, O_RDONLY);
+    CHECK(probe >= 0 && flock(probe, LOCK_EX | LOCK_NB) != 0);
+    close(probe);
+    connected = raw_connect(endpoint, &raw);
+    CHECK(connected);
+    if (connected) {
+        CHECK(weivel_standard_wire_accept(second, &accepted, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+        weivel_standard_wire_connection_close(accepted);
+    }
+    raw_close(&raw);
+    weivel_standard_wire_listener_close(second);
+}
+
 static void keep_impostors_out(void) {
     RUN_CASE(connecting_to_a_full_backlog_ends_at_the_deadline);
     RUN_CASE(a_listen_beside_a_listener_with_a_full_backlog_ends_at_once);
@@ -318,6 +400,10 @@ static void keep_impostors_out(void) {
     RUN_CASE(a_dead_listeners_socket_is_replaced);
     RUN_CASE(a_held_lock_with_no_socket_is_refused);
     RUN_CASE(a_lock_file_that_is_a_link_is_refused);
+    RUN_CASE(a_lock_file_open_to_others_is_refused);
+    RUN_CASE(a_lock_file_with_a_second_name_is_refused);
+    RUN_CASE(a_closed_listener_leaves_nothing_at_the_endpoint);
+    RUN_CASE(a_displaced_listener_leaves_its_successor_alone);
 }
 
 #else
