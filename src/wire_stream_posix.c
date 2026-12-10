@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -30,6 +31,8 @@
 #endif
 
 #define BACKLOG 16
+#define LOCK_SUFFIX ".lock"
+#define LOCK_ATTEMPTS 8
 
 struct wire_stream {
     int socket;
@@ -39,7 +42,9 @@ struct wire_stream_listener {
     int socket;
     int wake_read;
     int wake_write;
+    int lock;
     char *path;
+    char *lock_path;
 };
 
 static weivel_standard_wire_outcome failed(wire_stream_error *error, weivel_standard_wire_outcome outcome,
@@ -171,34 +176,86 @@ static weivel_standard_wire_outcome make_wake_pipe(wire_stream_listener *listene
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-/**
- * 1 when the path holds a socket of this user's that nothing answers: one a listener that died left behind.
- *
- * @implNote The probe connects without blocking: a blocking connect to a live listener whose backlog is full waits on
- * Linux until that listener accepts, which may be never, and EAGAIN says something answers.
- */
-static int is_abandoned_socket(const struct sockaddr_un *address) {
+/** Opens the lock file beside the socket, refusing anything there but a regular file of this user's alone. */
+static weivel_standard_wire_outcome open_lock_file(const char *lock_path, int *opened, wire_stream_error *error) {
     struct stat status;
-    int probe;
-    int refused;
-    if (lstat(address->sun_path, &status) != 0 || !S_ISSOCK(status.st_mode) || status.st_uid != geteuid()) {
-        return 0;
+    int made = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR);
+    if (made < 0) {
+        return errno == ELOOP ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the endpoint's lock file is a link", 0)
+                              : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the endpoint's lock file cannot be opened",
+                                       errno);
     }
-    probe = open_socket();
-    if (probe < 0) {
-        return 0;
+    if (fstat(made, &status) != 0 || !S_ISREG(status.st_mode) || status.st_uid != geteuid() ||
+        (status.st_mode & 077) != 0) {
+        close(made);
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
+                      "the endpoint's lock file is not a file of this user's alone (mode 0600)", 0);
     }
-    fcntl(probe, F_SETFL, fcntl(probe, F_GETFL) | O_NONBLOCK);
-    refused = connect(probe, (const struct sockaddr *)address, sizeof *address) != 0 && errno == ECONNREFUSED;
-    close(probe);
-    return refused;
+    *opened = made;
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+static int is_at_path(int descriptor, const char *path) {
+    struct stat held;
+    struct stat named;
+    return fstat(descriptor, &held) == 0 && lstat(path, &named) == 0 && held.st_dev == named.st_dev &&
+           held.st_ino == named.st_ino;
+}
+
+/**
+ * Takes the endpoint's lock, held for the listener's life and released by the system when its process dies: REFUSED at
+ * once when a listener that is alive holds it.
+ *
+ * @implNote flock rather than fcntl's locks: those belong to the process, so a second listen in the same process would
+ * take them again and the first close of any descriptor of the file would drop them. A lock taken on a file its holder
+ * unlinked as it closed guards nothing, so the lock counts only while the file it is on is still the one at the path.
+ */
+static weivel_standard_wire_outcome take_lock(wire_stream_listener *listener, wire_stream_error *error) {
+    int attempt;
+    for (attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
+        int opened = -1;
+        weivel_standard_wire_outcome outcome = open_lock_file(listener->lock_path, &opened, error);
+        if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+            return outcome;
+        }
+        if (flock(opened, LOCK_EX | LOCK_NB) != 0) {
+            int reason = errno;
+            close(opened);
+            return reason == EWOULDBLOCK
+                       ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a listener that is alive holds the endpoint", 0)
+                       : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the endpoint's lock could not be taken", reason);
+        }
+        if (is_at_path(opened, listener->lock_path)) {
+            listener->lock = opened;
+            return WEIVEL_STANDARD_WIRE_DONE;
+        }
+        close(opened);
+    }
+    return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the endpoint's lock file kept being replaced", 0);
+}
+
+/**
+ * Lets the lock go, unlinking its file first: only the holder unlinks it, and only after the socket is gone, so a
+ * listener that opened the file before the unlink finds the file no longer at the path and opens the new one.
+ */
+static void release_lock(wire_stream_listener *listener) {
+    if (listener->lock >= 0) {
+        unlink(listener->lock_path);
+        close(listener->lock);
+    }
+}
+
+/** 1 when the path holds a socket of this user's, which with the endpoint's lock held a listener that died left. */
+static int is_left_socket(const char *path) {
+    struct stat status;
+    return lstat(path, &status) == 0 && S_ISSOCK(status.st_mode) && status.st_uid == geteuid();
 }
 
 static int bind_socket(int socket, const struct sockaddr_un *address) {
     if (bind(socket, (const struct sockaddr *)address, sizeof *address) == 0) {
         return 1;
     }
-    if (errno != EADDRINUSE || !is_abandoned_socket(address) || unlink(address->sun_path) != 0) {
+    if (errno != EADDRINUSE || !is_left_socket(address->sun_path) || unlink(address->sun_path) != 0) {
         errno = EADDRINUSE;
         return 0;
     }
@@ -210,7 +267,7 @@ static weivel_standard_wire_outcome bind_private(wire_stream_listener *listener,
     if (!bind_socket(listener->socket, address)) {
         return errno == EADDRINUSE
                    ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
-                            "something is at the endpoint: a listener that answers, or no socket of this user's", 0)
+                            "something at the endpoint is not a socket of this user's", 0)
                    : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the socket could not be bound", errno);
     }
     if (chmod(address->sun_path, S_IRUSR | S_IWUSR) != 0) {
@@ -236,7 +293,9 @@ static void close_listener_parts(wire_stream_listener *listener) {
     if (listener->wake_write >= 0) {
         close(listener->wake_write);
     }
+    release_lock(listener);
     weivel_standard_memory_release(listener->path);
+    weivel_standard_memory_release(listener->lock_path);
     weivel_standard_memory_release(listener);
 }
 
@@ -258,15 +317,22 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endp
     }
     made->wake_read = -1;
     made->wake_write = -1;
+    made->lock = -1;
     made->path = weivel_standard_memory_allocate(length + 1);
+    made->lock_path = weivel_standard_memory_allocate(length + sizeof LOCK_SUFFIX);
     made->socket = open_socket();
-    if (made->path == NULL) {
+    if (made->path == NULL || made->lock_path == NULL) {
         close_listener_parts(made);
         return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
     }
     memcpy(made->path, endpoint, length + 1);
+    memcpy(made->lock_path, endpoint, length);
+    memcpy(made->lock_path + length, LOCK_SUFFIX, sizeof LOCK_SUFFIX);
     outcome = made->socket < 0 ? failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no socket could be made", errno)
                                : make_wake_pipe(made, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = take_lock(made, error);
+    }
     if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
         outcome = bind_private(made, &address, error);
     }
