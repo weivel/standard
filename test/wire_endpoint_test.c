@@ -7,6 +7,7 @@
 
 #include "test_threads.h"
 
+#include "case_deadline.h"
 #include "check.h"
 #include "wire/endpoints.h"
 #include "wire_endpoint_internal.h"
@@ -30,6 +31,8 @@
 #include <unistd.h>
 #endif
 
+#define CASE_DEADLINE 30000u
+#define RUN_CASE(body) run_case(#body, body, CASE_DEADLINE)
 #define WRITERS 4
 #define FRAMES_PER_WRITER 40
 /** Past what one send moves at once, so frames written without the connection's lock would interleave. */
@@ -536,10 +539,10 @@ static void a_listener_never_stands_beside_a_foreign_instance(void) {
 }
 
 static void keep_another_user_out(void) {
-    a_listener_never_stands_beside_a_foreign_instance();
-    only_a_local_pipe_name_is_an_endpoint();
-    the_pipe_grants_its_user_alone();
-    no_process_stands_an_instance_beside_the_listeners();
+    RUN_CASE(a_listener_never_stands_beside_a_foreign_instance);
+    RUN_CASE(only_a_local_pipe_name_is_an_endpoint);
+    RUN_CASE(the_pipe_grants_its_user_alone);
+    RUN_CASE(no_process_stands_an_instance_beside_the_listeners);
 }
 
 #else
@@ -666,11 +669,11 @@ static void a_listener_refuses_a_connection_from_another_user(void) {
 }
 
 static void keep_another_user_out(void) {
-    a_listener_refuses_a_connection_from_another_user();
-    the_socket_is_made_for_its_user_alone();
-    a_directory_others_reach_is_refused();
-    something_not_a_socket_is_refused();
-    another_user_is_refused();
+    RUN_CASE(a_listener_refuses_a_connection_from_another_user);
+    RUN_CASE(the_socket_is_made_for_its_user_alone);
+    RUN_CASE(a_directory_others_reach_is_refused);
+    RUN_CASE(something_not_a_socket_is_refused);
+    RUN_CASE(another_user_is_refused);
 }
 
 #endif
@@ -682,13 +685,13 @@ int main(void) {
         fprintf(stderr, "wire_endpoint_test: no directory for the endpoints\n");
         return 2;
     }
-    frames_cross_whole_and_the_close_ends_the_stream();
-    a_wrong_secret_or_version_is_refused_on_both_sides();
-    an_interrupt_ends_a_blocked_accept_and_a_blocked_read();
-    many_writers_never_interleave_their_frames();
-    a_frame_past_the_readers_limit_is_refused();
-    malformed_calls_are_refused();
-    something_already_at_the_endpoint_is_refused();
+    RUN_CASE(frames_cross_whole_and_the_close_ends_the_stream);
+    RUN_CASE(a_wrong_secret_or_version_is_refused_on_both_sides);
+    RUN_CASE(an_interrupt_ends_a_blocked_accept_and_a_blocked_read);
+    RUN_CASE(many_writers_never_interleave_their_frames);
+    RUN_CASE(a_frame_past_the_readers_limit_is_refused);
+    RUN_CASE(malformed_calls_are_refused);
+    RUN_CASE(something_already_at_the_endpoint_is_refused);
     keep_another_user_out();
     endpoints_end();
     return check_summary("wire_endpoint_test");
