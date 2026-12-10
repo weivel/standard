@@ -584,9 +584,10 @@ static void a_described_definition_crosses_with_its_description_laid_out_here(vo
     CHECK(cross_an_offer(contract, &carrier, wire_carries_description_description(), &receiver, &arrived, &storage,
                          &buffer) == WEIVEL_STATUS_OK);
     CHECK(arrived.served_description == wire_carries_description_description());
+    weivel_standard_wire_storage_release(storage);
     CHECK(cross_an_offer(contract, &served, wire_carries_description_description(), &receiver, &arrived, &storage,
                          &buffer) == WEIVEL_STATUS_MALFORMED);
-    weivel_standard_wire_storage_release(storage);
+    CHECK(storage == NULL);
     free_table(&receiver);
     memset(&receiver, 0, sizeof receiver);
     receiver.recorded = wire_answers_definition_description();
