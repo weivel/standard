@@ -1,0 +1,37 @@
+#define _GNU_SOURCE
+
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <time.h>
+
+#define LOCK_DROPPED_NANOSECONDS (20 * 1000000L)
+
+ssize_t __real_recv(int descriptor, void *bytes, size_t length, int flags);
+
+/**
+ * recv as macOS runs it on a Unix stream socket, linked over the real one with --wrap so Linux shows what macOS does:
+ * soreceive checks for a shutdown, lets go of the socket's lock while uipc_rcvd locks the peer in order, then sleeps
+ * until data arrives without checking for a shutdown again. An interrupt that lands in that window is never seen, so a
+ * reader that went to sleep in recv rather than in poll sleeps for ever.
+ */
+ssize_t __wrap_recv(int descriptor, void *bytes, size_t length, int flags);
+
+ssize_t __wrap_recv(int descriptor, void *bytes, size_t length, int flags) {
+    struct pollfd watched;
+    struct timespec dropped = {0, LOCK_DROPPED_NANOSECONDS};
+    char peeked;
+    watched.fd = descriptor;
+    watched.events = POLLIN;
+    watched.revents = 0;
+    if ((flags & MSG_DONTWAIT) != 0 || poll(&watched, 1, 0) > 0) {
+        return __real_recv(descriptor, bytes, length, flags);
+    }
+    nanosleep(&dropped, NULL);
+    for (;;) {
+        if (__real_recv(descriptor, &peeked, 1, MSG_PEEK | MSG_DONTWAIT) > 0) {
+            return __real_recv(descriptor, bytes, length, flags);
+        }
+        nanosleep(&dropped, NULL);
+    }
+}
