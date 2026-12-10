@@ -176,21 +176,41 @@ static weivel_standard_wire_outcome make_wake_pipe(wire_stream_listener *listene
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-/** Opens the lock file beside the socket, refusing anything there but a regular file of this user's alone. */
+/** 1 for the error O_NOFOLLOW answers a link with: ELOOP, EMLINK on some BSDs, EFTYPE on others. */
+static int is_link_refusal(int reason) {
+#if defined(EFTYPE)
+    if (reason == EFTYPE) {
+        return 1;
+    }
+#endif
+    return reason == ELOOP || reason == EMLINK;
+}
+
+/**
+ * Sets the sticky bit, which the XDG runtime directory's cleanup honours by leaving the file in place.
+ *
+ * @implNote macOS refuses the bit on a file to anyone but root (EFTYPE), so there the file goes without it.
+ */
+static void keep_from_cleanup(int descriptor) {
+    fchmod(descriptor, S_ISVTX | S_IRUSR | S_IWUSR);
+}
+
+/** Opens the lock file beside the socket, refusing anything there but a regular file of this user's alone, one name. */
 static weivel_standard_wire_outcome open_lock_file(const char *lock_path, int *opened, wire_stream_error *error) {
     struct stat status;
-    int made = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR);
+    int made = open(lock_path, O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR);
     if (made < 0) {
-        return errno == ELOOP ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the endpoint's lock file is a link", 0)
-                              : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the endpoint's lock file cannot be opened",
-                                       errno);
+        return is_link_refusal(errno)
+                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the endpoint's lock file is a link", 0)
+                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the endpoint's lock file cannot be opened", errno);
     }
     if (fstat(made, &status) != 0 || !S_ISREG(status.st_mode) || status.st_uid != geteuid() ||
-        (status.st_mode & 077) != 0) {
+        (status.st_mode & 077) != 0 || status.st_nlink != 1) {
         close(made);
         return failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
-                      "the endpoint's lock file is not a file of this user's alone (mode 0600)", 0);
+                      "the endpoint's lock file is not a file of this user's alone (mode 0600, one name)", 0);
     }
+    keep_from_cleanup(made);
     *opened = made;
     return WEIVEL_STANDARD_WIRE_DONE;
 }
@@ -231,7 +251,15 @@ static weivel_standard_wire_outcome take_lock(wire_stream_listener *listener, wi
         }
         close(opened);
     }
-    return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the endpoint's lock file kept being replaced", 0);
+    return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the endpoint's lock file kept being replaced", 0);
+}
+
+/**
+ * 1 while the listener's lock is still on the file at the lock path. When something outside the listeners removed or
+ * replaced that file, another listener may hold the endpoint now, and its socket and lock file are not this one's.
+ */
+static int still_holds_endpoint(const wire_stream_listener *listener) {
+    return listener->lock >= 0 && is_at_path(listener->lock, listener->lock_path);
 }
 
 /**
@@ -240,7 +268,9 @@ static weivel_standard_wire_outcome take_lock(wire_stream_listener *listener, wi
  */
 static void release_lock(wire_stream_listener *listener) {
     if (listener->lock >= 0) {
-        unlink(listener->lock_path);
+        if (still_holds_endpoint(listener)) {
+            unlink(listener->lock_path);
+        }
         close(listener->lock);
     }
 }
@@ -578,7 +608,9 @@ void weivel_standard_wire_stream_listener_interrupt(wire_stream_listener *listen
 
 void weivel_standard_wire_stream_listener_close(wire_stream_listener *listener) {
     if (listener != NULL) {
-        unlink(listener->path);
+        if (still_holds_endpoint(listener)) {
+            unlink(listener->path);
+        }
         close_listener_parts(listener);
     }
 }
