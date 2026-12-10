@@ -22,6 +22,12 @@ other), and a SIZE that counts something (the count before the elements is it). 
 that answered it keeps a table from id to handle, the other side maps the id to whatever stands for it there, and the
 codec only calls the two functions the caller hands in.
 
+The encoding is positional: a struct crosses as its members in order, with no names. So two programs exchanging calls
+must describe the same revision of each contract, or each reads the other's bytes as something else.
+`weivel_standard_wire_fingerprint` hashes a description's canonical form, its names, kinds and order without any offset
+or size, and both sides hand the fingerprint to the handshake, which refuses programs whose contracts differ and says
+so.
+
 A call has three parts, each encoded on its own: the inputs, the answers on OK, and the refusal on REFUSED. An
 operation that answers a status crosses, and so does a release of a handle, as a one-way message; a release of an
 answer or of a refusal never does, because the side that called the provider copies each answer into the frame and
@@ -38,11 +44,19 @@ crosses entirely or is not exported at all.
 ## Bytes from another process are not trusted
 
 Every length and count is checked against what is left of the bytes before anything is allocated, and against limits
-on the frame's size, the nodes a part holds, the memory it may take and how deep it nests. A decode reads the bytes
+on the frame's size, the nodes a part holds, the memory it may take and how deep it nests. A text must be well-formed
+UTF-8 with no NUL, and a record may hold each key once, found by sorting its keys so a record of many entries costs no
+more than it should; the encoder refuses the same things locally, with a reason, rather than send what the reader would
+refuse. A decode reads the bytes
 twice: once to check them and measure what they need, then once to fill exactly that, so a part cut short, a length
 that lies or a count past what is left is refused before a single block is taken. A refused decode leaves the
 consumer's answers as they were. The same limits bound an encode, so a cycle in a caller's memory ends at the depth
 limit rather than looping.
+
+The walk is recursive, so the depth a peer may send is the stack a reader needs. The default, 200 levels, was measured to
+encode and decode within 128 KiB in an MSVC Debug build, the hungriest, so a thread with a 256 KiB stack holds the
+deepest part twice over (`test/wire_stack_test.c` proves it on every build). A value tree crossing the wire is held to
+those 200 levels too, below the 1000 the event bus allows inside one process, which would need about 640 KiB of stack.
 
 ## The transport
 

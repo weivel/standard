@@ -54,5 +54,6 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind crossing, the refusals of a contract, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
 - [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
 - [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec with each allocation failing in turn
+- [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
 - [wire_vectors_test.c](../../../test/wire_vectors_test.c) - the wire's byte vectors, sat in the conformance kit's shape
 <!-- end generated -->

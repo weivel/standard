@@ -43,6 +43,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_encode.c](../../../src/wire_encode.c) - the encoder: one part of a call, walked through the contract and bounded by the limits
 - [wire_endpoint.c](../../../src/wire_endpoint.c) - the transport's frames, its HELLO and the secret's constant-time check, over the platform's stream
 - [wire_endpoint_internal.h](../../../src/wire_endpoint_internal.h) - connecting while speaking a given version, for the tests
+- [wire_fingerprint.c](../../../src/wire_fingerprint.c) - a contract's fingerprint: the SHA-256 of its description's names, kinds and order, without offsets or sizes
 - [wire_frame.c](../../../src/wire_frame.c) - the frame's header, its length, the buffer and the limits
 - [wire_stream.h](../../../src/wire_stream.h) - the byte stream the transport runs over, one implementation per platform
 - [wire_stream_posix.c](../../../src/wire_stream_posix.c) - the stream on POSIX: a Unix domain socket in a private directory, mode 0600, its peer's user checked

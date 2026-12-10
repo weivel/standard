@@ -30,6 +30,16 @@ int weivel_standard_wire_fail_memory(wire_failure *failure);
 /** Fills the refusal from the failure and frees what it held; MALFORMED, or OUT_OF_MEMORY. */
 weivel_status weivel_standard_wire_report(wire_failure *failure, weivel_standard_refusal *refusal);
 
+/**
+ * 1 when two of a record's entries hold the same key; sorts a copy of their order, so a record of n entries costs
+ * n log n rather than the n squared a pairwise check would let a hostile record cost. Sets `*out_of_memory` and
+ * answers 0 when the copy cannot be made.
+ */
+int weivel_standard_wire_keys_repeat(const weivel_standard_entry *entries, size_t count, int *out_of_memory);
+
+/** 1 when `length` bytes are well-formed UTF-8 holding no NUL, as every text crossing the wire must be. */
+int weivel_standard_wire_text_is_clean(const char *text, size_t length);
+
 /** The checks an encode and a decode share before they touch anything: OK, or MALFORMED with the refusal filled. */
 weivel_status weivel_standard_wire_check_call(const weivel_standard_wire_contract *contract, size_t operation,
                                               weivel_standard_wire_part part, void *const *arguments,
