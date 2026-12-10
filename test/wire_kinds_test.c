@@ -803,6 +803,33 @@ static void a_received_description_laid_out_to_nonsense_is_refused(void) {
     an_offer_is_refused(&made, "end before what they say follows");
 }
 
+static void a_definition_lacking_a_release_is_never_sent(void) {
+    weivel_standard_wire_contract *contract = contract_of(wire_carries_description_description());
+    crossing_table sender;
+    weivel_standard_wire_handles sending;
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_refusal refusal = empty_refusal();
+    carries_description served = a_carrier();
+    offered answer;
+    offered *answer_at = &answer;
+    uint64_t amount = 0;
+    void *arguments[2] = {&amount, &answer_at};
+    served.release_offered = NULL;
+    memset(&sender, 0, sizeof sender);
+    sending = handles_of(&sender);
+    memset(&answer, 0, sizeof answer);
+    answer.size = (uint32_t)sizeof answer;
+    answer.served = &served;
+    answer.served_description = wire_carries_description_description();
+    CHECK(weivel_standard_wire_encode(contract, OFFER, WEIVEL_STANDARD_WIRE_ANSWERS, arguments, &sending, NULL, &buffer,
+                                      &refusal) == WEIVEL_STATUS_MALFORMED);
+    CHECK(buffer.length == 0 && refusal.detail != NULL && strstr(refusal.detail, "lacks a release") != NULL);
+    weivel_standard_refusal_release(&refusal);
+    weivel_standard_wire_buffer_release(&buffer);
+    free_table(&sender);
+    weivel_standard_wire_contract_release(contract);
+}
+
 static void the_offered_operations_are_the_ones_held_within_its_size(void) {
     listener heard = a_listener(1);
     uint8_t mask = 0xff;
@@ -929,6 +956,7 @@ int main(void) {
     a_described_definition_crosses_with_its_description_laid_out_here();
     a_received_description_within_its_limits_arrives_and_past_them_is_refused();
     a_received_description_laid_out_to_nonsense_is_refused();
+    a_definition_lacking_a_release_is_never_sent();
     the_offered_operations_are_the_ones_held_within_its_size();
     a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blocking();
     mutated_kinds_never_reach_past_the_payload();
