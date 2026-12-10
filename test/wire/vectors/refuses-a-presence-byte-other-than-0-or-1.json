@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-a-presence-byte-other-than-0-or-1",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "find",
+    "part": "inputs",
+    "bytes": "02 00000000 00000000"
+  },
+  "then": {
+    "refused": true,
+    "path": "key"
+  }
+}

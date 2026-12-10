@@ -1,0 +1,16 @@
+{
+  "id": "wire/an-absent-pointer-is-one-byte",
+  "op": "wire.encode",
+  "covers": "pointers",
+  "given": {
+    "contract": "probe",
+    "operation": "tree",
+    "part": "inputs",
+    "value": {
+      "value": null
+    }
+  },
+  "then": {
+    "bytes": "00"
+  }
+}

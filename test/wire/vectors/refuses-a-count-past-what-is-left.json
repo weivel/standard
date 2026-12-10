@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-a-count-past-what-is-left",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "find",
+    "part": "inputs",
+    "bytes": "00 ffffffff"
+  },
+  "then": {
+    "refused": true,
+    "path": "keys"
+  }
+}
