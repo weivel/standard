@@ -28,6 +28,8 @@ if(NOT TARGET weivel_core)
     add_subdirectory(${WEIVEL_CORE_SOURCE_DIR} core EXCLUDE_FROM_ALL)
 endif()
 
+include(cmake/libffi.cmake)
+
 set(WEIVEL_STANDARD_SOURCES
     src/allocation.c
     src/c_locale.c
@@ -70,6 +72,7 @@ function(standard_target target)
     target_include_directories(${target} PUBLIC include
         $<TARGET_PROPERTY:weivel_core,INTERFACE_INCLUDE_DIRECTORIES>)
     standard_strict_warnings(${target})
+    target_link_libraries(${target} PRIVATE weivel_standard_libffi)
     if(WIN32)
         target_link_libraries(${target} PUBLIC advapi32 bcrypt)
     endif()
