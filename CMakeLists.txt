@@ -45,6 +45,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/services.c
     src/sha256.c
     src/sized.c
+    src/utf8.c
     src/validate.c
     src/value_copy.c)
 if(WIN32)
