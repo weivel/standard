@@ -1,4 +1,5 @@
 #include "wire_bytes.h"
+#include "wire_canonical.h"
 #include "wire_contract.h"
 #include "wire_walk.h"
 
@@ -17,6 +18,8 @@ typedef struct wire_writer {
     const weivel_standard_wire_handles *handles;
     weivel_standard_wire_limits limits;
     size_t nodes;
+    /** How many definitions and descriptions, not NULL, the parameter being written holds so far. */
+    size_t holdings;
     wire_failure failure;
 } wire_writer;
 
@@ -191,6 +194,127 @@ static int write_handle(wire_writer *writer, const wire_field *field, void *hand
 static int write_struct(wire_writer *writer, size_t type_at, const unsigned char *base, uint32_t depth,
                         const weivel_standard_field_path *path);
 
+static int puts_canonical(void *context, const void *bytes, size_t length) {
+    wire_writer *writer = context;
+    return write_bytes(writer, bytes, length, NULL);
+}
+
+/** A description the reader would take: checked, and within the description limits. */
+static int description_crosses(wire_writer *writer, const weivel_standard_description *description,
+                               const weivel_standard_field_path *path) {
+    size_t nodes;
+    if (weivel_standard_description_check(description, NULL) != WEIVEL_STATUS_OK) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a description crossing fails its check");
+    }
+    nodes = weivel_standard_wire_canonical_nodes(description);
+    if (nodes > WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT ||
+        weivel_standard_wire_canonical_most_types(description) > WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a description crossing is past the description limits");
+    }
+    return count_nodes(writer, nodes, path);
+}
+
+static int write_description(wire_writer *writer, const weivel_standard_description *description,
+                             const weivel_standard_field_path *path) {
+    wire_canonical_sink sink;
+    wire_canonical_fault fault;
+    if (description == NULL) {
+        return write_u8(writer, 0, path);
+    }
+    if (!description_crosses(writer, description, path) || !write_u8(writer, 1, path)) {
+        return 0;
+    }
+    sink.context = writer;
+    sink.put = puts_canonical;
+    fault = weivel_standard_wire_canonical_emit(description, 1, &sink);
+    if (fault == WIRE_CANONICAL_SINK) {
+        return 0;
+    }
+    if (fault != WIRE_CANONICAL_DONE) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a description's name cannot cross");
+    }
+    writer->holdings++;
+    return 1;
+}
+
+/** The sender's own definition: its id and the operations it offers, every release among them. */
+static int write_senders_definition(wire_writer *writer, const weivel_standard_description *description,
+                                    const void *definition, uint64_t id, const weivel_standard_field_path *path) {
+    uint8_t mask[WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT / 8];
+    weivel_standard_description own;
+    size_t length;
+    size_t at;
+    weivel_standard_sized_read(&own, sizeof own, description);
+    length = (own.operation_count + 7) / 8;
+    if (length > sizeof mask) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a definition lists more operations than the wire "
+                                                                 "carries");
+    }
+    if (weivel_standard_wire_offered(description, definition, mask, length) != WEIVEL_STATUS_OK) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a definition's size is below its first shape");
+    }
+    for (at = 0; at < own.operation_count; at++) {
+        if (own.operations[at].returns == WEIVEL_STANDARD_DESCRIBED_NOTHING && !((mask[at / 8] >> (at % 8)) & 1u)) {
+            return weivel_standard_wire_fail(&writer->failure, path,
+                                             "a definition lacks a release its description lists");
+        }
+    }
+    return write_u8(writer, WEIVEL_STANDARD_WIRE_SENDERS, path) && write_u64(writer, id, path) &&
+           write_count(writer, own.operation_count, path) && write_bytes(writer, mask, length, path);
+}
+
+static int write_definition(wire_writer *writer, const weivel_standard_description *description,
+                            const void *definition, const weivel_standard_field_path *path) {
+    weivel_status (*name)(void *, const weivel_standard_description *, const void *, uint32_t *, uint64_t *);
+    const void *function;
+    uint32_t whose = 0;
+    uint64_t id = 0;
+    weivel_status status;
+    if (definition == NULL) {
+        return write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
+    }
+    function = weivel_standard_wire_handles_function(writer->handles, offsetof(weivel_standard_wire_handles, name_definition));
+    if (function == NULL) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a definition crosses and no handles name it");
+    }
+    memcpy(&name, &function, sizeof name);
+    status = name(writer->handles->context, description, definition, &whose, &id);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return weivel_standard_wire_fail_memory(&writer->failure);
+    }
+    if (status != WEIVEL_STATUS_OK || id == 0 ||
+        (whose != WEIVEL_STANDARD_WIRE_SENDERS && whose != WEIVEL_STANDARD_WIRE_RECEIVERS)) {
+        return weivel_standard_wire_fail(&writer->failure, path, "the handles named no id for a definition");
+    }
+    if (!count_nodes(writer, 1, path)) {
+        return 0;
+    }
+    writer->holdings++;
+    if (whose == WEIVEL_STANDARD_WIRE_RECEIVERS) {
+        return write_u8(writer, WEIVEL_STANDARD_WIRE_RECEIVERS, path) && write_u64(writer, id, path);
+    }
+    return write_senders_definition(writer, description, definition, id, path);
+}
+
+/** A described definition, described by the DESCRIPTION member beside it, which must be there when it is. */
+static int write_described_definition(wire_writer *writer, const wire_type *type, const wire_field *field,
+                                      const unsigned char *base, const weivel_standard_field_path *path) {
+    const weivel_standard_description *description;
+    const void *definition;
+    memcpy(&definition, base + field->offset, sizeof definition);
+    memcpy(&description, base + type->fields[field->description_member].offset, sizeof description);
+    if (definition == NULL) {
+        return write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
+    }
+    if (description == NULL) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a described definition has no description beside it");
+    }
+    if (weivel_standard_description_check(description, NULL) != WEIVEL_STATUS_OK) {
+        return weivel_standard_wire_fail(&writer->failure, path, "a description crossing fails its check");
+    }
+    return write_definition(writer, description, definition, path);
+}
+
 static int write_scalar(wire_writer *writer, uint32_t kind, const void *slot, const weivel_standard_field_path *path) {
     uint32_t u32;
     uint64_t u64;
@@ -340,6 +464,12 @@ static int write_slot(wire_writer *writer, const wire_field *field, const void *
     case WEIVEL_STANDARD_DESCRIBED_HANDLE:
         memcpy(&handle, slot, sizeof handle);
         return write_handle(writer, field, handle, path);
+    case WEIVEL_STANDARD_DESCRIBED_DEFINITION:
+        memcpy(&handle, slot, sizeof handle);
+        return write_definition(writer, field->nested, handle, path);
+    case WEIVEL_STANDARD_DESCRIBED_DESCRIPTION:
+        memcpy(&handle, slot, sizeof handle);
+        return write_description(writer, handle, path);
     default:
         return count_nodes(writer, 1, path) && write_scalar(writer, field->kind, slot, path);
     }
@@ -365,7 +495,11 @@ static int write_struct(wire_writer *writer, size_t type_at, const unsigned char
         if (field->count != WIRE_NO_INDEX) {
             memcpy(&count, base + type->fields[field->count].offset, sizeof count);
         }
-        if (!write_slot(writer, field, base + field->offset, count, depth, &step)) {
+        if (field->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
+            if (!write_described_definition(writer, type, field, base, &step)) {
+                return 0;
+            }
+        } else if (!write_slot(writer, field, base + field->offset, count, depth, &step)) {
             return 0;
         }
     }
@@ -392,6 +526,41 @@ static int write_answer(wire_writer *writer, const wire_field *field, const void
     }
 }
 
+/**
+ * An answer that may hold a definition: the id it is kept under, 0 when it holds none, then the answer, the id
+ * written in its place once the answer is known.
+ */
+static int write_held_answer(wire_writer *writer, size_t at, const wire_field *field, const void *answer,
+                             const weivel_standard_field_path *path) {
+    weivel_status (*hold)(void *, size_t, const void *, uint64_t *);
+    const void *function;
+    size_t place = writer->buffer->length;
+    uint64_t id = 0;
+    weivel_status status;
+    writer->holdings = 0;
+    if (!write_u64(writer, 0, path) || !write_answer(writer, field, answer, path)) {
+        return 0;
+    }
+    if (writer->holdings == 0) {
+        return 1;
+    }
+    function = weivel_standard_wire_handles_function(writer->handles, offsetof(weivel_standard_wire_handles, hold_answer));
+    if (function == NULL) {
+        return weivel_standard_wire_fail(&writer->failure, path, "an answer holding a definition crosses and no "
+                                                                 "handles keep it");
+    }
+    memcpy(&hold, &function, sizeof hold);
+    status = hold(writer->handles->context, at, answer, &id);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return weivel_standard_wire_fail_memory(&writer->failure);
+    }
+    if (status != WEIVEL_STATUS_OK || id == 0) {
+        return weivel_standard_wire_fail(&writer->failure, path, "the handles kept no id for an answer");
+    }
+    wire_put_u64(writer->buffer->bytes + place, id);
+    return 1;
+}
+
 static int write_parameter(wire_writer *writer, const wire_operation *operation, size_t at,
                            weivel_standard_wire_part part, void *const *arguments) {
     const wire_field *field = &operation->parameters[at];
@@ -411,6 +580,9 @@ static int write_parameter(wire_writer *writer, const wire_operation *operation,
         return write_slot(writer, field, arguments[at], count, 0, &path);
     }
     memcpy(&answer, arguments[at], sizeof answer);
+    if (field->holds_definitions) {
+        return write_held_answer(writer, at, field, answer, &path);
+    }
     return write_answer(writer, field, answer, &path);
 }
 

@@ -7,7 +7,7 @@
 #include "allocation.h"
 #include "check.h"
 #include "wire/probe.h"
-#include "wire/refused.h"
+#include "wire/kinds.h"
 #include "wire/samples.h"
 
 #include "weivel/wire.h"
@@ -92,15 +92,94 @@ static weivel_status refuse_cut_bytes(const weivel_standard_wire_contract *contr
     return status == WEIVEL_STATUS_MALFORMED ? WEIVEL_STATUS_OK : status;
 }
 
-static weivel_status refuse_a_contract(void) {
+static weivel_status name_listener(void *context, const weivel_standard_description *description,
+                                   const void *definition, uint32_t *whose, uint64_t *id) {
+    (void)context;
+    (void)description;
+    (void)definition;
+    *whose = WEIVEL_STANDARD_WIRE_SENDERS;
+    *id = 7;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status find_listener(void *context, const weivel_standard_description **description, uint32_t whose,
+                                   uint64_t id, const uint8_t *offered, const void **definition) {
+    (void)description;
+    (void)whose;
+    (void)id;
+    (void)offered;
+    *definition = context;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status hold_any(void *context, size_t parameter, const void *answer, uint64_t *id) {
+    (void)context;
+    (void)parameter;
+    (void)answer;
+    *id = 9;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status held_any(void *context, size_t parameter, const void *answer, uint64_t id) {
+    (void)context;
+    (void)parameter;
+    (void)answer;
+    (void)id;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status heard_nothing(void *context, uint64_t value) {
+    (void)context;
+    (void)value;
+    return WEIVEL_STATUS_OK;
+}
+
+/** Crosses an offer whose described definition is a listener with its description, and frees what arrived. */
+static weivel_status cross_a_described_definition(void) {
     weivel_standard_wire_contract *contract = NULL;
-    weivel_standard_refusal refusal;
+    weivel_standard_wire_handles handles;
+    weivel_standard_wire_buffer buffer;
+    listener served;
+    offered answer;
+    offered arrived;
+    offered *answer_at = &answer;
+    offered *arrived_at = &arrived;
+    uint64_t amount = 0;
+    void *arguments[2] = {&amount, &answer_at};
+    void *into[2] = {&amount, &arrived_at};
+    void *storages[2] = {0};
     weivel_status status;
-    memset(&refusal, 0, sizeof refusal);
-    refusal.size = (uint32_t)sizeof refusal;
-    status = weivel_standard_wire_contract_make(wire_carries_definition_description(), &contract, &refusal);
-    weivel_standard_refusal_release(&refusal);
-    return status == WEIVEL_STATUS_REFUSED ? WEIVEL_STATUS_OK : status;
+    memset(&served, 0, sizeof served);
+    served.size = (uint32_t)sizeof served;
+    served.hear = heard_nothing;
+    memset(&handles, 0, sizeof handles);
+    handles.size = (uint32_t)sizeof handles;
+    handles.context = &served;
+    handles.name_definition = name_listener;
+    handles.find_definition = find_listener;
+    handles.hold_answer = hold_any;
+    handles.held_answer = held_any;
+    memset(&buffer, 0, sizeof buffer);
+    buffer.size = (uint32_t)sizeof buffer;
+    memset(&answer, 0, sizeof answer);
+    answer.size = (uint32_t)sizeof answer;
+    answer.served = &served;
+    answer.served_description = wire_takes_definition_description()->definitions[0];
+    memset(&arrived, 0, sizeof arrived);
+    arrived.size = (uint32_t)sizeof arrived;
+    status = weivel_standard_wire_contract_make(wire_carries_description_description(), &contract, NULL);
+    if (status == WEIVEL_STATUS_OK) {
+        status = weivel_standard_wire_encode(contract, 0, WEIVEL_STANDARD_WIRE_ANSWERS, arguments, &handles, NULL,
+                                             &buffer, NULL);
+    }
+    if (status == WEIVEL_STATUS_OK) {
+        status = weivel_standard_wire_decode(contract, 0, WEIVEL_STANDARD_WIRE_ANSWERS, buffer.bytes, buffer.length,
+                                             into, &handles, NULL, storages, NULL);
+    }
+    weivel_standard_wire_storage_release(storages[1]);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(contract);
+    return status;
 }
 
 static weivel_status run_once(void) {
@@ -120,7 +199,7 @@ static weivel_status run_once(void) {
         status = cross_answers(contract, &buffer);
     }
     if (status == WEIVEL_STATUS_OK) {
-        status = refuse_a_contract();
+        status = cross_a_described_definition();
     }
     weivel_standard_wire_buffer_release(&buffer);
     weivel_standard_wire_contract_release(contract);

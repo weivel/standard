@@ -81,6 +81,15 @@ int weivel_standard_wire_keys_repeat(const weivel_standard_entry *entries, size_
     return repeats;
 }
 
+const void *weivel_standard_wire_handles_function(const weivel_standard_wire_handles *handles, size_t offset) {
+    const void *function;
+    if (handles == NULL || handles->size < offset + sizeof function) {
+        return NULL;
+    }
+    memcpy(&function, (const unsigned char *)handles + offset, sizeof function);
+    return function;
+}
+
 int weivel_standard_wire_text_is_clean(const char *text, size_t length) {
     return length == 0 ||
            (memchr(text, 0, length) == NULL && weivel_standard_first_invalid_utf8(text, length) == length);

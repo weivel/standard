@@ -2,6 +2,7 @@
 
 #include "allocation.h"
 #include "report.h"
+#include "sized.h"
 
 #include "weivel/value.h"
 
@@ -36,6 +37,27 @@ static int holds_struct(uint32_t kind, uint32_t element) {
 static int is_counted(uint32_t kind) {
     return kind == WEIVEL_STANDARD_DESCRIBED_TEXTS || kind == WEIVEL_STANDARD_DESCRIBED_BYTES ||
            kind == WEIVEL_STANDARD_DESCRIBED_ARRAY;
+}
+
+int weivel_standard_wire_is_definition_kind(uint32_t kind) {
+    return kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION || kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
+}
+
+static int is_definition_or_description(uint32_t kind) {
+    return weivel_standard_wire_is_definition_kind(kind) || kind == WEIVEL_STANDARD_DESCRIBED_DESCRIPTION;
+}
+
+const weivel_standard_description *weivel_standard_wire_nested_named(const weivel_standard_description *description,
+                                                                     const char *name) {
+    weivel_standard_description own;
+    size_t at;
+    for (at = 0; name != NULL && at < description->definition_count; at++) {
+        weivel_standard_sized_read(&own, sizeof own, description->definitions[at]);
+        if (strcmp(own.definition, name) == 0) {
+            return description->definitions[at];
+        }
+    }
+    return NULL;
 }
 
 static int is_size_prefix(const weivel_standard_described_member *member, size_t index) {
@@ -88,6 +110,13 @@ static void resolve_member(const weivel_standard_description *description, const
     field->type = holds_struct(member->kind, member->element) ? type_index(description, member->type) : WIRE_NO_INDEX;
     field->count = is_counted(member->kind) ? member_index(type, member->count) : WIRE_NO_INDEX;
     field->handle_type = member->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE ? member->type : NULL;
+    field->nested = member->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION
+                        ? weivel_standard_wire_nested_named(description, member->type)
+                        : NULL;
+    field->description_member = member->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION
+                                    ? member_index(type, member->type)
+                                    : WIRE_NO_INDEX;
+    field->holds_definitions = 0;
     if (is_size_prefix(member, index)) {
         field->treatment = WIRE_SIZE_PREFIX;
     } else if (member->kind == WEIVEL_STANDARD_DESCRIBED_STORAGE) {
@@ -120,8 +149,100 @@ static weivel_status resolve_type(const weivel_standard_description *description
         if (!claim_count(type->fields, type->fields[member].count) && type->shared_count == WIRE_NO_INDEX) {
             type->shared_count = member;
         }
+        if (type->fields[member].kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
+            type->holds_described = 1;
+        }
     }
     return WEIVEL_STATUS_OK;
+}
+
+static int type_reaches_definitions(const weivel_standard_wire_contract *contract, const wire_type *type) {
+    size_t at;
+    for (at = 0; at < type->field_count; at++) {
+        const wire_field *field = &type->fields[at];
+        if (is_definition_or_description(field->kind) ||
+            (field->type != WIRE_NO_INDEX && contract->types[field->type].reaches_definitions)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Marks every struct reaching a definition kind, spreading the mark until no struct gains it. */
+static void mark_reaching_types(weivel_standard_wire_contract *contract) {
+    int changed = 1;
+    size_t at;
+    while (changed) {
+        changed = 0;
+        for (at = 0; at < contract->type_count; at++) {
+            if (!contract->types[at].reaches_definitions &&
+                type_reaches_definitions(contract, &contract->types[at])) {
+                contract->types[at].reaches_definitions = 1;
+                changed = 1;
+            }
+        }
+    }
+}
+
+static int field_reaches_definitions(const weivel_standard_wire_contract *contract, const wire_field *field) {
+    return is_definition_or_description(field->kind) ||
+           (field->type != WIRE_NO_INDEX && contract->types[field->type].reaches_definitions);
+}
+
+static int names_text(const char *const *names, size_t count, const char *name) {
+    size_t at;
+    for (at = 0; names != NULL && at < count; at++) {
+        if (strcmp(names[at], name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static size_t operation_index(const weivel_standard_wire_contract *contract, const char *name) {
+    size_t at;
+    for (at = 0; name != NULL && at < contract->operation_count; at++) {
+        if (strcmp(contract->operations[at].name, name) == 0) {
+            return at;
+        }
+    }
+    return WIRE_NO_INDEX;
+}
+
+/**
+ * Marks each answer that may hold a definition, and the release freeing it, which then crosses; then whether any
+ * operation that crosses reaches a definition kind.
+ */
+static void mark_held_answers(weivel_standard_wire_contract *contract) {
+    const weivel_standard_description *description = &contract->own;
+    size_t operation;
+    size_t at;
+    for (operation = 0; operation < contract->operation_count; operation++) {
+        const weivel_standard_described_operation *described = &description->operations[operation];
+        wire_operation *resolved = &contract->operations[operation];
+        resolved->borrows = names_text(description->borrowing, description->borrowing_count, resolved->name);
+        for (at = 0; at < resolved->parameter_count; at++) {
+            wire_field *field = &resolved->parameters[at];
+            const char *release = described->parameters[at + 1].release;
+            size_t freeing = operation_index(contract, release);
+            if (resolved->is_release || field->role != WEIVEL_STANDARD_DESCRIBED_ANSWER || release == NULL ||
+                freeing == WIRE_NO_INDEX || !field_reaches_definitions(contract, field)) {
+                continue;
+            }
+            field->holds_definitions = 1;
+            contract->operations[freeing].releases_a_held_answer = 1;
+            contract->operations[freeing].crosses = 1;
+        }
+    }
+    for (operation = 0; operation < contract->operation_count; operation++) {
+        const wire_operation *resolved = &contract->operations[operation];
+        for (at = 0; resolved->crosses && at < resolved->parameter_count; at++) {
+            if (resolved->parameters[at].treatment != WIRE_UNUSED &&
+                field_reaches_definitions(contract, &resolved->parameters[at])) {
+                contract->reaches_definitions = 1;
+            }
+        }
+    }
 }
 
 static int is_handle_release(const weivel_standard_described_operation *operation) {
@@ -142,6 +263,11 @@ static void resolve_parameter(const weivel_standard_description *description,
         holds_struct(parameter->kind, parameter->element) ? type_index(description, parameter->type) : WIRE_NO_INDEX;
     field->count = is_counted(parameter->kind) ? parameter_index(operation, parameter->count) : WIRE_NO_INDEX;
     field->handle_type = parameter->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE ? parameter->type : NULL;
+    field->nested = parameter->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION
+                        ? weivel_standard_wire_nested_named(description, parameter->type)
+                        : NULL;
+    field->description_member = WIRE_NO_INDEX;
+    field->holds_definitions = 0;
 }
 
 static weivel_status resolve_operation(const weivel_standard_description *description, size_t index,
@@ -184,6 +310,10 @@ void weivel_standard_wire_contract_release(weivel_standard_wire_contract *contra
     for (index = 0; contract->operations != NULL && index < contract->operation_count; index++) {
         weivel_standard_memory_release(contract->operations[index].parameters);
     }
+    for (index = 0; contract->nested != NULL && index < contract->nested_count; index++) {
+        weivel_standard_wire_contract_release(contract->nested[index]);
+    }
+    weivel_standard_memory_release(contract->nested);
     weivel_standard_memory_release(contract->types);
     weivel_standard_memory_release(contract->operations);
     weivel_standard_memory_release(contract);
@@ -214,22 +344,36 @@ static weivel_status resolve_contract(const weivel_standard_description *descrip
             return WEIVEL_STATUS_OUT_OF_MEMORY;
         }
     }
+    mark_reaching_types(contract);
+    mark_held_answers(contract);
     return WEIVEL_STATUS_OK;
 }
 
-static const char *never_crossing_kind(uint32_t kind) {
-    switch (kind) {
-    case WEIVEL_STANDARD_DESCRIBED_CONTEXT:
-        return "a CONTEXT";
-    case WEIVEL_STANDARD_DESCRIBED_DEFINITION:
-        return "a DEFINITION";
-    case WEIVEL_STANDARD_DESCRIBED_DESCRIPTION:
-        return "a DESCRIPTION";
-    case WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION:
-        return "a DESCRIBED_DEFINITION";
-    default:
-        return NULL;
+/** Makes each nested description ready too, so a call into a definition crossing finds its contract. */
+static weivel_status make_nested(weivel_standard_wire_contract *contract, weivel_standard_refusal *refusal) {
+    size_t at;
+    if (contract->own.definition_count == 0) {
+        return WEIVEL_STATUS_OK;
     }
+    contract->nested = weivel_standard_memory_allocate_zeroed(contract->own.definition_count,
+                                                              sizeof *contract->nested);
+    if (contract->nested == NULL) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
+    }
+    contract->nested_count = contract->own.definition_count;
+    for (at = 0; at < contract->nested_count; at++) {
+        weivel_status status =
+            weivel_standard_wire_contract_make(contract->own.definitions[at], &contract->nested[at], refusal);
+        if (status != WEIVEL_STATUS_OK) {
+            return status;
+        }
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+/** A CONTEXT, which each side supplies for itself; the check lets one stand only where no part reaches it. */
+static const char *never_crossing_kind(uint32_t kind) {
+    return kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT ? "a CONTEXT" : NULL;
 }
 
 static weivel_status fault_with(contract_fault *fault, char *path, char *detail) {
@@ -361,8 +505,7 @@ static weivel_status refuse_contract(weivel_standard_refusal *refusal, contract_
     }
     texts.path = fault->path;
     texts.detail = fault->detail;
-    texts.fix = weivel_standard_format_text("export only contracts whose operations reach scalars, texts, bytes, "
-                                            "structs, arrays, value trees and handles");
+    texts.fix = weivel_standard_format_text("count each array, texts or bytes by a SIZE of its own");
     return weivel_standard_fill_refusal(refusal, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, texts)
                ? WEIVEL_STATUS_REFUSED
                : WEIVEL_STATUS_OUT_OF_MEMORY;
@@ -389,9 +532,14 @@ weivel_status weivel_standard_wire_contract_make(const weivel_standard_descripti
     if (made == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
-    status = resolve_contract(description, made);
+    weivel_standard_sized_read(&made->own, sizeof made->own, description);
+    made->description = description;
+    status = resolve_contract(&made->own, made);
     if (status == WEIVEL_STATUS_OK) {
         status = check_contract(made, &fault);
+    }
+    if (status == WEIVEL_STATUS_OK) {
+        status = make_nested(made, refusal);
     }
     if (status == WEIVEL_STATUS_REFUSED) {
         status = refuse_contract(refusal, &fault);
@@ -406,6 +554,43 @@ weivel_status weivel_standard_wire_contract_make(const weivel_standard_descripti
 
 int weivel_standard_wire_operation_crosses(const weivel_standard_wire_contract *contract, size_t operation) {
     return contract != NULL && operation < contract->operation_count && contract->operations[operation].crosses;
+}
+
+int weivel_standard_wire_operation_borrows(const weivel_standard_wire_contract *contract, size_t operation) {
+    return contract != NULL && operation < contract->operation_count && contract->operations[operation].borrows;
+}
+
+int weivel_standard_wire_operation_releases_a_held_answer(const weivel_standard_wire_contract *contract,
+                                                         size_t operation) {
+    return contract != NULL && operation < contract->operation_count &&
+           contract->operations[operation].releases_a_held_answer;
+}
+
+int weivel_standard_wire_answer_is_held(const weivel_standard_wire_contract *contract, size_t operation,
+                                        size_t parameter) {
+    return contract != NULL && operation < contract->operation_count &&
+           parameter < contract->operations[operation].parameter_count &&
+           contract->operations[operation].parameters[parameter].holds_definitions;
+}
+
+int weivel_standard_wire_contract_reaches_definitions(const weivel_standard_wire_contract *contract) {
+    return contract != NULL && contract->reaches_definitions;
+}
+
+const weivel_standard_wire_contract *weivel_standard_wire_contract_nested(
+    const weivel_standard_wire_contract *contract, const char *definition) {
+    size_t at;
+    for (at = 0; contract != NULL && definition != NULL && at < contract->nested_count; at++) {
+        if (strcmp(contract->nested[at]->own.definition, definition) == 0) {
+            return contract->nested[at];
+        }
+    }
+    return NULL;
+}
+
+const weivel_standard_description *weivel_standard_wire_contract_description(
+    const weivel_standard_wire_contract *contract) {
+    return contract == NULL ? NULL : contract->description;
 }
 
 int weivel_standard_wire_part_holds(const wire_operation *operation, weivel_standard_wire_part part,
