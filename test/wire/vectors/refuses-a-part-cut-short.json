@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-a-part-cut-short",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "scalars",
+    "part": "inputs",
+    "bytes": "01000000 ffff"
+  },
+  "then": {
+    "refused": true,
+    "path": "big"
+  }
+}

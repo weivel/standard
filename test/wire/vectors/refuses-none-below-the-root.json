@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-none-below-the-root",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "tree",
+    "part": "inputs",
+    "bytes": "01 05 01000000 00"
+  },
+  "then": {
+    "refused": true,
+    "path": "value[0]"
+  }
+}

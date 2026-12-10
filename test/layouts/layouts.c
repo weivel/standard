@@ -13,6 +13,8 @@
 #include "weivel/services.h"
 #include "weivel/standard.h"
 #include "weivel/value.h"
+#include "weivel/wire.h"
+#include "weivel/wire_endpoint.h"
 
 /**
  * @file
@@ -206,6 +208,16 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_host_plugin, manifest);
     FIELD(weivel_standard_host_plugin, entry);
     SIZE(weivel_standard_host_plugin);
+    FIELD(weivel_standard_host_export, capabilities);
+    FIELD(weivel_standard_host_export, capability_count);
+    FIELD(weivel_standard_host_export, endpoint);
+    FIELD(weivel_standard_host_export, secret);
+    FIELD(weivel_standard_host_export, secret_length);
+    SIZE(weivel_standard_host_export);
+    FIELD(weivel_standard_host_import, endpoint);
+    FIELD(weivel_standard_host_import, secret);
+    FIELD(weivel_standard_host_import, secret_length);
+    SIZE(weivel_standard_host_import);
     FIELD(weivel_standard_host_plan, size);
     FIELD(weivel_standard_host_plan, mode);
     FIELD(weivel_standard_host_plan, libraries);
@@ -219,6 +231,10 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_host_plan, action_service);
     FIELD(weivel_standard_host_plan, action_method);
     FIELD(weivel_standard_host_plan, event_queue_capacity);
+    FIELD(weivel_standard_host_plan, exports);
+    FIELD(weivel_standard_host_plan, export_count);
+    FIELD(weivel_standard_host_plan, imports);
+    FIELD(weivel_standard_host_plan, import_count);
     SIZE(weivel_standard_host_plan);
     FIELD(weivel_standard_host_outcome, manifest);
     FIELD(weivel_standard_host_outcome, state);
@@ -262,6 +278,37 @@ static void print_host_layouts(void) {
     FIELD(weivel_standard_event_bus_options, wake);
     FIELD(weivel_standard_event_bus_options, wake_context);
     SIZE(weivel_standard_event_bus_options);
+}
+
+static void print_wire_layouts(void) {
+    FIELD(weivel_standard_wire_header, size);
+    FIELD(weivel_standard_wire_header, kind);
+    FIELD(weivel_standard_wire_header, call);
+    FIELD(weivel_standard_wire_header, operation);
+    FIELD(weivel_standard_wire_header, status);
+    SIZE(weivel_standard_wire_header);
+    FIELD(weivel_standard_wire_buffer, size);
+    FIELD(weivel_standard_wire_buffer, bytes);
+    FIELD(weivel_standard_wire_buffer, length);
+    FIELD(weivel_standard_wire_buffer, capacity);
+    SIZE(weivel_standard_wire_buffer);
+    FIELD(weivel_standard_wire_limits, size);
+    FIELD(weivel_standard_wire_limits, frame_bytes);
+    FIELD(weivel_standard_wire_limits, nodes);
+    FIELD(weivel_standard_wire_limits, memory_bytes);
+    FIELD(weivel_standard_wire_limits, depth);
+    SIZE(weivel_standard_wire_limits);
+    FIELD(weivel_standard_wire_handles, size);
+    FIELD(weivel_standard_wire_handles, context);
+    FIELD(weivel_standard_wire_handles, identify);
+    FIELD(weivel_standard_wire_handles, find);
+    SIZE(weivel_standard_wire_handles);
+    FIELD(weivel_standard_wire_session, size);
+    FIELD(weivel_standard_wire_session, secret);
+    FIELD(weivel_standard_wire_session, secret_length);
+    FIELD(weivel_standard_wire_session, fingerprint);
+    FIELD(weivel_standard_wire_session, deadline_milliseconds);
+    SIZE(weivel_standard_wire_session);
 }
 
 static void print_validation_layouts(void) {
@@ -374,6 +421,7 @@ int main(void) {
     print_value_layouts();
     print_service_layouts();
     print_host_layouts();
+    print_wire_layouts();
     print_validation_layouts();
     return fflush(stdout) == 0 ? 0 : 1;
 }

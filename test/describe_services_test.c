@@ -458,7 +458,21 @@ static const expected_member PLAN_MEMBERS[] = {
     MEMBER(weivel_standard_host_plan, storage, STORAGE, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_plan, action_service, TEXT, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_plan, action_method, TEXT, NONE, NULL, NULL),
-    MEMBER(weivel_standard_host_plan, event_queue_capacity, U32, NONE, NULL, NULL)};
+    MEMBER(weivel_standard_host_plan, event_queue_capacity, U32, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_plan, exports, ARRAY, STRUCT, "weivel_standard_host_export", "export_count"),
+    MEMBER(weivel_standard_host_plan, export_count, SIZE, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_plan, imports, ARRAY, STRUCT, "weivel_standard_host_import", "import_count"),
+    MEMBER(weivel_standard_host_plan, import_count, SIZE, NONE, NULL, NULL)};
+static const expected_member EXPORT_MEMBERS[] = {
+    MEMBER(weivel_standard_host_export, capabilities, TEXTS, NONE, NULL, "capability_count"),
+    MEMBER(weivel_standard_host_export, capability_count, SIZE, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_export, endpoint, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_export, secret, BYTES, NONE, NULL, "secret_length"),
+    MEMBER(weivel_standard_host_export, secret_length, SIZE, NONE, NULL, NULL)};
+static const expected_member IMPORT_MEMBERS[] = {
+    MEMBER(weivel_standard_host_import, endpoint, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_import, secret, BYTES, NONE, NULL, "secret_length"),
+    MEMBER(weivel_standard_host_import, secret_length, SIZE, NONE, NULL, NULL)};
 static const expected_member LIBRARY_MEMBERS[] = {
     MEMBER(weivel_standard_host_library, binary, TEXT, NONE, NULL, NULL),
     MEMBER(weivel_standard_host_library, declaration, TEXT, NONE, NULL, NULL)};
@@ -479,6 +493,8 @@ static const expected_type HOST_TYPES[] = {
     TYPE(weivel_standard_host_plan, FIELD_END(weivel_standard_host_plan, storage), PLAN_MEMBERS),
     TYPE(weivel_standard_host_library, sizeof(weivel_standard_host_library), LIBRARY_MEMBERS),
     TYPE(weivel_standard_host_plugin, sizeof(weivel_standard_host_plugin), PLUGIN_MEMBERS),
+    TYPE(weivel_standard_host_export, sizeof(weivel_standard_host_export), EXPORT_MEMBERS),
+    TYPE(weivel_standard_host_import, sizeof(weivel_standard_host_import), IMPORT_MEMBERS),
     TYPE(weivel_standard_host_outcome, sizeof(weivel_standard_host_outcome), OUTCOME_MEMBERS),
     TYPE(weivel_standard_host_next, FIELD_END(weivel_standard_host_next, storage), NEXT_MEMBERS)};
 static const weivel_standard_described_enum_entry HOST_MODES[] = {{"WEIVEL_STANDARD_HOST_SERVE", 1},

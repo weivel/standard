@@ -1,0 +1,12 @@
+{
+  "id": "wire/refuses-a-contract-answering-a-definition",
+  "op": "wire.contract",
+  "covers": "contracts",
+  "given": {
+    "contract": "answers_definition"
+  },
+  "then": {
+    "refused": true,
+    "path": "operations[0].parameters[1]"
+  }
+}

@@ -23,6 +23,8 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [event_bus_test.c](../../../test/event_bus_test.c) - the event bus: the declaration refusals, the publisher it fills, order, the dropped count, release from every thread, close, and a payload that outlives the publisher's tree
 - [fixtures.c](../../../test/fixtures.c) - creating, emptying and filling scratch directories for the tests
 - [fixtures.h](../../../test/fixtures.h) - the scratch directory helpers
+- [hmac_test.c](../../../test/hmac_test.c) - HMAC-SHA256 against RFC 4231, whole and in pieces, and SHA-256 fed in pieces at every split
+- [host_plan_test.c](../../../test/host_plan_test.c) - the plan's exports and imports, read from a provider compiled before them and from one compiled with them
 - [identity_memory_test.c](../../../test/identity_memory_test.c) - parsing identities with each allocation failing in turn
 - [identity_test.c](../../../test/identity_test.c) - parsing and comparing identities, with the offset every refusal names and the kit's identity vectors
 - [json_equality_test.c](../../../test/json_equality_test.c) - `uniqueItems` equality across spellings of a number
@@ -48,4 +50,11 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [validate_rules.c](../../../test/validate_rules.c) - the table of every rule the validator implements, each with the cases that prove it
 - [validate_rules.h](../../../test/validate_rules.h) - the rule and case types of that table
 - [validate_test.c](../../../test/validate_test.c) - validation: every rule against its cases, and the order and uniqueness of the paths
+- [wire/](wire/) - the contracts, samples and byte vectors the wire's tests share
+- [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind crossing, the refusals of a contract, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
+- [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
+- [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close
+- [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec with each allocation failing in turn
+- [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
+- [wire_vectors_test.c](../../../test/wire_vectors_test.c) - the wire's byte vectors, sat in the conformance kit's shape
 <!-- end generated -->

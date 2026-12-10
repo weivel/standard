@@ -1,0 +1,697 @@
+#include "wire_stream.h"
+
+#include "allocation.h"
+
+#include <string.h>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <aclapi.h>
+#include <bcrypt.h>
+
+#define PIPE_BUFFER_SIZE (64 * 1024)
+#define BUSY_WAIT_MILLISECONDS 500
+#define LONGEST_ENDPOINT 256
+#define INSTANCE_COUNT WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT
+
+/** Read and write, but not FILE_CREATE_PIPE_INSTANCE, which FILE_GENERIC_WRITE carries as FILE_APPEND_DATA. */
+#define CONNECTING_RIGHTS ((FILE_GENERIC_READ | FILE_GENERIC_WRITE) & ~(DWORD)FILE_CREATE_PIPE_INSTANCE)
+
+static const wchar_t LOCAL_PIPE_PREFIX[] = L"\\\\.\\pipe\\";
+
+typedef enum instance_state { INSTANCE_FREE = 0, INSTANCE_LISTENING = 1, INSTANCE_CONNECTED = 2 } instance_state;
+
+/** One instance of the pipe, made once and reused: a connection hands it back on close rather than ending it. */
+typedef struct pipe_instance {
+    HANDLE pipe;
+    OVERLAPPED connecting;
+    instance_state state;
+    /** A client was there before the wait began, so the overlapped connect never ran. */
+    int connected_at_once;
+} pipe_instance;
+
+/**
+ * Every instance the listener will ever have, made at listen while the listener alone could, then shared with the
+ * connections holding one, so the last of them frees it.
+ */
+struct wire_stream_listener {
+    SRWLOCK lock;
+    LONG references;
+    int closed;
+    HANDLE stop_event;
+    HANDLE freed_event;
+    pipe_instance instances[INSTANCE_COUNT];
+};
+
+/** One handle with its own event per direction and one that interrupts every wait on it. */
+struct wire_stream {
+    HANDLE pipe;
+    HANDLE read_event;
+    HANDLE write_event;
+    HANDLE stop_event;
+    wire_stream_listener *pool;
+    size_t instance;
+};
+
+static weivel_standard_wire_outcome failed(wire_stream_error *error, weivel_standard_wire_outcome outcome,
+                                           const char *reason, DWORD code) {
+    error->reason = reason;
+    error->code = (long)code;
+    return outcome;
+}
+
+/** The endpoint as UTF-16; refused when it is not a local pipe name, which keeps every remote pipe out. */
+static weivel_standard_wire_outcome pipe_name_of(const char *endpoint, wchar_t **name, wire_stream_error *error) {
+    size_t prefix_length = (sizeof LOCAL_PIPE_PREFIX / sizeof LOCAL_PIPE_PREFIX[0]) - 1;
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, endpoint, -1, NULL, 0);
+    *name = NULL;
+    if (count <= 1 || count > LONGEST_ENDPOINT) {
+        return failed(error, WEIVEL_STANDARD_WIRE_MALFORMED, "the endpoint is not a local pipe name of UTF-8", 0);
+    }
+    *name = weivel_standard_memory_allocate((size_t)count * sizeof **name);
+    if (*name == NULL) {
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, endpoint, -1, *name, count);
+    if ((size_t)count - 1 <= prefix_length || wcsncmp(*name, LOCAL_PIPE_PREFIX, prefix_length) != 0 ||
+        wcschr(*name + prefix_length, L'\\') != NULL) {
+        weivel_standard_memory_release(*name);
+        *name = NULL;
+        return failed(error, WEIVEL_STANDARD_WIRE_MALFORMED,
+                      "the endpoint is not a local pipe name, \\\\.\\pipe\\<name>", 0);
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/** This process's user, copied, freed with weivel_standard_memory_release. */
+static PSID current_user(void) {
+    HANDLE token;
+    DWORD needed = 0;
+    TOKEN_USER *user;
+    PSID copy = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return NULL;
+    }
+    GetTokenInformation(token, TokenUser, NULL, 0, &needed);
+    user = needed == 0 ? NULL : weivel_standard_memory_allocate(needed);
+    if (user != NULL && GetTokenInformation(token, TokenUser, user, needed, &needed)) {
+        DWORD length = GetLengthSid(user->User.Sid);
+        copy = weivel_standard_memory_allocate(length);
+        if (copy != NULL && !CopySid(length, copy, user->User.Sid)) {
+            weivel_standard_memory_release(copy);
+            copy = NULL;
+        }
+    }
+    weivel_standard_memory_release(user);
+    CloseHandle(token);
+    return copy;
+}
+
+/** The rules a pipe's security follows: who is named, and with which rights. */
+typedef struct pipe_access {
+    PSID user;
+    PSID owner_rights;
+    BYTE owner_rights_buffer[SECURITY_MAX_SID_SIZE];
+    BYTE making[512];
+    BYTE kept[512];
+    SECURITY_DESCRIPTOR descriptor;
+} pipe_access;
+
+/**
+ * Two lists: the one the pipe is made with, granting the user everything a server needs, the right to make the
+ * other instances among it; and the one it keeps, granting the user and the owner (through OWNER RIGHTS, which also
+ * takes away the owner's implicit right to change the list) only reading and writing.
+ */
+static int describe_access(pipe_access *access) {
+    DWORD owner_rights_size = sizeof access->owner_rights_buffer;
+    PACL making = (PACL)access->making;
+    PACL kept = (PACL)access->kept;
+    access->user = current_user();
+    access->owner_rights = (PSID)access->owner_rights_buffer;
+    return access->user != NULL &&
+           CreateWellKnownSid(WinCreatorOwnerRightsSid, NULL, access->owner_rights, &owner_rights_size) &&
+           InitializeAcl(making, sizeof access->making, ACL_REVISION) &&
+           AddAccessAllowedAce(making, ACL_REVISION, GENERIC_READ | GENERIC_WRITE | FILE_CREATE_PIPE_INSTANCE,
+                               access->user) &&
+           InitializeAcl(kept, sizeof access->kept, ACL_REVISION) &&
+           AddAccessAllowedAce(kept, ACL_REVISION, CONNECTING_RIGHTS, access->user) &&
+           AddAccessAllowedAce(kept, ACL_REVISION, CONNECTING_RIGHTS, access->owner_rights) &&
+           InitializeSecurityDescriptor(&access->descriptor, SECURITY_DESCRIPTOR_REVISION) &&
+           SetSecurityDescriptorOwner(&access->descriptor, access->user, FALSE) &&
+           SetSecurityDescriptorDacl(&access->descriptor, TRUE, making, FALSE);
+}
+
+static HANDLE make_instance(const wchar_t *name, pipe_access *access, int first) {
+    SECURITY_ATTRIBUTES attributes;
+    DWORD open_mode =
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE | WRITE_DAC : 0);
+    attributes.nLength = sizeof attributes;
+    attributes.lpSecurityDescriptor = &access->descriptor;
+    attributes.bInheritHandle = FALSE;
+    return CreateNamedPipeW(name, open_mode,
+                            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                            PIPE_UNLIMITED_INSTANCES, PIPE_BUFFER_SIZE, PIPE_BUFFER_SIZE, 0, &attributes);
+}
+
+static void free_pool(wire_stream_listener *pool) {
+    size_t at;
+    for (at = 0; at < INSTANCE_COUNT; at++) {
+        if (pool->instances[at].connecting.hEvent != NULL) {
+            CloseHandle(pool->instances[at].connecting.hEvent);
+        }
+    }
+    if (pool->stop_event != NULL) {
+        CloseHandle(pool->stop_event);
+    }
+    if (pool->freed_event != NULL) {
+        CloseHandle(pool->freed_event);
+    }
+    weivel_standard_memory_release(pool);
+}
+
+static void release_pool(wire_stream_listener *pool) {
+    if (InterlockedDecrement(&pool->references) == 0) {
+        free_pool(pool);
+    }
+}
+
+static void close_instance(pipe_instance *instance) {
+    if (instance->pipe != NULL && instance->pipe != INVALID_HANDLE_VALUE) {
+        if (instance->state == INSTANCE_LISTENING) {
+            DWORD ignored;
+            CancelIoEx(instance->pipe, &instance->connecting);
+            GetOverlappedResult(instance->pipe, &instance->connecting, &ignored, TRUE);
+        }
+        CloseHandle(instance->pipe);
+    }
+    instance->pipe = NULL;
+}
+
+/**
+ * Counts the pipe's instances once its list is narrowed, after which no process can add one: the listener's own
+ * count proves no other process made one while the list still allowed it.
+ */
+static weivel_standard_wire_outcome only_these_instances(wire_stream_listener *pool, wire_stream_error *error) {
+    DWORD instances = 0;
+    if (!GetNamedPipeHandleStateW(pool->instances[0].pipe, NULL, &instances, NULL, NULL, NULL, 0)) {
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe's instances could not be counted", GetLastError());
+    }
+    if (instances != INSTANCE_COUNT) {
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
+                      "another process made an instance of the pipe while the listener was making its own", 0);
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/** Makes every instance, then keeps the list that lets nobody make another or change it. */
+static weivel_standard_wire_outcome make_instances(wire_stream_listener *pool, const wchar_t *name,
+                                                   pipe_access *access, wire_stream_error *error) {
+    size_t at;
+    for (at = 0; at < INSTANCE_COUNT; at++) {
+        pool->instances[at].connecting.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        pool->instances[at].pipe = make_instance(name, access, at == 0);
+        if (pool->instances[at].pipe == INVALID_HANDLE_VALUE || pool->instances[at].connecting.hEvent == NULL) {
+            DWORD reason = GetLastError();
+            pool->instances[at].pipe = NULL;
+            return at == 0 && (reason == ERROR_ACCESS_DENIED || reason == ERROR_PIPE_BUSY)
+                       ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "something is already at the endpoint", reason)
+                       : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe could not be made", reason);
+        }
+    }
+    if (SetSecurityInfo(pool->instances[0].pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+                        (PACL)access->kept, NULL) != ERROR_SUCCESS) {
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe's security could not be narrowed", GetLastError());
+    }
+    return only_these_instances(pool, error);
+}
+
+static void close_every_instance(wire_stream_listener *pool) {
+    size_t at;
+    for (at = 0; at < INSTANCE_COUNT; at++) {
+        close_instance(&pool->instances[at]);
+    }
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endpoint, wire_stream_listener **listener,
+                                                                wire_stream_error *error) {
+    wire_stream_listener *pool = weivel_standard_memory_allocate_zeroed(1, sizeof *pool);
+    pipe_access access;
+    wchar_t *name = NULL;
+    weivel_standard_wire_outcome outcome;
+    memset(&access, 0, sizeof access);
+    if (pool == NULL) {
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    InitializeSRWLock(&pool->lock);
+    pool->references = 1;
+    pool->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    pool->freed_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    outcome = pipe_name_of(endpoint, &name, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE &&
+        (pool->stop_event == NULL || pool->freed_event == NULL || !describe_access(&access))) {
+        outcome = failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe's security could not be made", GetLastError());
+    }
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = make_instances(pool, name, &access, error);
+    }
+    weivel_standard_memory_release(name);
+    weivel_standard_memory_release(access.user);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        close_every_instance(pool);
+        free_pool(pool);
+        return outcome;
+    }
+    *listener = pool;
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+static int is_stopped(HANDLE stop_event) {
+    return WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0;
+}
+
+/** Starts waiting for a client on a free instance; a client already there leaves its event set. */
+static void arm_instance(pipe_instance *instance) {
+    ResetEvent(instance->connecting.hEvent);
+    instance->state = INSTANCE_LISTENING;
+    instance->connected_at_once = 0;
+    if (ConnectNamedPipe(instance->pipe, &instance->connecting) || GetLastError() == ERROR_PIPE_CONNECTED) {
+        instance->connected_at_once = 1;
+        SetEvent(instance->connecting.hEvent);
+        return;
+    }
+    if (GetLastError() != ERROR_IO_PENDING) {
+        DisconnectNamedPipe(instance->pipe);
+        instance->state = INSTANCE_FREE;
+    }
+}
+
+/** Arms every free instance and gathers what accept waits on: each listening instance, a freed one, and the stop. */
+static DWORD gather_waits(wire_stream_listener *pool, HANDLE *waited, size_t *instance_of) {
+    DWORD count = 0;
+    size_t at;
+    AcquireSRWLockExclusive(&pool->lock);
+    for (at = 0; at < INSTANCE_COUNT; at++) {
+        pipe_instance *instance = &pool->instances[at];
+        if (instance->state == INSTANCE_FREE) {
+            arm_instance(instance);
+        }
+        if (instance->state == INSTANCE_LISTENING) {
+            waited[count] = instance->connecting.hEvent;
+            instance_of[count] = at;
+            count++;
+        }
+    }
+    ReleaseSRWLockExclusive(&pool->lock);
+    waited[count++] = pool->freed_event;
+    waited[count++] = pool->stop_event;
+    return count;
+}
+
+static weivel_standard_wire_outcome make_stream(HANDLE pipe, wire_stream_listener *pool, size_t instance,
+                                                wire_stream **stream, wire_stream_error *error) {
+    wire_stream *made = weivel_standard_memory_allocate_zeroed(1, sizeof *made);
+    if (made == NULL) {
+        return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    made->pipe = pipe;
+    made->pool = pool;
+    made->instance = instance;
+    made->read_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    made->write_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    made->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (made->read_event == NULL || made->write_event == NULL || made->stop_event == NULL) {
+        DWORD reason = GetLastError();
+        made->pool = NULL;
+        made->pipe = NULL;
+        weivel_standard_wire_stream_close(made);
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no event could be made", reason);
+    }
+    *stream = made;
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/** What NtQueryInformationFile answers for FilePipeLocalInformation, as the Windows driver kit declares it. */
+typedef struct pipe_local_information {
+    ULONG type;
+    ULONG configuration;
+    ULONG maximum_instances;
+    ULONG current_instances;
+    ULONG inbound_quota;
+    ULONG read_data_available;
+    ULONG outbound_quota;
+    ULONG write_quota_available;
+    ULONG state;
+    ULONG end;
+} pipe_local_information;
+
+typedef struct pipe_status_block {
+    union {
+        LONG status;
+        void *pointer;
+    } outcome;
+    ULONG_PTR information;
+} pipe_status_block;
+
+typedef LONG(NTAPI *query_file)(HANDLE, pipe_status_block *, void *, ULONG, int);
+
+#define FILE_PIPE_LOCAL_INFORMATION_CLASS 24
+#define FILE_PIPE_CONNECTED_STATE 3
+
+/**
+ * 1 while what this end wrote still waits for the other end to read it, and that end is still connected: the
+ * outbound quota is only whole again once the other end read everything.
+ */
+static int other_end_still_reading(HANDLE pipe) {
+    static query_file query;
+    pipe_local_information information;
+    pipe_status_block status;
+    if (query == NULL) {
+        HMODULE system = GetModuleHandleW(L"ntdll.dll");
+        query = system == NULL ? NULL : (query_file)(void (*)(void))GetProcAddress(system, "NtQueryInformationFile");
+        if (query == NULL) {
+            return 0;
+        }
+    }
+    memset(&information, 0, sizeof information);
+    if (query(pipe, &status, &information, sizeof information, FILE_PIPE_LOCAL_INFORMATION_CLASS) < 0) {
+        return 0;
+    }
+    return information.state == FILE_PIPE_CONNECTED_STATE &&
+           information.write_quota_available < information.outbound_quota;
+}
+
+/**
+ * Waits, at most WEIVEL_STANDARD_WIRE_DRAIN_DEADLINE, until the other end read what was written or left, since
+ * disconnecting an instance discards what its client has not read: polled rather than flushed, because a flush cannot
+ * be cancelled and would wait for ever on a peer that stopped reading.
+ */
+static void let_the_other_end_read(HANDLE pipe) {
+    ULONGLONG until = GetTickCount64() + WEIVEL_STANDARD_WIRE_DRAIN_DEADLINE;
+    while (other_end_still_reading(pipe) && GetTickCount64() < until) {
+        Sleep(1);
+    }
+}
+
+/** Hands an instance back to the pool, or ends it when the listener has closed. */
+static void return_instance(wire_stream_listener *pool, size_t at) {
+    pipe_instance *instance = &pool->instances[at];
+    let_the_other_end_read(instance->pipe);
+    DisconnectNamedPipe(instance->pipe);
+    AcquireSRWLockExclusive(&pool->lock);
+    if (pool->closed) {
+        CloseHandle(instance->pipe);
+        instance->pipe = NULL;
+    } else {
+        instance->state = INSTANCE_FREE;
+    }
+    ReleaseSRWLockExclusive(&pool->lock);
+    SetEvent(pool->freed_event);
+    release_pool(pool);
+}
+
+/** Which instance a drain hands back, for the work item that runs it. */
+typedef struct pending_return {
+    wire_stream_listener *pool;
+    size_t at;
+} pending_return;
+
+static void CALLBACK return_when_read(PTP_CALLBACK_INSTANCE callback, void *context) {
+    pending_return *pending = context;
+    (void)callback;
+    return_instance(pending->pool, pending->at);
+    weivel_standard_memory_release(pending);
+}
+
+/**
+ * Hands an instance back once the other end read what was written, on the system's thread pool, so a close never
+ * waits on the other end: one closed on the thread that would read the other end's last frame lets it be read.
+ */
+static void return_instance_later(wire_stream_listener *pool, size_t at) {
+    pending_return *pending = weivel_standard_memory_allocate(sizeof *pending);
+    if (pending != NULL) {
+        pending->pool = pool;
+        pending->at = at;
+        if (TrySubmitThreadpoolCallback(return_when_read, pending, NULL)) {
+            return;
+        }
+        weivel_standard_memory_release(pending);
+    }
+    return_instance(pool, at);
+}
+
+/** Takes the instance whose wait ended: a stream when a client connected, nothing when the connect failed. */
+static int take_connected(wire_stream_listener *pool, size_t at) {
+    pipe_instance *instance = &pool->instances[at];
+    DWORD ignored = 0;
+    int connected;
+    AcquireSRWLockExclusive(&pool->lock);
+    connected = instance->connected_at_once ||
+                GetOverlappedResult(instance->pipe, &instance->connecting, &ignored, FALSE);
+    if (connected) {
+        instance->state = INSTANCE_CONNECTED;
+        InterlockedIncrement(&pool->references);
+    } else {
+        DisconnectNamedPipe(instance->pipe);
+        instance->state = INSTANCE_FREE;
+    }
+    ReleaseSRWLockExclusive(&pool->lock);
+    return connected;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_listener *listener, wire_stream **stream,
+                                                                wire_stream_error *error) {
+    HANDLE waited[INSTANCE_COUNT + 2];
+    size_t instance_of[INSTANCE_COUNT];
+    for (;;) {
+        DWORD count;
+        DWORD woken;
+        if (is_stopped(listener->stop_event)) {
+            return failed(error, WEIVEL_STANDARD_WIRE_END_OF_STREAM, "the listener was interrupted", 0);
+        }
+        count = gather_waits(listener, waited, instance_of);
+        woken = WaitForMultipleObjects(count, waited, FALSE, INFINITE);
+        if (woken == WAIT_OBJECT_0 + count - 1 || woken == WAIT_FAILED) {
+            return woken == WAIT_FAILED ? failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the wait failed", GetLastError())
+                                        : failed(error, WEIVEL_STANDARD_WIRE_END_OF_STREAM,
+                                                 "the listener was interrupted", 0);
+        }
+        if (woken < WAIT_OBJECT_0 + count - 2 && take_connected(listener, instance_of[woken - WAIT_OBJECT_0])) {
+            size_t at = instance_of[woken - WAIT_OBJECT_0];
+            weivel_standard_wire_outcome outcome =
+                make_stream(listener->instances[at].pipe, listener, at, stream, error);
+            if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+                return_instance(listener, at);
+            }
+            return outcome;
+        }
+    }
+}
+
+/** The pipe at the other end must be owned by this user, as only a listener of this user's makes it. */
+static int pipe_is_this_users(HANDLE pipe) {
+    PSID owner = NULL;
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    PSID user = current_user();
+    int same = 0;
+    if (user != NULL && GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL,
+                                        &descriptor) == ERROR_SUCCESS) {
+        same = owner != NULL && EqualSid(owner, user);
+    }
+    if (descriptor != NULL) {
+        LocalFree(descriptor);
+    }
+    weivel_standard_memory_release(user);
+    return same;
+}
+
+static HANDLE open_pipe(const wchar_t *name, uint32_t milliseconds, DWORD *reason) {
+    ULONGLONG until = GetTickCount64() + milliseconds;
+    for (;;) {
+        HANDLE opened = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (opened != INVALID_HANDLE_VALUE) {
+            return opened;
+        }
+        *reason = GetLastError();
+        if (*reason != ERROR_PIPE_BUSY || GetTickCount64() >= until) {
+            return INVALID_HANDLE_VALUE;
+        }
+        WaitNamedPipeW(name, (DWORD)(until - GetTickCount64() < BUSY_WAIT_MILLISECONDS ? until - GetTickCount64()
+                                                                                       : BUSY_WAIT_MILLISECONDS));
+    }
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
+                                                                 wire_stream **stream, wire_stream_error *error) {
+    wchar_t *name;
+    HANDLE opened;
+    DWORD reason = 0;
+    weivel_standard_wire_outcome outcome = pipe_name_of(endpoint, &name, error);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        return outcome;
+    }
+    opened = open_pipe(name, milliseconds, &reason);
+    weivel_standard_memory_release(name);
+    if (opened == INVALID_HANDLE_VALUE) {
+        return reason == ERROR_ACCESS_DENIED
+                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the pipe at the endpoint is not this user's", reason)
+                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
+    }
+    if (!pipe_is_this_users(opened)) {
+        CloseHandle(opened);
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the pipe at the endpoint is not owned by this user", 0);
+    }
+    outcome = make_stream(opened, NULL, 0, stream, error);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        CloseHandle(opened);
+    }
+    return outcome;
+}
+
+static int is_closed_pipe(DWORD reason) {
+    return reason == ERROR_BROKEN_PIPE || reason == ERROR_PIPE_NOT_CONNECTED || reason == ERROR_NO_DATA ||
+           reason == ERROR_OPERATION_ABORTED;
+}
+
+/**
+ * Waits for an overlapped operation on `handle` for at most `milliseconds`, or for `stop_event`, cancelling the
+ * operation when either ends the wait: 1 when it completed, its bytes in `*moved`, 0 when it failed, was stopped or
+ * ran out of time, the reason in `*reason` (WAIT_TIMEOUT for the last).
+ */
+static int await_overlapped(HANDLE handle, OVERLAPPED *overlapped, HANDLE stop_event, DWORD milliseconds,
+                            DWORD *moved, DWORD *reason) {
+    HANDLE waited[2];
+    DWORD woken;
+    waited[0] = overlapped->hEvent;
+    waited[1] = stop_event;
+    woken = WaitForMultipleObjects(2, waited, FALSE, milliseconds);
+    if (woken != WAIT_OBJECT_0) {
+        CancelIoEx(handle, overlapped);
+        GetOverlappedResult(handle, overlapped, moved, TRUE);
+        *reason = woken == WAIT_TIMEOUT ? WAIT_TIMEOUT : ERROR_OPERATION_ABORTED;
+        return 0;
+    }
+    if (!GetOverlappedResult(handle, overlapped, moved, FALSE)) {
+        *reason = GetLastError();
+        return 0;
+    }
+    return 1;
+}
+
+/** One overlapped read or write of at most `length` bytes: 1 with `*moved` bytes moved, 0 with the reason. */
+static int move_some(wire_stream *stream, int reading, void *bytes, DWORD length, DWORD milliseconds, DWORD *moved,
+                     DWORD *reason) {
+    OVERLAPPED overlapped;
+    BOOL started;
+    memset(&overlapped, 0, sizeof overlapped);
+    overlapped.hEvent = reading ? stream->read_event : stream->write_event;
+    if (is_stopped(stream->stop_event)) {
+        *reason = ERROR_OPERATION_ABORTED;
+        return 0;
+    }
+    started = reading ? ReadFile(stream->pipe, bytes, length, NULL, &overlapped)
+                      : WriteFile(stream->pipe, bytes, length, NULL, &overlapped);
+    if (!started && GetLastError() != ERROR_IO_PENDING) {
+        *reason = GetLastError();
+        return 0;
+    }
+    return await_overlapped(stream->pipe, &overlapped, stream->stop_event, milliseconds, moved, reason);
+}
+
+static DWORD chunk_of(size_t left) {
+    return left > (size_t)MAXDWORD ? MAXDWORD : (DWORD)left;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *stream, void *bytes, size_t length,
+                                                                 size_t *received, uint32_t milliseconds) {
+    unsigned char *at = bytes;
+    DWORD wait = milliseconds == WIRE_STREAM_FOREVER ? INFINITE : (DWORD)milliseconds;
+    *received = 0;
+    while (*received < length) {
+        DWORD moved = 0;
+        DWORD reason = 0;
+        if (!move_some(stream, 1, at + *received, chunk_of(length - *received), wait, &moved, &reason)) {
+            if (reason == WAIT_TIMEOUT) {
+                return WIRE_STREAM_TIMED_OUT;
+            }
+            if (!is_closed_pipe(reason)) {
+                return WEIVEL_STANDARD_WIRE_BROKEN;
+            }
+            return *received == 0 ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN;
+        }
+        if (moved == 0) {
+            return *received == 0 ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN;
+        }
+        *received += moved;
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length) {
+    const unsigned char *at = bytes;
+    size_t sent = 0;
+    while (sent < length) {
+        DWORD moved = 0;
+        DWORD reason = 0;
+        if (!move_some(stream, 0, (void *)(at + sent), chunk_of(length - sent), INFINITE, &moved, &reason)) {
+            return is_closed_pipe(reason) ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN;
+        }
+        sent += moved;
+    }
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+void weivel_standard_wire_stream_interrupt(wire_stream *stream) {
+    SetEvent(stream->stop_event);
+}
+
+void weivel_standard_wire_stream_close(wire_stream *stream) {
+    if (stream == NULL) {
+        return;
+    }
+    if (stream->pool != NULL) {
+        return_instance_later(stream->pool, stream->instance);
+    } else if (stream->pipe != NULL && stream->pipe != INVALID_HANDLE_VALUE) {
+        CloseHandle(stream->pipe);
+    }
+    if (stream->read_event != NULL) {
+        CloseHandle(stream->read_event);
+    }
+    if (stream->write_event != NULL) {
+        CloseHandle(stream->write_event);
+    }
+    if (stream->stop_event != NULL) {
+        CloseHandle(stream->stop_event);
+    }
+    weivel_standard_memory_release(stream);
+}
+
+void weivel_standard_wire_stream_listener_interrupt(wire_stream_listener *listener) {
+    SetEvent(listener->stop_event);
+}
+
+void weivel_standard_wire_stream_listener_close(wire_stream_listener *listener) {
+    size_t at;
+    if (listener == NULL) {
+        return;
+    }
+    AcquireSRWLockExclusive(&listener->lock);
+    listener->closed = 1;
+    for (at = 0; at < INSTANCE_COUNT; at++) {
+        if (listener->instances[at].state != INSTANCE_CONNECTED) {
+            close_instance(&listener->instances[at]);
+        }
+    }
+    ReleaseSRWLockExclusive(&listener->lock);
+    release_pool(listener);
+}
+
+uint64_t weivel_standard_wire_stream_now(void) {
+    return (uint64_t)GetTickCount64();
+}
+
+int weivel_standard_wire_stream_random(void *bytes, size_t length) {
+    return length <= 0xFFFFFFFFu &&
+           BCRYPT_SUCCESS(BCryptGenRandom(NULL, bytes, (ULONG)length, BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+}

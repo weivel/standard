@@ -1,0 +1,15 @@
+{
+  "id": "wire/refuses-a-record-holding-a-key-twice",
+  "op": "wire.decode",
+  "covers": "refusals",
+  "given": {
+    "contract": "probe",
+    "operation": "tree",
+    "part": "inputs",
+    "bytes": "01 06 02000000 01000000 61 01 01000000 61 01"
+  },
+  "then": {
+    "refused": true,
+    "path": "value"
+  }
+}
