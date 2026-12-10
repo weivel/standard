@@ -13,8 +13,9 @@ The bytes do not depend on any process's layout. The codec walks the operation's
 binds the definition by (see [descriptions.md](descriptions.md)), and writes each value it reaches in a fixed form:
 scalars little-endian, a text or bytes as a length and its bytes, a struct as its members in order, a list, an array
 or a value tree as a count and its items. So a TypeScript program writes the same bytes from its own objects as C does
-from its structs, and no language reads another's memory; what holds them equal is a set of byte vectors, kept in
-`test/wire/vectors/` in the conformance kit's shape until the kit takes them.
+from its structs, and no language reads another's memory; what holds them equal is the conformance kit's byte vectors,
+`vectors/standard/wire/`, which every codec sits against the contracts of the test library
+`weivel_standard_wire_probe` (`test/wire/probe.h` and `test/wire/refused.h`).
 
 A few things never travel because they are layout or belong to one side: a struct's leading `size` (the reader sets
 its own), an answer's `storage` (the reader fills it with what it allocated, so the consumer's release frees it as any
