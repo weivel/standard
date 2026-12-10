@@ -37,6 +37,9 @@ weivel_status weivel_standard_wire_report(wire_failure *failure, weivel_standard
  */
 int weivel_standard_wire_keys_repeat(const weivel_standard_entry *entries, size_t count, int *out_of_memory);
 
+/** The handles' function at `offset`, NULL when the caller's handles end before it or hold none there. */
+const void *weivel_standard_wire_handles_function(const weivel_standard_wire_handles *handles, size_t offset);
+
 /** 1 when `length` bytes are well-formed UTF-8 holding no NUL, as every text crossing the wire must be. */
 int weivel_standard_wire_text_is_clean(const char *text, size_t length);
 

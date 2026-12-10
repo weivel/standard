@@ -5,7 +5,8 @@ a plugin in another provides. The wire is how such a call crosses: one program s
 the other connects and stands a mirror of it in its own core, and every call of the mirror travels as bytes. The codec
 and the frame are in `include/weivel/wire.h` and `src/wire_*.c`; the default transport is in
 `include/weivel/wire_endpoint.h`, `src/wire_endpoint.c` and one `src/wire_stream_*.c` per platform. The design is
-weivel's records spec `2026-12-10-calls-between-processes-design.md`, approved in revs 21 and 22.
+weivel's records spec `2026-12-10-calls-between-processes-design.md`, approved in revs 21 and 22, and its section 9
+for every kind (revs 25, 28 and 29).
 
 ## One encoding, written by every language
 
@@ -21,7 +22,7 @@ A few things never travel because they are layout or belong to one side: a struc
 its own), an answer's `storage` (the reader fills it with what it allocated, so the consumer's release frees it as any
 other), and a SIZE that counts something (the count before the elements is it). A handle crosses as an id: the side
 that answered it keeps a table from id to handle, the other side maps the id to whatever stands for it there, and the
-codec only calls the two functions the caller hands in.
+codec only calls the functions the caller hands in.
 
 The encoding is positional: a struct crosses as its members in order, with no names. So two programs exchanging calls
 must describe the same revision of each contract, or each reads the other's bytes as something else.
@@ -34,13 +35,31 @@ operation that answers a status crosses, and so does a release of a handle, as a
 answer or of a refusal never does, because the side that called the provider copies each answer into the frame and
 releases it at once.
 
-## What does not cross yet
+## Definitions and descriptions cross too
 
-A context never crosses, since each side has its own. A definition handed in or answered, a description and a
-definition described beside one cannot cross in this version: a callback across processes needs the far side to call
-back, which is a later slice. A contract is checked once, when it is made ready to cross, and one that reaches any of
-these from an operation that crosses is refused whole, naming the operation and the member, so a capability either
-crosses entirely or is not exported at all.
+Every kind crosses but a context and an answer's storage, which each side supplies for itself. A definition, handed in
+as a callback or answered, crosses as an id in a table the side handing it across keeps for the connection: one byte
+says whose it is, the sender's or the receiver's own, so a definition handed back reaches its owner as the very
+definition it handed out and never as a stand-in of a stand-in. The sender's carries the operations it offers, a
+bitmask, so the other side stands in for exactly those; a release is always offered. A description crosses in its
+canonical form, its names, kinds and order without any offset or size, and the reader lays it out itself: a struct
+whose name the contract's own description gives must have the same form and takes that struct's layout, a
+description defining a definition the reader knows must equal it and is that description, and any other struct is
+laid out by the reader's platform's C rules. So a 32-bit program and a 64-bit one, or TypeScript and C, exchange a
+definition made at run time. The result passes the description check or the part is refused. A definition described
+beside a description reads that description first, whatever their order in the struct. An answer that names a
+release and holds a definition crosses with the id its answering side keeps it under, which its release crosses with
+in turn; an answer holding none is released at once, as any other.
+
+How long each lives is the description's rule, the same in one process as across two
+([descriptions.md](descriptions.md#how-long-a-definition-handed-in-lives)). The wire carries it by counting: every
+time a definition's id crosses to a holder it counts one, and the holder ends its holdings with a RELEASE naming the
+id, the call it crossed in and how many, so the side that handed it across frees its entry once its count is 0. A
+holding received in a call that answers anything but OK, or whose operation borrows, ends with that answer, each side
+counting the same event, and the definitions an answer held end with that answer's release. A received description
+may hold at most WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT nodes and WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT
+structs in any one of its descriptions, and nest WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT deep, since checking and laying
+one out costs more than its bytes.
 
 ## Bytes from another process are not trusted
 
@@ -68,31 +87,60 @@ byte length then that many bytes of UTF-8 holding no NUL, unlike the codec's TEX
 **The list.** Once a connection's handshake has passed, the export's first frame on it is the list of what it serves:
 kind LIST, call id 0, operation 0, status OK, none of the three read by the import. Its payload is a `u32` wire version
 (`WEIVEL_STANDARD_WIRE_VERSION`), a `u32` count, then each entry: the capability id, the providing plugin's import name
-and its identity, three texts none of which may be empty, and the `WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES` of the
-fingerprint of the capability's contract. Bytes after the last entry are not read. The handshake carries no
+and its identity, three texts none of which may be empty, the `WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES` of the
+fingerprint of the capability's contract, and the operations the provider offers, as a definition crossing carries
+them: a `u32` count of the contract's operations and the bitmask, so a mirror offers what its provider offers. Bytes after the last entry are not read. The handshake carries no
 fingerprint, since an import knows no contract before it has read the list. An import refuses a list of another
 version whole, stops at the first entry it cannot read, and imports no entry whose contract the libraries it loaded
 publish with another fingerprint, or not at all. It waits for the list at most the handshake's deadline, five seconds,
 and a connection that has not listed by then is refused.
 
-**A call.** Kind CALL, a call id the caller chooses, never 0 and unique among its calls in flight on that connection,
-the index of the operation in the contract's description, and status OK, which is not read. Its payload is the `u32`
-index of the list entry called, then the inputs part. A release of a handle is kind ONE_WAY, call id 0 and status OK,
-neither read, the release's index, and the same payload, its inputs part holding the one handle. A handle crosses as an
-id from a table the export keeps per connection, never 0; a release of an id the export does not hold is ignored.
+**A call.** Kind CALL, a call id the caller chooses, never 0 and never reused on that connection (a side's call ids
+rise from 1), the index of the operation in the contract's description, and status OK, which is not read. Its payload
+is the `u32` index of the list entry called, then the inputs part. A release of a handle is kind ONE_WAY, call id 0 and
+status OK, neither read, the release's index, and the same payload, its inputs part holding the one handle. A handle
+crosses as an id from a table the export keeps per connection, never 0; a release of an id the export does not hold is
+ignored. A release of an answer the other side holds is a ONE_WAY whose operation is the answer's release and whose
+payload is the entry index, then the `u64` id the answer crossed with, and nothing after; its operation must be the
+release recorded for that id, or the connection ends.
+
+**A call into a definition.** Kind DEFINITION_CALL, a call id as a CALL's, the index of the operation in the
+definition's description, and status OK: a call of a definition the receiver handed across, lent or answered. Its
+payload is the definition's `u64` id, then the inputs part read by its description; it is answered by ANSWER. A
+release in such a definition is a DEFINITION_ONE_WAY, its payload the `u64` id, then what a ONE_WAY carries after
+its entry index. A call naming an id the receiver no longer holds is answered REFUSED with the receiver's own refusal.
+
+**A release of holdings.** Kind RELEASE, call id 0, operation 0 and status OK, none read. Its payload is the `u64` id
+of a definition the receiver handed across, the `u64` id of the call it crossed in (the lender's for a definition
+handed in, the holder's own for one answered), then a `u32` count of at least 1 of the holdings from that call it
+ends, and nothing after. A count past what the sender holds from that call ends the connection.
 
 **An answer.** Kind ANSWER, the call's id and operation, and the operation's status, a `weivel_status`. Its payload is
 the answers part on OK, the refusal part on REFUSED when the operation takes a refusal, and nothing otherwise. A call
-whose inputs the export cannot decode answers MALFORMED, and so does one whose answers it cannot encode, each with
-nothing in its payload. A call the export will not make answers REFUSED with a refusal of the export's own: its provider
-no longer provides the capability, the provider's definition does not offer the operation within its `size`, or too
-many blocking calls are in flight. An import reads a status beyond the published `weivel_status` values as REFUSED.
+whose inputs a side cannot decode answers MALFORMED, and so does one whose answers it cannot encode, each with
+nothing in its payload. A call a side will not make answers REFUSED with a refusal of its own: its provider no longer
+provides the capability, the definition does not offer the operation within its `size`, the definition is no longer
+held, or too many calls or held things are in flight. An ANSWER always answers a call of the side reading it, since
+each direction of a connection carries one sender's frames, so the two sides' call ids never meet. A side reads a
+status beyond the published `weivel_status` values as REFUSED.
 
-**What ends a connection.** The export ends a connection on a frame it cannot take: a kind other than CALL or ONE_WAY,
-a payload shorter than the entry index, an entry outside its list, an operation outside the description or one that
-does not cross, a ONE_WAY of an operation that is no release of a handle, or a CALL of a release. When a connection
-ends, the export releases every handle it holds for it, a handle a call in flight reads once that call returns, and the
-import fails every call still waiting on it. The import ignores frames other than LIST and ANSWER, and a second list.
+**What ends a connection.** A side ends a connection on a frame it cannot take: a kind it does not read, a payload
+shorter than its target, an entry or an id outside what it holds, an operation outside the description or one that
+does not cross, a ONE_WAY of an operation that is no release crossing, a CALL of a release, or a RELEASE counting
+past what it holds. The export reads CALL, ONE_WAY, DEFINITION_CALL, DEFINITION_ONE_WAY, RELEASE and the ANSWERs to
+its stand-ins' calls; the import reads LIST, ANSWER, DEFINITION_CALL, DEFINITION_ONE_WAY and RELEASE, and ignores a
+second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
+then waits out the calls in flight into what it handed across, then releases everything it held for the other: every
+handle, every held answer through its provider's release, and every definition entry. A stand-in for the other side
+stays valid memory and answers REFUSED at once from then on.
+
+**Who reads and who writes.** A connection's reader only reads: it hands a call to a worker, a release to a queue a
+worker drains, and an answer to the call waiting on it, and writes nothing. A call refused past a bound is answered by
+the connection's writer from a bounded queue the reader fills, and a full queue ends the connection. Every call runs
+on a worker, since a call into a stand-in waits for an answer only the reader can hand over. Releases are never
+refused: they are bounded by what the connection holds. A call into a stand-in has no deadline, as a mirrored call
+has none. How many calls, held things, stand-ins and received descriptions a side keeps is bounded per connection and,
+for what outlives one, per export; the numbers are each program's, stated in its own docs.
 
 ## The transport
 

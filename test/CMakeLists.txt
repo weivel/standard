@@ -205,8 +205,8 @@ weivel_describe(weivel_standard_wire_probe
     EXPORT WIRE_PROBE_API
     SERVICE probe SYMBOL wire_probe_description)
 weivel_describe(weivel_standard_wire_probe
-    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/refused.h
-    PREFIX wire_refused_described_
+    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/kinds.h
+    PREFIX wire_kinds_described_
     EXPORT WIRE_PROBE_API
     SERVICE takes_definition SYMBOL wire_takes_definition_description
     SERVICE answers_definition SYMBOL wire_answers_definition_description
@@ -219,6 +219,7 @@ function(wire_test name source)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
 endfunction()
 wire_test(wire_codec_test wire_codec_test weivel_standard)
+wire_test(wire_kinds_test wire_kinds_test weivel_standard)
 wire_test(wire_codec_shared_test wire_codec_test weivel_standard_shared)
 wire_test(wire_memory_test wire_memory_test weivel_standard_testing)
 foreach(transport_test wire_endpoint_test wire_handshake_test)

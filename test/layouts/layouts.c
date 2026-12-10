@@ -302,6 +302,10 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_handles, context);
     FIELD(weivel_standard_wire_handles, identify);
     FIELD(weivel_standard_wire_handles, find);
+    FIELD(weivel_standard_wire_handles, name_definition);
+    FIELD(weivel_standard_wire_handles, find_definition);
+    FIELD(weivel_standard_wire_handles, hold_answer);
+    FIELD(weivel_standard_wire_handles, held_answer);
     SIZE(weivel_standard_wire_handles);
     FIELD(weivel_standard_wire_session, size);
     FIELD(weivel_standard_wire_session, secret);

@@ -53,10 +53,11 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [validate_rules.h](../../../test/validate_rules.h) - the rule and case types of that table
 - [validate_test.c](../../../test/validate_test.c) - validation: every rule against its cases, and the order and uniqueness of the paths
 - [wire/](wire/) - the contracts and samples the wire's tests share, and the library the kit loads the contracts from
-- [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind crossing, the refusals of a contract, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
+- [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind of bytes crossing, a contract reaching a context refused, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
+- [wire_kinds_test.c](../../../test/wire_kinds_test.c) - definitions handed in, answered, handed back and described beside a description laid out here, held answers, the description limits, and mutated bytes
 - [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
 - [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close
 - [wire_lock_test.c](../../../test/wire_lock_test.c) - Linux only: the endpoint lock counts only on the file at its path, and the lock file is unlinked while its lock is held
-- [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec with each allocation failing in turn
+- [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec, a described definition crossing included, with each allocation failing in turn
 - [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
 <!-- end generated -->

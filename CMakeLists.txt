@@ -49,10 +49,14 @@ set(WEIVEL_STANDARD_SOURCES
     src/utf8.c
     src/validate.c
     src/value_copy.c
+    src/wire_canonical.c
     src/wire_contract.c
     src/wire_decode.c
+    src/wire_described.c
     src/wire_encode.c
     src/wire_fingerprint.c
+    src/wire_offered.c
+    src/wire_reader.c
     src/wire_endpoint.c
     src/wire_frame.c
     src/wire_walk.c)
