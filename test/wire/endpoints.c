@@ -1,6 +1,10 @@
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
+#if defined(__APPLE__)
+/** Apple's headers hide mkdtemp and the other calls the tests use under a strict _POSIX_C_SOURCE otherwise. */
+#define _DARWIN_C_SOURCE
+#endif
 
 #include "endpoints.h"
 

@@ -70,6 +70,7 @@ static int count_nodes(wire_reader *reader, size_t nodes, const weivel_standard_
 }
 
 static int read_bytes(wire_reader *reader, size_t length, const uint8_t **at, const weivel_standard_field_path *path) {
+    *at = NULL;
     if (length > reader->length - reader->position) {
         return weivel_standard_wire_fail(&reader->failure, path, "the bytes end before what they say follows");
     }
@@ -79,7 +80,8 @@ static int read_bytes(wire_reader *reader, size_t length, const uint8_t **at, co
 }
 
 static int read_u8(wire_reader *reader, uint8_t *value, const weivel_standard_field_path *path) {
-    const uint8_t *at;
+    const uint8_t *at = NULL;
+    *value = 0;
     if (!read_bytes(reader, 1, &at, path)) {
         return 0;
     }
@@ -88,7 +90,8 @@ static int read_u8(wire_reader *reader, uint8_t *value, const weivel_standard_fi
 }
 
 static int read_u32(wire_reader *reader, uint32_t *value, const weivel_standard_field_path *path) {
-    const uint8_t *at;
+    const uint8_t *at = NULL;
+    *value = 0;
     if (!read_bytes(reader, 4, &at, path)) {
         return 0;
     }
@@ -97,7 +100,8 @@ static int read_u32(wire_reader *reader, uint32_t *value, const weivel_standard_
 }
 
 static int read_u64(wire_reader *reader, uint64_t *value, const weivel_standard_field_path *path) {
-    const uint8_t *at;
+    const uint8_t *at = NULL;
+    *value = 0;
     if (!read_bytes(reader, 8, &at, path)) {
         return 0;
     }
@@ -106,7 +110,8 @@ static int read_u64(wire_reader *reader, uint64_t *value, const weivel_standard_
 }
 
 static int read_presence(wire_reader *reader, int *present, const weivel_standard_field_path *path) {
-    uint8_t byte;
+    uint8_t byte = 0;
+    *present = 0;
     if (!read_u8(reader, &byte, path)) {
         return 0;
     }
@@ -119,7 +124,8 @@ static int read_presence(wire_reader *reader, int *present, const weivel_standar
 
 /** A count the rest of the part must hold at least `smallest` bytes for each of, checked before anything is taken. */
 static int read_count(wire_reader *reader, size_t smallest, size_t *count, const weivel_standard_field_path *path) {
-    uint32_t read;
+    uint32_t read = 0;
+    *count = 0;
     if (!read_u32(reader, &read, path)) {
         return 0;
     }
@@ -133,8 +139,8 @@ static int read_count(wire_reader *reader, size_t smallest, size_t *count, const
 /** Copies `length` bytes of well-formed UTF-8 holding no NUL into the block, NUL-terminated. */
 static int read_text_bytes(wire_reader *reader, size_t length, const char **text,
                            const weivel_standard_field_path *path) {
-    const uint8_t *at;
-    void *taken;
+    const uint8_t *at = NULL;
+    void *taken = NULL;
     if (length == SIZE_MAX || !read_bytes(reader, length, &at, path)) {
         return length == SIZE_MAX ? weivel_standard_wire_fail(&reader->failure, path, "a text is too long") : 0;
     }
@@ -153,8 +159,8 @@ static int read_text_bytes(wire_reader *reader, size_t length, const char **text
 }
 
 static int read_text(wire_reader *reader, const char **text, const weivel_standard_field_path *path) {
-    int present;
-    size_t length;
+    int present = 0;
+    size_t length = 0;
     *text = NULL;
     if (!read_presence(reader, &present, path)) {
         return 0;
@@ -172,8 +178,8 @@ static int read_value(wire_reader *reader, weivel_standard_value *into, uint32_t
 static int read_value_items(wire_reader *reader, weivel_standard_value *made, uint32_t depth, size_t value_depth,
                             const weivel_standard_field_path *path) {
     weivel_standard_value *items;
-    void *taken;
-    size_t count;
+    void *taken = NULL;
+    size_t count = 0;
     size_t at;
     if (!read_count(reader, 1, &count, path) || !take_array(reader, count, sizeof *items, &taken, path)) {
         return 0;
@@ -203,8 +209,8 @@ static int record_keys_are_unique(wire_reader *reader, const weivel_standard_ent
 static int read_value_entries(wire_reader *reader, weivel_standard_value *made, uint32_t depth, size_t value_depth,
                               const weivel_standard_field_path *path) {
     weivel_standard_entry *entries;
-    void *taken;
-    size_t count;
+    void *taken = NULL;
+    size_t count = 0;
     size_t at;
     if (!read_count(reader, 5, &count, path) || !take_array(reader, count, sizeof *entries, &taken, path)) {
         return 0;
@@ -213,7 +219,7 @@ static int read_value_entries(wire_reader *reader, weivel_standard_value *made, 
     for (at = 0; at < count; at++) {
         weivel_standard_field_path item = {path, NULL, at};
         weivel_standard_entry entry;
-        size_t key_length;
+        size_t key_length = 0;
         memset(&entry, 0, sizeof entry);
         if (!read_count(reader, 1, &key_length, &item) || !read_text_bytes(reader, key_length, &entry.key, &item) ||
             !read_value(reader, entries == NULL ? NULL : &entries[at].value, depth + 1, value_depth + 1, &item)) {
@@ -231,8 +237,8 @@ static int read_value_entries(wire_reader *reader, weivel_standard_value *made, 
 
 static int read_value_body(wire_reader *reader, weivel_standard_value *made, uint32_t depth, size_t value_depth,
                            const weivel_standard_field_path *path) {
-    uint8_t boolean;
-    uint64_t bits;
+    uint8_t boolean = 0;
+    uint64_t bits = 0;
     switch (made->kind) {
     case WEIVEL_STANDARD_VALUE_NONE:
         return value_depth == 0 || weivel_standard_wire_fail(&reader->failure, path, "a node below the root is NONE");
@@ -265,7 +271,7 @@ static int read_value_body(wire_reader *reader, weivel_standard_value *made, uin
 static int read_value(wire_reader *reader, weivel_standard_value *into, uint32_t depth, size_t value_depth,
                       const weivel_standard_field_path *path) {
     weivel_standard_value made;
-    uint8_t kind;
+    uint8_t kind = 0;
     if (depth > reader->limits.depth || value_depth > WEIVEL_STANDARD_VALUE_DEPTH_LIMIT) {
         return weivel_standard_wire_fail(&reader->failure, path, "the part nests deeper than the limit");
     }
@@ -286,7 +292,7 @@ static int read_value(wire_reader *reader, weivel_standard_value *into, uint32_t
 static int read_handle(wire_reader *reader, const wire_field *field, void **handle,
                        const weivel_standard_field_path *path) {
     const weivel_standard_wire_handles *handles = reader->handles;
-    uint64_t id;
+    uint64_t id = 0;
     weivel_status status;
     *handle = NULL;
     if (!read_u64(reader, &id, path)) {
@@ -312,8 +318,8 @@ static int read_handle(wire_reader *reader, const wire_field *field, void **hand
 }
 
 static int read_scalar(wire_reader *reader, uint32_t kind, void *slot, const weivel_standard_field_path *path) {
-    uint32_t u32;
-    uint64_t u64;
+    uint32_t u32 = 0;
+    uint64_t u64 = 0;
     size_t size;
     switch (kind) {
     case WEIVEL_STANDARD_DESCRIBED_U32:
@@ -386,7 +392,7 @@ static int read_array(wire_reader *reader, const wire_field *field, void *slot, 
                       const weivel_standard_field_path *path) {
     size_t stride = weivel_standard_wire_element_size(reader->contract, field->element, field->type);
     unsigned char *items;
-    void *taken;
+    void *taken = NULL;
     size_t at;
     if (!read_count(reader, smallest_element(field->element), count, path) ||
         !count_nodes(reader, *count, path) || !take_array(reader, *count, stride, &taken, path)) {
@@ -409,7 +415,7 @@ static int read_array(wire_reader *reader, const wire_field *field, void *slot, 
 
 static int read_texts(wire_reader *reader, void *slot, size_t *count, const weivel_standard_field_path *path) {
     const char **texts;
-    void *taken;
+    void *taken = NULL;
     size_t at;
     if (!read_count(reader, 1, count, path) || !take_array(reader, *count, sizeof *texts, &taken, path)) {
         return 0;
@@ -417,7 +423,7 @@ static int read_texts(wire_reader *reader, void *slot, size_t *count, const weiv
     texts = taken;
     for (at = 0; at < *count; at++) {
         weivel_standard_field_path item = {path, NULL, at};
-        const char *text;
+        const char *text = NULL;
         if (!read_text(reader, &text, &item)) {
             return 0;
         }
@@ -433,7 +439,7 @@ static int read_texts(wire_reader *reader, void *slot, size_t *count, const weiv
 }
 
 static int read_raw_bytes(wire_reader *reader, void *slot, size_t *count, const weivel_standard_field_path *path) {
-    const uint8_t *at;
+    const uint8_t *at = NULL;
     void *taken = NULL;
     if (!count_nodes(reader, 1, path) || !read_count(reader, 1, count, path) ||
         !read_bytes(reader, *count, &at, path) || (*count > 0 && !take(reader, *count, &taken, path))) {
@@ -450,7 +456,7 @@ static int read_raw_bytes(wire_reader *reader, void *slot, size_t *count, const 
 
 static int read_pointer(wire_reader *reader, const wire_field *field, void *slot, uint32_t depth,
                         const weivel_standard_field_path *path) {
-    int present;
+    int present = 0;
     void *taken = NULL;
     if (!read_presence(reader, &present, path)) {
         return 0;
@@ -478,8 +484,8 @@ static int read_pointer(wire_reader *reader, const wire_field *field, void *slot
  */
 static int read_slot(wire_reader *reader, const wire_field *field, void *slot, size_t *count, uint32_t depth,
                      const weivel_standard_field_path *path) {
-    const char *text;
-    void *handle;
+    const char *text = NULL;
+    void *handle = NULL;
     switch (field->kind) {
     case WEIVEL_STANDARD_DESCRIBED_TEXT:
         if (!read_text(reader, &text, path)) {
@@ -583,7 +589,7 @@ static void *answer_target(void *const *arguments, size_t at) {
 static int read_answer(wire_reader *reader, const wire_field *field, staged_parameter *staged, int writes,
                        const weivel_standard_field_path *path) {
     size_t count = 0;
-    void *copy;
+    void *copy = NULL;
     switch (field->kind) {
     case WEIVEL_STANDARD_DESCRIBED_POINTER:
         if (!take(reader, reader->contract->types[field->type].size, &copy, path)) {
@@ -822,7 +828,7 @@ weivel_status weivel_standard_wire_decode(const weivel_standard_wire_contract *c
                                           weivel_standard_refusal *refusal) {
     wire_reader reader;
     part_call call;
-    size_t count;
+    size_t count = 0;
     weivel_status status = weivel_standard_wire_check_call(contract, operation, part, arguments, refusal);
     if (status != WEIVEL_STATUS_OK) {
         return status;

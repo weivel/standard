@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <string.h>
 
-static const char *const CAPABILITIES[] = {"forebay.provider"};
+static const char *const CAPABILITIES[] = {"notes.saved"};
 static const uint8_t SECRET[] = {1, 2, 3, 4};
 
 static weivel_standard_host_plan answered_plan(uint32_t size) {
@@ -44,7 +44,7 @@ static void a_plan_with_the_members_names_them(void) {
     weivel_standard_host_plan read;
     weivel_standard_sized_read(&read, sizeof read, &answered);
     CHECK(read.export_count == 1 && read.exports != NULL && read.exports[0].capability_count == 1);
-    CHECK(read.exports != NULL && strcmp(read.exports[0].capabilities[0], "forebay.provider") == 0);
+    CHECK(read.exports != NULL && strcmp(read.exports[0].capabilities[0], "notes.saved") == 0);
     CHECK(read.exports != NULL && read.exports[0].secret_length == 4);
     CHECK(read.exports != NULL && strcmp(read.exports[0].endpoint, "/run/a") == 0);
     CHECK(read.import_count == 1 && read.imports != NULL && strcmp(read.imports[0].endpoint, "/run/b") == 0);
