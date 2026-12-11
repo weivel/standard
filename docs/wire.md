@@ -226,8 +226,8 @@ its HOST provider is refused for it.
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
 place of a presence byte), a handle, definition or description staged as an engine-wide reference, and a held answer's
-id, which the staged form leaves out. The wire carries no NULL apart from an empty TEXTS or BYTES, so a part read from
-the wire is staged with NULL for an empty one. A reference names what the binding adopted (`adopt`, a handle with its
+id, which the staged form leaves out. Since wire version 3 both forms carry a TEXTS' and a BYTES' presence, so NULL
+and empty differ across as they do in one process, and an empty one arrives as a pointer that is not NULL. A reference names what the binding adopted (`adopt`, a handle with its
 token and type, the same reference for the same token while it is held), a handle or a description it was handed (a
 description copied, valid until it is released), or the stand-in of a mirror's capability or a received definition.
 `call` calls a mirror's capability or a received definition with staged inputs and `invoke` a C definition of a
