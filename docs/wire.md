@@ -257,8 +257,13 @@ definition belongs to.
 
 `include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
 transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the
-host's callbacks for the records a C host acts on, a timer thread advancing the engine's time, and the pool every call
-the engine makes runs on, each pool thread with a 1 MiB stack. The default transport has no write that cannot block,
+host's callbacks for the records a C host acts on, a release thread, a timer thread advancing the engine's time, and
+the pool every call the engine makes runs on, each pool thread with a 1 MiB stack. The drain reads records into a
+64 KiB area; a record longer than that (a SERVE carrying large staged inputs) grows the area to the length the engine
+reports, never past the frame limit, which no record can pass: a SERVE's or an ANSWERED record's staged part is written
+into a buffer reserved under that limit, and a MIRROR record is shorter than the list frame it came from. While there
+is no memory for the room, the record stays at the head of the queue and the drain tries again each tick, so nothing
+behind it is skipped. The default transport has no write that cannot block,
 so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
 at the cost of a thread wake per write that a non-blocking write would save. A connection that ended is closed at once,
 giving its place in the listener's census back, and its threads joined. The driver tells the host each connection that
@@ -266,13 +271,19 @@ passed its handshake, an accepted one with the export it serves, and forwards ea
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
 is logged and the mirror reported REFUSED, never skipped. A host serving its own providers HOST or HOST_NATIVE, as a
-Rust host does, gives the driver `serve`, `release` and `let_go`: each SERVE, RELEASE and LET_GO record reaches its
-callback on a pool thread of its own, never on the drain thread, so a blocking provider holds no record behind it. A
-SERVE's staged inputs are copied out of the drain's record area for the length of `serve`; its native arguments are
-the engine's until the call is answered, which the engine waits for even past the connection's end before it reports
-ENDED. A SERVE the host has no `serve` for, or no thread for under the pool's ceiling, is answered REFUSED with the
-engine's own refusal naming why; a RELEASE or LET_GO past the ceiling waits for the next pool thread to finish, since
-a release is never refused. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
+Rust host does, gives the driver `serve`, `release` and `let_go`. Each SERVE reaches `serve` on a pool thread of its
+own, never on the drain thread, so a blocking provider holds no record behind it; a `serve` blocked on something only a
+later SERVE can provide waits on the pool's ceiling, since past it that later SERVE is refused. A SERVE's staged inputs
+are copied out of the drain's record area for the length of `serve`, and the references they carry are the host's to
+release; its native arguments are the engine's until the call is answered, which the engine waits for even past the
+connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no thread or memory for, is answered
+REFUSED with the engine's own refusal naming why, and the references its inputs carried are undone. RELEASE, LET_GO,
+PROVIDER_IDLE and ENDED run one at a time on the release thread in the order the engine queued them, from slots made
+with the driver: a drop never overtakes the release before it, a plugin is deactivated only after its releases ran,
+the pool's ceiling never holds a release back, and a release once drained is never dropped for want of memory, the
+drain waiting for a free slot instead. `destroy` ends the connections, lets the pool finish, drains the last records
+and empties the release thread before it stops any of them, so the releases an ending causes still reach the host.
+`test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path and `test/fuzz/wire_staged_fuzz.c` one for the staged form's decode, both built with
 `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
 
