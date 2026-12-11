@@ -109,6 +109,9 @@ static weivel_status step(void *context, probe_cursor *cursor, const probe_point
                           double *position) {
     (void)context;
     (void)points;
+    if (cursor == NULL) {
+        return WEIVEL_STATUS_REFUSED;
+    }
     cursor->position += (double)point_count;
     *position = cursor->position;
     return WEIVEL_STATUS_OK;
