@@ -31,6 +31,9 @@ The implementation of the library, one file per part and a few helpers they shar
 - [sha256.c](../../../src/sha256.c) - SHA-256 and the download check
 - [sized.c](../../../src/sized.c) - copying a caller's sized struct into the library's full copy and back
 - [sized.h](../../../src/sized.h) - the size-prefixed struct helpers
+- [thread.h](../../../src/thread.h) - a thread with a stack of a chosen size, which the wire driver runs its readers, writers, drain and pool on
+- [thread_posix.c](../../../src/thread_posix.c) - the thread on POSIX
+- [thread_windows.c](../../../src/thread_windows.c) - the thread on Windows
 - [utf8.c](../../../src/utf8.c) - the UTF-8 check the JSON reader and the wire decoder share
 - [utf8.h](../../../src/utf8.h) - the UTF-8 check's declaration
 - [validate.c](../../../src/validate.c) - the validator: the schema's rules and V1 and V2, walked together, every wrong field listed once
@@ -44,9 +47,25 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_decode.c](../../../src/wire_decode.c) - the decoder: a first pass that checks and measures the bytes, one that fills exactly what it measured, then the definitions and held answers handed to the caller's handles
 - [wire_described.c](../../../src/wire_described.c) - a DESCRIPTION read from its canonical form and laid out here: each struct by the local one of its name or by this platform's C rules, then checked
 - [wire_described.h](../../../src/wire_described.h) - reading and laying out a received description
+- [wire_driver.c](../../../src/wire_driver.c) - the driver: the engine, and the threads a C host needs around it
 - [wire_encode.c](../../../src/wire_encode.c) - the encoder: one part of a call, walked through the contract and bounded by the limits
 - [wire_endpoint.c](../../../src/wire_endpoint.c) - the transport's frames, the handshake proving the secret both ways without sending it, its deadline, the listener's limits and the counted references, over the platform's stream
 - [wire_endpoint_internal.h](../../../src/wire_endpoint_internal.h) - connecting while speaking a given version, for the tests
+- [wire_engine.c](../../../src/wire_engine.c) - creating and destroying an engine, its clock, deadlines and the thread marks
+- [wire_engine_api.c](../../../src/wire_engine_api.c) - the engine's function table, and the staged calls this version refuses
+- [wire_engine_calls.c](../../../src/wire_engine_calls.c) - a C caller's call into a stand-in, waiting on its own condition until the answer is decoded
+- [wire_engine_connection.c](../../../src/wire_engine_connection.c) - a connection: opening, the handshake, feeding and its end in order
+- [wire_engine_copy.c](../../../src/wire_engine_copy.c) - a deep copy of a received description, kept while a stand-in made from it lives
+- [wire_engine_export.c](../../../src/wire_engine_export.c) - the exports, their providers, the list and its updates, and when a withdrawn provider is idle
+- [wire_engine_import.c](../../../src/wire_engine_import.c) - the import side: the list read, a mirror stood for each entry, and a mirror forgotten
+- [wire_engine_internal.h](../../../src/wire_engine_internal.h) - what the engine's sources share, and the lock order
+- [wire_engine_records.c](../../../src/wire_engine_records.c) - the records the engine queues for its host, and their drain
+- [wire_engine_serve.c](../../../src/wire_engine_serve.c) - serving the calls that reach this side's providers and definitions
+- [wire_engine_shape.c](../../../src/wire_engine_shape.c) - the shapes of received descriptions, bounded and freed with their last stand-in
+- [wire_engine_staged.c](../../../src/wire_engine_staged.c) - the staged calls, refused in this version
+- [wire_engine_stand_in.c](../../../src/wire_engine_stand_in.c) - libffi stand-ins: made, called, counted, retired and recycled
+- [wire_engine_tables.c](../../../src/wire_engine_tables.c) - each connection's reference tables and the counts of what crossed
+- [wire_engine_write.c](../../../src/wire_engine_write.c) - writing what is queued, by whoever put the first frame on an empty queue
 - [wire_fingerprint.c](../../../src/wire_fingerprint.c) - a contract's fingerprint: the SHA-256 of a label and its description's canonical form, `blocking` aside, and whether two descriptions are alike
 - [wire_frame.c](../../../src/wire_frame.c) - the frame's header, its length, the buffer and the limits
 - [wire_offered.c](../../../src/wire_offered.c) - which operations a definition offers, as a crossing marks them
