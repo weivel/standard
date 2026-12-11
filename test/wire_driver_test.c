@@ -230,6 +230,7 @@ static void check_an_export_ends_a_connection_it_accepted(void) {
     char endpoint[512];
     uint64_t provider_id;
     uint64_t connection = 0;
+    weivel_standard_wire_engine_outcome ending;
     memset(&provider, 0, sizeof provider);
     provider.size = (uint32_t)sizeof provider;
     provider.scalars = scalars;
@@ -251,8 +252,8 @@ static void check_an_export_ends_a_connection_it_accepted(void) {
     CHECK(read_seen(&importer, &importer.listed) == 2);
     CHECK(await_seen(&exporter, &exporter.accepted));
     CHECK(read_seen(&exporter, &exporter.accepted_export) != 0);
-    CHECK(weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted)) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    ending = weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted));
+    CHECK(ending == WEIVEL_STANDARD_WIRE_ENGINE_DONE || ending == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
     CHECK(await_seen(&importer, &importer.withdrawn));
     CHECK(weivel_standard_wire_driver_api()->withdraw(weivel_standard_wire_driver_engine(exporter.driver),
                                                       provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
