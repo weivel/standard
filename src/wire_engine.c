@@ -95,6 +95,8 @@ static engine_bounds read_bounds(const weivel_standard_wire_engine_bounds *given
     return bounds;
 }
 
+void (*engine_pause_at)(struct engine *engine, int point);
+
 static engine_outcome make_locks(engine *made) {
     made->registry = weivel_standard_lock_create();
     made->queue = weivel_standard_lock_create();
@@ -140,6 +142,8 @@ static engine_outcome engine_create(const weivel_standard_wire_engine_options *o
     }
     made->limits = weivel_standard_wire_limits_read(read.limits);
     made->bounds = read_bounds(read.bounds);
+    made->references_per_connection = ENGINE_REFERENCES_PER_CONNECTION;
+    made->references_per_program = ENGINE_REFERENCES_PER_PROGRAM;
     made->version = read.version;
     made->wake = read.wake;
     made->wake_context = read.wake_context;
@@ -251,6 +255,7 @@ static engine_outcome engine_destroy(weivel_standard_wire_engine *handle) {
         engine_record *record = engine->records;
         engine->records = record->next;
         engine_connection_release(record->owner);
+        weivel_standard_memory_release(record->made);
         weivel_standard_memory_release(record);
     }
     while (engine->runs != NULL) {
@@ -280,20 +285,24 @@ uint32_t engine_pending(engine *engine) {
     return pending;
 }
 
-int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length) {
+engine_record *engine_record_make(engine_connection *owner, const uint8_t *bytes, size_t length) {
     engine_record *record = weivel_standard_memory_allocate(sizeof *record + length);
-    int woke;
     if (record == NULL) {
-        return 0;
+        return NULL;
     }
-    record->next = NULL;
+    memset(record, 0, sizeof *record);
     record->bytes = (uint8_t *)(record + 1);
     record->owner = owner;
-    if (owner != NULL) {
-        engine_connection_retain(owner);
-    }
     record->length = length;
     memcpy(record->bytes, bytes, length);
+    return record;
+}
+
+int engine_record_link(engine *engine, engine_record *record) {
+    int woke;
+    if (record->owner != NULL) {
+        engine_connection_retain(record->owner);
+    }
     weivel_standard_lock_acquire(engine->queue);
     woke = engine->records == NULL;
     if (engine->records_tail == NULL) {
@@ -303,11 +312,16 @@ int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const 
     }
     engine->records_tail = record;
     engine->record_count++;
-    if (owner != NULL) {
-        owner->records++;
+    if (record->owner != NULL) {
+        record->owner->records++;
     }
     weivel_standard_lock_release(engine->queue);
     return woke;
+}
+
+int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length) {
+    engine_record *record = engine_record_make(owner, bytes, length);
+    return record == NULL ? 0 : engine_record_link(engine, record);
 }
 
 void engine_wake(engine *engine) {
@@ -568,6 +582,7 @@ static engine_outcome engine_records(weivel_standard_wire_engine *handle, weivel
             record->owner->records--;
             drained[drained_count++] = record->owner;
         }
+        weivel_standard_memory_release(record->made);
         weivel_standard_memory_release(record);
         moved++;
     }

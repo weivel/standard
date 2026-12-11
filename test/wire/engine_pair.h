@@ -22,6 +22,9 @@ typedef struct pair_pipe {
     size_t length;
     size_t capacity;
     int closed;
+    /** Called with the bytes before they are written, holding no lock; NULL for none. */
+    void (*on_write)(void *context, const uint8_t *bytes, size_t length);
+    void *on_write_context;
 } pair_pipe;
 
 #define PAIR_MOST_THREADS 512

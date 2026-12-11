@@ -902,6 +902,7 @@ void engine_tables_end(engine_connection *connection) {
         engine_entry_free(entry);
     }
     connection->entry_count = 0;
+    engine_references_detach(connection);
     while (connection->received_handles != NULL) {
         engine_received_handle *received = connection->received_handles;
         connection->received_handles = received->next;
