@@ -35,6 +35,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [layout_memory_test.c](../../../test/layout_memory_test.c) - discovery with each allocation failing in turn
 - [layout_test.c](../../../test/layout_test.c) - discovery: order, failures, duplicates, links and entries
 - [layouts/](layouts/) - the program that prints every struct's layout and the scripts that check it
+- [libffi_test.c](../../../test/libffi_test.c) - libffi built from source: mixed calls, a struct by value and a closure
 - [library_memory_test.c](../../../test/library_memory_test.c) - reading a library declaration with each allocation failing in turn
 - [library_test.c](../../../test/library_test.c) - the library declaration: every accepted shape and every refusal
 - [manifest_memory_test.c](../../../test/manifest_memory_test.c) - reading a manifest with each allocation failing in turn
@@ -54,9 +55,11 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [validate_test.c](../../../test/validate_test.c) - validation: every rule against its cases, and the order and uniqueness of the paths
 - [wire/](wire/) - the contracts and samples the wire's tests share, and the library the kit loads the contracts from
 - [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind of bytes crossing, a contract reaching a context refused, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
-- [wire_kinds_test.c](../../../test/wire_kinds_test.c) - definitions handed in, answered, handed back and described beside a description laid out here, held answers, the description limits, and mutated bytes
+- [wire_driver_test.c](../../../test/wire_driver_test.c) - the driver over real pipes and sockets, past the listener's census
 - [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
+- [wire_engine_test.c](../../../test/wire_engine_test.c) - the engine: calls, callbacks, releases, withdrawals, bounds, backpressure and the end of a connection
 - [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close
+- [wire_kinds_test.c](../../../test/wire_kinds_test.c) - definitions handed in, answered, handed back and described beside a description laid out here, held answers, the description limits, and mutated bytes
 - [wire_lock_test.c](../../../test/wire_lock_test.c) - Linux only: the endpoint lock counts only on the file at its path, and the lock file is unlinked while its lock is held
 - [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec, a described definition crossing included, with each allocation failing in turn
 - [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit

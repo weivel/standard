@@ -18,5 +18,8 @@ The public headers, each one a part of the standard: the declarations, and in th
 - [standard_api.h](../../../../include/weivel/standard_api.h) - the export macro, decided once for static, shared and consuming builds
 - [value.h](../../../../include/weivel/value.h) - the typed value tree a definition hands data in
 - [wire.h](../../../../include/weivel/wire.h) - the wire: the frame, the codec that encodes and decodes one part of a described call, its limits and the handles it maps
+- [wire_driver.h](../../../../include/weivel/wire_driver.h) - the blocking driver of the wire engine for a C host program, so a C program writes no wire code of its own
 - [wire_endpoint.h](../../../../include/weivel/wire_endpoint.h) - the default transport: listening, accepting, connecting, reading and writing frames, and who may connect
+- [wire_engine.h](../../../../include/weivel/wire_engine.h) - the wire engine: everything that defines or decides calls between two host processes, written once for every language
+- [wire_staged.h](../../../../include/weivel/wire_staged.h) - the staged form a binding hands the engine its values in, frozen independently of the wire
 <!-- end generated -->

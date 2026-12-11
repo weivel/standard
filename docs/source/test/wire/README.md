@@ -4,9 +4,11 @@ What the wire's tests share: a contract reaching every kind of bytes the wire ca
 - [darwin_sockets.c](../../../../test/wire/darwin_sockets.c) - Linux only: `recv` and `connect` wrapped to behave as macOS's do, so a lost wakeup or a refused full backlog shows on Linux
 - [endpoints.c](../../../../test/wire/endpoints.c) - fresh endpoints, sessions, listening, and a raw connection that speaks no handshake
 - [endpoints.h](../../../../test/wire/endpoints.h) - the transport tests' shared helpers
+- [engine_pair.c](../../../../test/wire/engine_pair.c) - two engines in one process over an in-memory pair of connections
+- [engine_pair.h](../../../../test/wire/engine_pair.h) - the pair's functions
 - [export.h](../../../../test/wire/export.h) - the export macro of the shared library answering the contracts' descriptions
-- [probe.h](../../../../test/wire/probe.h) - a contract reaching every kind the wire carries
 - [kinds.h](../../../../test/wire/kinds.h) - contracts carrying a definition handed in, one lent for the call alone, one answered, an answer holding one, and a definition described beside its description in either order
+- [probe.h](../../../../test/wire/probe.h) - a contract reaching every kind the wire carries
 - [samples.c](../../../../test/wire/samples.c) - a sample in every member kind, outlines, deep comparisons and handles crossing as their address
 - [samples.h](../../../../test/wire/samples.h) - the shared samples' declarations and the probe's operations by name
 <!-- end generated -->
