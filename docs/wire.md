@@ -219,12 +219,41 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 2, which reshaped the MIRROR record; no binding of version 1 is served.
+surface is version 3: version 2 reshaped the MIRROR record, and version 3 serves the staged calls and their records.
+A binding of version 2 is still served, and is handed none of them: its staged calls answer REFUSED, and a call into
+its HOST provider is refused for it.
 
-What this version does not serve yet: a HOST_NATIVE provider, and the staged calls (`adopt`, `call`, `invoke`,
-`answer`, `release`, `description`), which answer REFUSED; an operation that answers a held answer beside another
-answer reaching a definition is refused when its contract is handed in, since the codec's handles cannot tell which
-of the two a definition belongs to.
+A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
+contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
+place of a presence byte), a handle, definition or description staged as an engine-wide reference, and a held answer's
+id, which the staged form leaves out. Since wire version 3 both forms carry a TEXTS' and a BYTES' presence, so NULL
+and empty differ across as they do in one process, and an empty one arrives as a pointer that is not NULL.
+`weivel_standard_wire_stage` and `weivel_standard_wire_unstage` (`weivel/wire.h`) turn one part's wire bytes into its
+staged bytes and back, through the same walk, so a binding tests its own staged writer against the wire and the kit
+pairs the two forms in its vectors. A reference names what the binding adopted (`adopt`, a handle with its
+token and type, the same reference for the same token while it is held), a handle or a description it was handed (a
+description copied, valid until it is released), or the stand-in of a mirror's capability or a received definition.
+`call` calls a mirror's capability or a received definition with staged inputs and `invoke` a C definition of a
+contract handed in, on the pool; each answers in an ANSWERED record. A HOST provider's calls reach the binding as SERVE
+records with staged inputs, answered with `answer`; HOST_NATIVE's carry the call's arguments in C memory instead, one
+pointer per parameter after the context, as libffi passes them, the binding writing each answer where its pointer points.
+What a HOST_NATIVE provider answered goes back to it in RELEASE records naming the answer's pointer; an adopted handle a
+HOST provider answered stays held until the peer releases it, when a RELEASE record names its token and a LET_GO record
+lets the binding drop it. A call into a HOST provider nested in the call a marked thread waits on is refused at once,
+since only that thread could serve it.
+
+A binding lends a definition of its own by adopting it with its description, offered mask and token: the engine lends
+it under an entry like any C definition, and serves each call into it from across as a SERVE record naming that
+token, as a HOST provider's. Released, its adoption is let go at once and a call into it from then on is refused. An
+ANSWERED record carries a reference for each held answer before the staged answers, which `release` releases across
+through the release the peer expects; `release` of a received definition ends what calls into it answered. `release`
+of a handle never waits for calls into what its call lent, which run in the binding's own language: the SERVE records
+still queued for those definitions are dropped and their calls refused, and a call into them is refused while the
+other side still holds them for that call.
+
+What this version does not serve yet: an operation that answers a held answer beside another answer reaching a
+definition, which is refused when its contract is handed in, since the codec's handles cannot tell which of the two a
+definition belongs to.
 
 `include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
 transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the
@@ -237,7 +266,8 @@ passed its handshake, an accepted one with the export it serves, and forwards ea
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
 is logged and the mirror reported REFUSED, never skipped. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
-feed path, built with `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
+feed path and `test/fuzz/wire_staged_fuzz.c` one for the staged form's decode, both built with
+`-DWEIVEL_STANDARD_FUZZ=ON` under clang.
 
 ## The transport
 

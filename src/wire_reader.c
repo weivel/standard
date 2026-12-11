@@ -1,4 +1,5 @@
 #include "wire_reader.h"
+#include "weivel/wire_staged.h"
 
 #include "wire_bytes.h"
 
@@ -128,10 +129,36 @@ int wire_read_text_bytes(wire_reader *reader, size_t length, const char **text,
     return 1;
 }
 
+/** A staged TEXT, TEXTS or BYTES length or count: answers 0 for the NULL sentinel, so `*present` is 0. */
+int wire_read_staged_count(wire_reader *reader, size_t smallest, int *present, size_t *count,
+                           const weivel_standard_field_path *path) {
+    uint32_t read = 0;
+    *present = 0;
+    *count = 0;
+    if (!wire_read_u32(reader, &read, path)) {
+        return 0;
+    }
+    if (read == WEIVEL_STANDARD_WIRE_STAGED_NULL) {
+        return 1;
+    }
+    if (smallest != 0 && read > (reader->length - reader->position) / smallest) {
+        return weivel_standard_wire_fail(&reader->failure, path, "a count says more than the bytes left hold");
+    }
+    *present = 1;
+    *count = read;
+    return 1;
+}
+
 int wire_read_text(wire_reader *reader, const char **text, const weivel_standard_field_path *path) {
     int present = 0;
     size_t length = 0;
     *text = NULL;
+    if (reader->staged != NULL) {
+        if (!wire_read_staged_count(reader, 1, &present, &length, path)) {
+            return 0;
+        }
+        return !present || (wire_count_nodes(reader, 1, path) && wire_read_text_bytes(reader, length, text, path));
+    }
     if (!wire_read_presence(reader, &present, path)) {
         return 0;
     }

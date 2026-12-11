@@ -22,6 +22,9 @@ typedef struct pair_pipe {
     size_t length;
     size_t capacity;
     int closed;
+    /** Called with the bytes before they are written, holding no lock; NULL for none. */
+    void (*on_write)(void *context, const uint8_t *bytes, size_t length);
+    void *on_write_context;
 } pair_pipe;
 
 #define PAIR_MOST_THREADS 512
@@ -65,6 +68,11 @@ typedef struct pair_side {
     started_thread threads[PAIR_MOST_THREADS];
     size_t thread_count;
     size_t ceiling;
+    /** The engine version the side's binding states at create; 0 for WEIVEL_STANDARD_WIRE_ENGINE_VERSION. */
+    uint32_t version;
+    /** Called on the drain thread for every record after the side acted on it, holding no lock; NULL for none. */
+    void (*on_record)(struct pair_side *side, const uint8_t *record);
+    void *user;
 } pair_side;
 
 typedef struct pair {
@@ -76,6 +84,9 @@ typedef struct pair {
 
 /** Makes both engines; `bounds` NULL for C's defaults. Answers 1, or 0 when they could not be made. */
 int pair_make(pair *made, const weivel_standard_wire_engine_bounds *bounds);
+
+/** As pair_make, each side's binding stating its own engine version. */
+int pair_make_versions(pair *made, uint32_t exporter_version, uint32_t importer_version);
 
 /** As pair_make, each side with bounds of its own. */
 int pair_make_bounded(pair *made, const weivel_standard_wire_engine_bounds *exporter_bounds,

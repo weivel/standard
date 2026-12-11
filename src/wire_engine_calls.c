@@ -54,6 +54,25 @@ static void free_storage_of(const engine_shape *shape, const weivel_standard_des
     }
 }
 
+void engine_free_decoded_answers(const engine_shape *shape, size_t operation, void **answers) {
+    const weivel_standard_described_operation *described = &shape->description->operations[operation];
+    size_t at;
+    for (at = 0; answers != NULL && at + 1 < described->parameter_count; at++) {
+        const weivel_standard_described_parameter *parameter = &described->parameters[at + 1];
+        if (answers[at] == NULL || (parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_ANSWER &&
+                                    parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_REFUSAL)) {
+            continue;
+        }
+        if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_VALUE) {
+            weivel_standard_value_tree *tree = answers[at];
+            weivel_standard_wire_storage_release(tree->storage);
+            tree->storage = NULL;
+        } else {
+            free_storage_of(shape, parameter, answers[at]);
+        }
+    }
+}
+
 /* Waiting. */
 
 static void wake(engine_waiting *waiting, uint32_t status, uint32_t broken) {
@@ -73,6 +92,8 @@ static void await(engine_waiting *waiting) {
     weivel_standard_lock_release(waiting->lock);
 }
 
+static void settle(engine_connection *connection, engine_waiting *waiting, uint32_t status, uint32_t broken);
+
 void engine_fail_waiting(engine_connection *connection) {
     engine_waiting *waiting;
     weivel_standard_lock_acquire(connection->lock);
@@ -81,7 +102,7 @@ void engine_fail_waiting(engine_connection *connection) {
     weivel_standard_lock_release(connection->lock);
     while (waiting != NULL) {
         engine_waiting *next = waiting->next;
-        wake(waiting, WEIVEL_STATUS_REFUSED, 1);
+        settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
         waiting = next;
     }
 }
@@ -198,6 +219,11 @@ static weivel_status decode_answers(engine_connection *connection, engine_waitin
         if (lends_past_the_call(waiting, status)) {
             mark_received_lending(connection, &crossing, waiting);
         }
+        if (waiting->staged) {
+            waiting->storages = storages;
+            engine_crossing_free(&crossing);
+            return status;
+        }
         if (!keep_blocks(waiting->stand_in, storages, count - 1, length, &refused)) {
             status = refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
         }
@@ -223,6 +249,10 @@ static weivel_status decode_refusal(engine_connection *connection, engine_waitin
     status = weivel_standard_wire_decode(waiting->shape->wire, waiting->operation, WEIVEL_STANDARD_WIRE_REFUSAL,
                                          payload, length, waiting->arguments, NULL, &connection->engine->limits,
                                          storages, NULL);
+    if (status == WEIVEL_STATUS_OK && waiting->staged) {
+        waiting->storages = storages;
+        return status;
+    }
     if (status == WEIVEL_STATUS_OK) {
         keep_blocks(waiting->stand_in, storages, count - 1, length, &refused);
     }
@@ -241,7 +271,7 @@ engine_outcome engine_read_answer(engine_connection *connection, const weivel_st
     weivel_status decoded = WEIVEL_STATUS_OK;
     if (waiting == NULL || header->operation != waiting->operation) {
         if (waiting != NULL) {
-            wake(waiting, WEIVEL_STATUS_REFUSED, 1);
+            settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
         }
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
@@ -263,14 +293,14 @@ engine_outcome engine_read_answer(engine_connection *connection, const weivel_st
         }
     }
     if (decoded != WEIVEL_STATUS_OK) {
-        wake(waiting, WEIVEL_STATUS_REFUSED, 1);
+        settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     if (!lends_past_the_call(waiting, status)) {
         engine_end_holdings_of_call(connection, waiting->call | ENGINE_OWN_CALL, waiting->lent, waiting->lent_count,
                                     1);
     }
-    wake(waiting, status, 0);
+    settle(connection, waiting, status, 0);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -383,10 +413,13 @@ static int send_waiting(engine_connection *connection, engine_waiting *waiting, 
     return 1;
 }
 
-static weivel_status call_across(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
-                                 void **arguments) {
+/**
+ * Encodes and sends a call, its waiting linked to the connection before the frame can be answered; answers OK with
+ * `*sent`, or what the caller is answered at once, the refusal then filled in `arguments`.
+ */
+static weivel_status send_across(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                                 void **arguments, engine_run *container, uint64_t cause, engine_waiting **sent) {
     int blocking = engine_is_blocking(stand_in->shape, operation);
-    uint64_t cause = engine_thread_cause() != 0 ? engine_thread_cause() : engine_fresh_cause(connection->engine);
     uint64_t call = 0;
     engine_crossing crossing;
     weivel_standard_wire_handles handles;
@@ -404,7 +437,15 @@ static weivel_status call_across(engine_stand_in *stand_in, engine_connection *c
     status = weivel_standard_wire_encode(stand_in->shape->wire, operation, WEIVEL_STANDARD_WIRE_INPUTS, arguments,
                                          &handles, &connection->engine->limits, &frame, NULL);
     waiting = status == WEIVEL_STATUS_OK ? make_waiting(stand_in, operation, arguments, call, cause, &crossing) : NULL;
+    if (waiting != NULL && container != NULL) {
+        waiting->staged = 1;
+        waiting->record_call = container->id;
+        waiting->container = container;
+        waiting->blocking = (uint32_t)blocking;
+    }
+    *sent = waiting;
     if (waiting == NULL || !send_waiting(connection, waiting, &frame)) {
+        *sent = NULL;
         int bound = crossing.refused_by_bound;
         engine_crossing_undo(&crossing);
         engine_crossing_free(&crossing);
@@ -421,7 +462,60 @@ static weivel_status call_across(engine_stand_in *stand_in, engine_connection *c
                                                                      bound ? BOUND_REFUSAL : ENDED_REFUSAL);
     }
     engine_crossing_free(&crossing);
-    await(waiting);
+    return WEIVEL_STATUS_OK;
+}
+
+/** The cause a call is made under: the calling thread's, or a fresh one. */
+static uint64_t cause_of_call(engine *engine) {
+    return engine_thread_cause() != 0 ? engine_thread_cause() : engine_fresh_cause(engine);
+}
+
+/**
+ * Marks the call a marked thread is about to make and wait on, before its frame can leave, so a SERVE nested in it,
+ * which only that thread could run, is refused rather than queued behind the wait (spec 10.7). Each marked thread
+ * links its own wait.
+ */
+static void mark_loop_waiting(engine *engine, engine_loop_wait *wait) {
+    weivel_standard_lock_acquire(engine->counts);
+    wait->next = engine->loop_waits;
+    engine->loop_waits = wait;
+    weivel_standard_lock_release(engine->counts);
+}
+
+static void unmark_loop_waiting(engine *engine, engine_loop_wait *wait) {
+    engine_loop_wait **link;
+    weivel_standard_lock_acquire(engine->counts);
+    for (link = &engine->loop_waits; *link != NULL; link = &(*link)->next) {
+        if (*link == wait) {
+            *link = wait->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(engine->counts);
+}
+
+static weivel_status call_across(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                                 void **arguments) {
+    int blocking = engine_is_blocking(stand_in->shape, operation);
+    int marked = engine_thread_marked(connection->engine);
+    engine_waiting *waiting = NULL;
+    engine_loop_wait wait;
+    weivel_status status;
+    wait.next = NULL;
+    wait.cause = cause_of_call(connection->engine);
+    if (marked) {
+        mark_loop_waiting(connection->engine, &wait);
+    }
+    status = send_across(stand_in, connection, operation, arguments, NULL, wait.cause, &waiting);
+    if (waiting != NULL) {
+        await(waiting);
+    }
+    if (marked) {
+        unmark_loop_waiting(connection->engine, &wait);
+    }
+    if (waiting == NULL) {
+        return status;
+    }
     status = (weivel_status)waiting->status;
     if (waiting->broken) {
         status = refuse_locally(stand_in, operation, arguments, ENDED_REFUSAL);
@@ -481,13 +575,18 @@ static void await_lent_released(engine_connection *connection, const engine_rece
     weivel_standard_lock_release(connection->lock);
 }
 
-static void release_handle(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
-                           void *handle) {
+/**
+ * Releases a handle received across. A C caller waits for what the handle's call lent (`events.h`'s promise); the
+ * binding never waits on calls running in its own language, so its queued SERVE records for them are refused instead.
+ */
+static int release_handle(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                          void *handle, uint64_t reference) {
     engine_received_handle **link;
     engine_received_handle *received = NULL;
+    int by_binding = reference != 0;
     weivel_standard_lock_acquire(connection->lock);
     for (link = &connection->received_handles; *link != NULL; link = &(*link)->next) {
-        if ((void *)*link == handle) {
+        if (by_binding ? (*link)->reference == reference : (void *)*link == handle) {
             received = *link;
             *link = received->next;
             break;
@@ -495,12 +594,21 @@ static void release_handle(engine_stand_in *stand_in, engine_connection *connect
     }
     weivel_standard_lock_release(connection->lock);
     if (received == NULL) {
-        return;
+        return 0;
     }
-    engine_send_release_of(connection, stand_in, operation, received->id);
-    await_lent_released(connection, received);
+    if (!by_binding) {
+        engine_reference_end(connection->engine, received->reference);
+    }
+    if (by_binding || engine_thread_marked(connection->engine)) {
+        engine_refuse_serves_lent_to(connection, received->lending_call, received->lent, received->lent_count);
+        engine_send_release_of(connection, stand_in, operation, received->id);
+    } else {
+        engine_send_release_of(connection, stand_in, operation, received->id);
+        await_lent_released(connection, received);
+    }
     weivel_standard_memory_release(received->lent);
     weivel_standard_memory_release(received);
+    return 1;
 }
 
 static void release_held(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
@@ -540,7 +648,7 @@ static void release_through(engine_stand_in *stand_in, engine_connection *connec
     }
     if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_HANDLE) {
         if (connection != NULL) {
-            release_handle(stand_in, connection, operation, released);
+            release_handle(stand_in, connection, operation, released, 0);
         }
         return;
     }
@@ -560,4 +668,286 @@ weivel_status engine_stand_in_call(engine_stand_in *stand_in, engine_connection 
         return refuse_locally(stand_in, operation, arguments, ENDED_REFUSAL);
     }
     return call_across(stand_in, connection, operation, arguments);
+}
+
+/* A binding's calls, answered by ANSWERED records. */
+
+static void release_blocks(engine_waiting *waiting) {
+    size_t at;
+    if (waiting->storages == NULL) {
+        return;
+    }
+    for (at = 0; at + 1 < waiting->shape->description->operations[waiting->operation].parameter_count; at++) {
+        weivel_standard_wire_storage_release(waiting->storages[at]);
+    }
+    weivel_standard_memory_release(waiting->storages);
+    waiting->storages = NULL;
+}
+
+/** Stages the part a settled call is answered with after its status; a part that cannot be staged answers MALFORMED. */
+static uint32_t stage_answer(engine *engine, engine_connection *connection, engine_shape *shape, size_t operation,
+                             void *const *arguments, uint32_t status, weivel_standard_wire_buffer *record) {
+    engine_staging staging;
+    weivel_standard_wire_part part;
+    size_t before = record->length;
+    if (status == WEIVEL_STATUS_OK) {
+        part = WEIVEL_STANDARD_WIRE_ANSWERS;
+    } else if (status == WEIVEL_STATUS_REFUSED && engine_takes_refusal(shape, operation)) {
+        part = WEIVEL_STANDARD_WIRE_REFUSAL;
+    } else {
+        return status;
+    }
+    engine_staging_begin(&staging, engine, connection);
+    if (wire_staged_encode(shape->wire, operation, part, arguments, &staging.handles, &staging.staged, &engine->limits,
+                           record, NULL) != WEIVEL_STATUS_OK) {
+        engine_staging_discard(&staging);
+        record->length = before;
+        return WEIVEL_STATUS_MALFORMED;
+    }
+    engine_staging_end(&staging);
+    return status;
+}
+
+size_t engine_held_answer_count(const engine_shape *shape, size_t operation) {
+    const wire_operation *called = &shape->wire->operations[operation];
+    size_t count = 0;
+    size_t at;
+    for (at = 0; at < called->parameter_count; at++) {
+        count += called->parameters[at].holds_definitions != 0;
+    }
+    return count;
+}
+
+/** The held answers' references, then the answers; nothing of either unless the answers stage. */
+static uint32_t stage_answered(engine *engine, engine_connection *connection, engine_shape *shape, size_t operation,
+                               void *const *arguments, const uint64_t *held, uint32_t status,
+                               weivel_standard_wire_buffer *record) {
+    size_t before = record->length;
+    size_t at;
+    uint32_t staged;
+    if (status == WEIVEL_STATUS_OK) {
+        for (at = 0; at < engine_held_answer_count(shape, operation); at++) {
+            engine_put_u64(record, held == NULL ? 0 : held[at]);
+        }
+    }
+    staged = stage_answer(engine, connection, shape, operation, arguments, status, record);
+    if (staged != status && record->bytes != NULL) {
+        record->length = before;
+    }
+    return staged;
+}
+
+uint32_t engine_record_answered(engine *engine, engine_connection *connection, uint64_t call, engine_shape *shape,
+                                size_t operation, void *const *arguments, const uint64_t *held, uint32_t status) {
+    weivel_standard_wire_buffer record;
+    size_t status_at;
+    uint32_t staged = status;
+    engine_record_begin(&record, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED);
+    engine_put_u64(&record, call);
+    status_at = record.length;
+    engine_put_u32(&record, status);
+    if (record.bytes != NULL) {
+        staged = stage_answered(engine, connection, shape, operation, arguments, held, status, &record);
+        if (record.bytes != NULL) {
+            wire_put_u32(record.bytes + status_at, staged);
+        }
+    }
+    engine_record_finish(engine, &record, NULL);
+    return staged;
+}
+
+/**
+ * The references a binding holds the call's held answers under, one per answer that crosses with a held id; NULL when
+ * the operation has none or the call did not answer OK.
+ */
+static uint64_t *hold_staged_answers(engine_connection *connection, engine_waiting *waiting, uint32_t status) {
+    const wire_operation *called = &waiting->shape->wire->operations[waiting->operation];
+    const weivel_standard_described_operation *described =
+        &waiting->shape->description->operations[waiting->operation];
+    size_t count = engine_held_answer_count(waiting->shape, waiting->operation);
+    uint64_t *held;
+    size_t at;
+    size_t made = 0;
+    if (count == 0 || status != WEIVEL_STATUS_OK) {
+        return NULL;
+    }
+    held = weivel_standard_memory_allocate_zeroed(count, sizeof *held);
+    for (at = 0; held != NULL && at < called->parameter_count; at++) {
+        if (called->parameters[at].holds_definitions) {
+            held[made++] = engine_hold_received_answer(
+                connection->engine, connection, waiting->call | ENGINE_OWN_CALL, at, waiting->stand_in->reference,
+                engine_release_named(waiting->shape, described->parameters[at + 1].release));
+        }
+    }
+    return held;
+}
+
+/** Releases the held answers a record that did not reach the binding would have handed it. */
+static void release_unhanded(engine *engine, const uint64_t *held, size_t count) {
+    size_t at;
+    for (at = 0; held != NULL && at < count; at++) {
+        if (held[at] != 0) {
+            engine_reference_release(engine, held[at]);
+        }
+    }
+}
+
+/** A binding's call settled: its ANSWERED record queued and everything it held freed. */
+static void settle_staged(engine_connection *connection, engine_waiting *waiting, uint32_t status, uint32_t broken) {
+    void **arguments = waiting->container->arguments;
+    uint64_t *held;
+    if (broken) {
+        status = refuse_locally(waiting->stand_in, waiting->operation, arguments, ENDED_REFUSAL);
+    } else if (waiting->refusal_missing) {
+        status = refuse_locally(waiting->stand_in, waiting->operation, arguments, REFUSED_ACROSS);
+    }
+    held = broken ? NULL : hold_staged_answers(connection, waiting, status);
+    if (engine_record_answered(connection->engine, connection, waiting->record_call, waiting->shape,
+                               waiting->operation, arguments, held, status) != WEIVEL_STATUS_OK) {
+        release_unhanded(connection->engine, held, engine_held_answer_count(waiting->shape, waiting->operation));
+    }
+    weivel_standard_memory_release(held);
+    release_blocks(waiting);
+    engine_free_decoded_answers(waiting->shape, waiting->operation, waiting->container->answers);
+    engine_run_free(waiting->container);
+    count_call_out(connection, (int)waiting->blocking);
+    free_waiting(waiting);
+}
+
+static void settle(engine_connection *connection, engine_waiting *waiting, uint32_t status, uint32_t broken) {
+    if (waiting->staged) {
+        settle_staged(connection, waiting, status, broken);
+    } else {
+        wake(waiting, status, broken);
+    }
+}
+
+static engine_stand_in *stand_in_of(engine *engine, uint64_t reference) {
+    const void *definition = NULL;
+    engine_stand_in *stand_in = NULL;
+    if (engine_stand_in_call_api((weivel_standard_wire_engine *)(void *)engine, reference, &definition) !=
+            WEIVEL_STANDARD_WIRE_ENGINE_DONE ||
+        !engine_stand_in_owns(engine, definition, &stand_in)) {
+        return NULL;
+    }
+    return stand_in;
+}
+
+void engine_release_received_answer(engine *engine, uint64_t answered_by, size_t release, const void *key) {
+    engine_stand_in *stand_in = stand_in_of(engine, answered_by);
+    engine_connection *connection = stand_in == NULL ? NULL : engine_stand_in_connection(stand_in);
+    if (connection == NULL) {
+        return;
+    }
+    release_held(stand_in, connection, release, (void *)(uintptr_t)key);
+    engine_connection_release(connection);
+}
+
+engine_outcome engine_release_received_definition(engine *engine, uint64_t reference) {
+    engine_stand_in *stand_in = stand_in_of(engine, reference);
+    engine_connection *connection;
+    if (stand_in == NULL || stand_in->backend != BACKEND_DEFINITION) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    connection = engine_stand_in_connection(stand_in);
+    if (connection == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    engine_release_attached(connection, reference);
+    engine_connection_release(connection);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+static int is_release(const engine_shape *shape, uint32_t operation) {
+    return shape->description->operations[operation].returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_NOTHING;
+}
+
+/** Decodes a binding's staged inputs into a run's arguments; answers the outcome a refused decode is. */
+engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel_standard_wire_engine_area *area) {
+    engine_staging staging;
+    weivel_status status;
+    size_t length;
+    if (!engine_area_in_length(area, &length)) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    engine_staging_begin(&staging, engine, NULL);
+    status = wire_staged_decode(run->shape->wire, run->operation, WEIVEL_STANDARD_WIRE_INPUTS, area->in, length,
+                                run->arguments, &staging.handles, &staging.staged,
+                                &engine->limits, run->storages, NULL);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    return status == WEIVEL_STATUS_OK ? WEIVEL_STANDARD_WIRE_ENGINE_DONE : WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+}
+
+engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_area *area, uint64_t target,
+                                  uint32_t operation, uint64_t *call) {
+    engine_stand_in *stand_in = stand_in_of(engine, target);
+    engine_connection *connection;
+    engine_waiting *waiting = NULL;
+    engine_run *container;
+    engine_outcome outcome;
+    weivel_status status;
+    if (stand_in == NULL || operation >= stand_in->shape->operation_count || is_release(stand_in->shape, operation)) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    connection = engine_stand_in_connection(stand_in);
+    if (connection == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    container = engine_run_prepare(engine, stand_in->shape, operation);
+    if (container == NULL) {
+        engine_connection_release(connection);
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    outcome = engine_stage_inputs(engine, container, area);
+    if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        engine_run_free(container);
+        engine_connection_release(connection);
+        return outcome;
+    }
+    *call = container->id;
+    status = send_across(stand_in, connection, operation, container->arguments, container, cause_of_call(engine),
+                         &waiting);
+    if (waiting == NULL) {
+        engine_record_answered(engine, NULL, container->id, stand_in->shape, operation, container->arguments, NULL,
+                               status);
+        engine_run_free(container);
+    }
+    engine_connection_release(connection);
+    return status == WEIVEL_STATUS_OUT_OF_MEMORY ? WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY
+                                                 : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+/** The release operation of a handle of `type`: one input, the handle, and no answer. */
+static size_t release_of_handle(const engine_shape *shape, const char *type) {
+    size_t operation;
+    for (operation = 0; operation < shape->operation_count; operation++) {
+        const weivel_standard_described_operation *described = &shape->description->operations[operation];
+        if (described->returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_NOTHING && described->parameter_count == 2 &&
+            described->parameters[1].kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_HANDLE &&
+            described->parameters[1].type != NULL && strcmp(described->parameters[1].type, type) == 0) {
+            return operation;
+        }
+    }
+    return SIZE_MAX;
+}
+
+engine_outcome engine_release_received_handle(engine *engine, uint64_t target, uint64_t reference, const char *type) {
+    engine_stand_in *stand_in = stand_in_of(engine, target);
+    engine_connection *connection;
+    size_t release;
+    int released;
+    if (stand_in == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    release = release_of_handle(stand_in->shape, type);
+    connection = engine_stand_in_connection(stand_in);
+    if (connection == NULL || release == SIZE_MAX) {
+        engine_connection_release(connection);
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    released = release_handle(stand_in, connection, release, NULL, reference);
+    engine_connection_release(connection);
+    return released ? WEIVEL_STANDARD_WIRE_ENGINE_DONE : WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
 }

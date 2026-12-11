@@ -60,9 +60,10 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_engine_import.c](../../../src/wire_engine_import.c) - the import side: the list read, a mirror stood for each entry, and a mirror forgotten
 - [wire_engine_internal.h](../../../src/wire_engine_internal.h) - what the engine's sources share, and the lock order
 - [wire_engine_records.c](../../../src/wire_engine_records.c) - the records the engine queues for its host, and their drain
+- [wire_engine_references.c](../../../src/wire_engine_references.c) - the references a binding's staged values carry: what it adopted and the handles and descriptions it was handed
 - [wire_engine_serve.c](../../../src/wire_engine_serve.c) - serving the calls that reach this side's providers and definitions
 - [wire_engine_shape.c](../../../src/wire_engine_shape.c) - the shapes of received descriptions, bounded and freed with their last stand-in
-- [wire_engine_staged.c](../../../src/wire_engine_staged.c) - the staged calls, refused in this version
+- [wire_engine_staged.c](../../../src/wire_engine_staged.c) - the staged calls, served to a binding of version 3 and refused to an older one
 - [wire_engine_stand_in.c](../../../src/wire_engine_stand_in.c) - libffi stand-ins: made, called, counted, retired and recycled
 - [wire_engine_tables.c](../../../src/wire_engine_tables.c) - each connection's reference tables and the counts of what crossed
 - [wire_engine_write.c](../../../src/wire_engine_write.c) - writing what is queued, by whoever put the first frame on an empty queue
@@ -71,6 +72,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_offered.c](../../../src/wire_offered.c) - which operations a definition offers, as a crossing marks them
 - [wire_reader.c](../../../src/wire_reader.c) - the decoder's reads of the bytes and takes of its block, shared by the part and the description readers
 - [wire_reader.h](../../../src/wire_reader.h) - the reader's state and its definitions waiting to be resolved
+- [wire_staged_codec.h](../../../src/wire_staged_codec.h) - the staged form read and written by the wire's own walk
+- [wire_staged_transcode.c](../../../src/wire_staged_transcode.c) - one part's staged bytes to and from its wire bytes, through C memory
 - [wire_stream.h](../../../src/wire_stream.h) - the byte stream the transport runs over, its clock and its randomness, one implementation per platform
 - [wire_stream_posix.c](../../../src/wire_stream_posix.c) - the stream on POSIX: a Unix domain socket in a private directory, mode 0600, close-on-exec at birth, its peer's user checked, a dead listener's socket replaced
 - [wire_stream_windows.c](../../../src/wire_stream_windows.c) - the stream on Windows: a local named pipe whose instances are all made at listen and reused, no other process able to make one beside them, overlapped so reads and writes never wait on each other

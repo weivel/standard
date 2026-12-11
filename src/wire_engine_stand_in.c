@@ -128,6 +128,7 @@ static void free_stand_in(engine_stand_in *stand_in) {
     weivel_standard_memory_release(stand_in->contexts);
     weivel_standard_memory_release(stand_in->offered);
     weivel_standard_memory_release(stand_in->definition);
+    weivel_standard_memory_release(stand_in->host);
     while (stand_in->holdings != NULL) {
         engine_holding *holding = stand_in->holdings;
         stand_in->holdings = holding->next;

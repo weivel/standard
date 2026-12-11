@@ -15,9 +15,11 @@
  *   payload, so a frame's header is WEIVEL_STANDARD_WIRE_HEADER_SIZE bytes.
  * - U32 is 4 bytes, U64, I64 and F64 (its IEEE 754 bits) 8, and a SIZE 8, as a `u64`.
  * - A TEXT is one byte, 0 for NULL and 1 for a text, then for a text a `u32` byte length and its bytes, well-formed
- *   UTF-8 holding no NUL. TEXTS is a `u32` count then that many TEXTs. BYTES is a `u32` length then the bytes.
+ *   UTF-8 holding no NUL. TEXTS is one byte, 0 for NULL and 1 for texts, then for texts a `u32` count and that many
+ *   TEXTs. BYTES is one byte, 0 for NULL and 1 for bytes, then for bytes a `u32` length and the bytes. So NULL and
+ *   empty differ as they do in one process: an empty TEXTS or BYTES arrives as a pointer that is not NULL.
  * - A POINTER is one byte, 0 for NULL and 1 for one, then its element. An ARRAY is a `u32` count then its elements.
- *   A NULL TEXTS, BYTES or ARRAY crosses as a count of 0 and arrives as NULL. A SIZE member or parameter another one
+ *   A NULL ARRAY crosses as a count of 0 and arrives as NULL. A SIZE member or parameter another one
  *   names as its `count` does not cross: the count before the elements is it, and the reader writes it there.
  * - A STRUCT is its members in the description's order. A struct's leading `size` (a U32 member named `size` at
  *   offset 0) does not cross, since it is layout: the reader sets its own `sizeof` in a struct it makes and keeps the
@@ -67,7 +69,7 @@
 #include "weivel/standard_api.h"
 
 /** The wire's version. Two processes speaking different versions refuse each other at the first frame. */
-#define WEIVEL_STANDARD_WIRE_VERSION 2u
+#define WEIVEL_STANDARD_WIRE_VERSION 3u
 
 /** The bytes of a frame before its payload: length, kind, call id, operation index and status. */
 #define WEIVEL_STANDARD_WIRE_HEADER_SIZE 24u
@@ -507,5 +509,61 @@ WEIVEL_STANDARD_API weivel_status weivel_standard_wire_fingerprint(
 
 /** Frees one block a decode allocated; a no-op for NULL. */
 WEIVEL_STANDARD_API void weivel_standard_wire_storage_release(void *storage);
+
+/**
+ * How the staged form (`weivel/wire_staged.h`) names what it carries by reference, for weivel_standard_wire_stage and
+ * weivel_standard_wire_unstage. First shape ends at `find_description`.
+ */
+typedef struct weivel_standard_wire_staged_references {
+    uint32_t size;
+    void *context;
+    /**
+     * Maps a HANDLE, a DEFINITION and a DESCRIBED_DEFINITION to and from the `u64` reference it is staged as, as the
+     * wire's handles map ids: a definition is named WEIVEL_STANDARD_WIRE_SENDERS with its reference, and found by its
+     * reference, the offered mask the staged bytes carry handed to `find_definition`. NULL when the part holds none.
+     */
+    const weivel_standard_wire_handles *handles;
+    /** Names the reference a description, never NULL, is staged as; never 0, which is NULL's. */
+    weivel_status (*identify_description)(void *context, const weivel_standard_description *description,
+                                          uint64_t *reference);
+    /** Finds the description a reference, never 0, names; it must outlive the call it is found in. */
+    weivel_status (*find_description)(void *context, uint64_t reference,
+                                      const weivel_standard_description **description);
+} weivel_standard_wire_staged_references;
+
+/**
+ * Stages one part of a call of `operation`: reads `wire`, which it must fill exactly, as weivel_standard_wire_decode
+ * reads it, and appends what it read to `buffer` in the staged form, as the engine hands it to a binding. What a
+ * binding stages can so be checked against the wire bytes another process sends, and back. An answer's held id, which
+ * the staged form leaves out, is read and dropped. The C memory between the two forms is freed before it answers.
+ *
+ * @param wire_handles the handles the wire's ids are found by; NULL when the part holds no HANDLE or definition.
+ * @param staged how references are named; NULL when the part holds no HANDLE, definition or DESCRIPTION.
+ * @param limits NULL for every default, bounding both forms.
+ * @param refusal the caller's empty refusal, or NULL for none; filled on MALFORMED with the path of what could not be
+ * read or staged.
+ * @return OK; MALFORMED for anything weivel_standard_wire_decode or the staged writer refuses, `buffer` left as it was;
+ * OUT_OF_MEMORY.
+ */
+WEIVEL_STANDARD_API weivel_status weivel_standard_wire_stage(
+    const weivel_standard_wire_contract *contract, size_t operation, weivel_standard_wire_part part,
+    const uint8_t *wire, size_t wire_length, const weivel_standard_wire_handles *wire_handles,
+    const weivel_standard_wire_staged_references *staged, const weivel_standard_wire_limits *limits,
+    weivel_standard_wire_buffer *buffer, weivel_standard_refusal *refusal);
+
+/**
+ * Unstages one part of a call of `operation`: reads `staged_bytes`, which it must fill exactly, in the staged form,
+ * checked as the engine checks what a binding staged, and appends it to `buffer` as weivel_standard_wire_encode writes
+ * it. An answer that crosses with a held id is kept under the id `wire_handles` names, as the encode keeps it.
+ *
+ * @param staged how references are found; NULL when the part holds no HANDLE, definition or DESCRIPTION.
+ * @param wire_handles the handles the wire's ids are named by; NULL when the part holds no HANDLE or definition.
+ * @return as weivel_standard_wire_stage.
+ */
+WEIVEL_STANDARD_API weivel_status weivel_standard_wire_unstage(
+    const weivel_standard_wire_contract *contract, size_t operation, weivel_standard_wire_part part,
+    const uint8_t *staged_bytes, size_t staged_length, const weivel_standard_wire_staged_references *staged,
+    const weivel_standard_wire_handles *wire_handles, const weivel_standard_wire_limits *limits,
+    weivel_standard_wire_buffer *buffer, weivel_standard_refusal *refusal);
 
 #endif

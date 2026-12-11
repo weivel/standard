@@ -15,6 +15,7 @@
 
 #include "lock.h"
 #include "wire_contract.h"
+#include "wire_staged_codec.h"
 
 typedef weivel_standard_wire_engine_outcome engine_outcome;
 typedef struct engine engine;
@@ -171,6 +172,8 @@ typedef struct engine_holding {
     uint32_t count;
     /** For a definition lent to this side: the target it was handed to, or 0 when handles of the call keep it. */
     uint64_t attached_to;
+    /** 1 once the binding released the handle of the lending call; calls are refused once every holding is. */
+    uint32_t refused;
 } engine_holding;
 
 /**
@@ -265,6 +268,8 @@ struct engine_stand_in {
     uint64_t token;
     /** For a mirror's stand-in: the mirror. */
     struct engine_mirror *mirror;
+    /** For a definition the binding adopted: the HOST provider its calls are served by, carrying its token. */
+    engine_provider *host;
 };
 
 typedef struct engine_closure_context {
@@ -284,16 +289,21 @@ typedef struct engine_received_handle {
     /** The entries that call lent, which a release waits on until no call into them is in flight either. */
     uint64_t *lent;
     size_t lent_count;
+    /** The binding's reference naming it, guarded by the connection's lock; 0 for none. */
+    uint64_t reference;
 } engine_received_handle;
 
 /** An answer the other side keeps under an id, as this side's consumer holds it. */
 typedef struct engine_received_held {
     struct engine_received_held *next;
     uint64_t id;
+    /** What its release is matched by: the consumer's answer, or a binding's held-answer reference. */
     const void *answer;
     uint64_t target;
     uint64_t call;
     size_t operation;
+    /** The answering operation's parameter it was answered in, the context not counted. */
+    size_t parameter;
     /** The stand-ins its bytes carried, each subtracted once at its release. */
     uint64_t *carried;
     size_t carried_count;
@@ -390,6 +400,8 @@ typedef struct engine_waiting {
     uint32_t staged;
     uint64_t record_call;
     void **storages;
+    /** A binding's call: the run holding the arguments its inputs were decoded into and its answers are read from. */
+    struct engine_run *container;
 } engine_waiting;
 
 /** A call the other side made into this side, in flight until answered. */
@@ -491,6 +503,10 @@ struct engine_connection {
     size_t description_count;
     engine_received_handle *received_handles;
     engine_received_held *received_held;
+    /** Guarded by the references lock: the binding references made for it, its descriptions apart, and their count. */
+    struct engine_reference *owned_references;
+    struct engine_reference *owned_descriptions;
+    uint32_t owned_count;
     /** Runs and releases into what this side handed across, which an end waits out. */
     uint32_t runs_in_flight;
     uint32_t end_finished;
@@ -542,6 +558,12 @@ typedef struct engine_run {
     uint64_t target;
     /** A release: the entry it ends, unlinked when its frame was read. */
     engine_entry *ended;
+    /** A call served HOST: the blocks the staged answers were decoded into. */
+    void **answer_storages;
+    /** A binding's invoke or call, which has no connection: its engine. */
+    struct engine *invoker;
+    /** A call served HOST: 1 once its SERVE record is queued, before which `answer` refuses its id. */
+    uint32_t answerable;
 } engine_run;
 
 /** A queued record. */
@@ -552,7 +574,36 @@ typedef struct engine_record {
     size_t length;
     /** The record's bytes, allocated with it, right after it. */
     uint8_t *bytes;
+    /** The handings staging it made, undone if it is dropped before the binding reads it. */
+    uint64_t *made;
+    size_t made_count;
 } engine_record;
+
+/** A chained hash of references on one key, its bucket count a power of two. */
+typedef struct engine_reference_index {
+    struct engine_reference **buckets;
+    size_t bucket_count;
+    size_t count;
+} engine_reference_index;
+
+/** A marked thread's wait on a call it made, linked for as long as it waits. */
+typedef struct engine_loop_wait {
+    struct engine_loop_wait *next;
+    uint64_t cause;
+} engine_loop_wait;
+
+/** The binding references one connection may hold made for it, and the whole program (spec 10.3). */
+#define ENGINE_REFERENCES_PER_CONNECTION 4096u
+#define ENGINE_REFERENCES_PER_PROGRAM 65536u
+
+/** Where the engine calls `engine_pause_at`: a SERVE's run stored, its record not yet queued. */
+#define ENGINE_PAUSE_SERVE_STORED 1
+
+/**
+ * NULL unless a test sets it: called at each pause point, so a test can act inside a window no frame or record
+ * marks. Set only while no engine runs.
+ */
+extern void (*engine_pause_at)(struct engine *engine, int point);
 
 struct engine {
     weivel_standard_wire_limits limits;
@@ -605,10 +656,68 @@ struct engine {
     weivel_standard_lock *ids;
     uint64_t last_id;
     uint64_t last_cause;
+    /** What the binding adopted and was handed in the staged form, by reference id, and adopted by pointer and token. */
+    weivel_standard_lock *references_lock;
+    engine_reference_index references_by_id;
+    engine_reference_index adopted_by_pointer;
+    engine_reference_index adopted_by_token;
+    /** The bounds on references, ENGINE_REFERENCES_PER_CONNECTION and _PER_PROGRAM unless a test lowers them. */
+    uint32_t references_per_connection;
+    uint32_t references_per_program;
+    /** Guarded by the counts lock: the causes of the calls marked threads wait on, one per waiting thread. */
+    struct engine_loop_wait *loop_waits;
 };
 
 /** The engine the table's calls take: the public handle is the internal struct. */
 #define ENGINE_OF(handle) ((struct engine *)(void *)(handle))
+
+/** The first binding version the staged calls and their records (SERVE, ANSWERED, RELEASE, LET_GO) are served to. */
+#define ENGINE_STAGED_VERSION 3u
+
+/**
+ * Something the binding adopted or was handed in the staged form, under an engine-wide reference: an adopted handle
+ * (its `pointer` the reference itself, so the wire's tables can name it), a handle the other side answered, or a
+ * description, copied so it lives as long as the reference.
+ */
+typedef struct engine_reference {
+    /** The chains of the id index and of the adopted pointer and token indexes. */
+    struct engine_reference *index_next[3];
+    /** The owning connection's list, guarded by the references lock; `owner` is NULL once detached. */
+    struct engine_reference *owned_previous;
+    struct engine_reference *owned_next;
+    engine_connection *owner;
+    uint64_t id;
+    /** An engine_reference_kind. */
+    uint32_t kind;
+    void *pointer;
+    uint64_t token;
+    uint64_t generation;
+    char *handle_type;
+    /** An adopted handle: the times a call answered it across and the peer has not released it yet. */
+    uint32_t crossings;
+    /** A held answer: the stand-in that answered it, and the release operation it is released through. */
+    uint64_t answered_by;
+    size_t release;
+    /** 1 once what it names was freed: a release then answers ENDED and it names no handle. */
+    uint32_t ended;
+    /** A description: the times it was handed and not released. */
+    uint32_t handings;
+} engine_reference;
+
+/** The staged form's handles and references for one part a binding stages or is handed. */
+typedef struct engine_staging {
+    engine *engine;
+    /** The connection whose received handles and descriptions it names; NULL for none. */
+    engine_connection *connection;
+    /** 1 for a binding's answer, which may name only the handles it adopted, never one received across. */
+    uint32_t adopted_handles_only;
+    weivel_standard_wire_handles handles;
+    wire_staged staged;
+    /** The handings this staging made, undone when its record fails or is dropped. */
+    uint64_t *made;
+    size_t made_count;
+    size_t made_capacity;
+} engine_staging;
 
 /* wire_engine.c */
 uint64_t engine_next_id(engine *engine);
@@ -620,6 +729,10 @@ void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t
  * engine_wake once it holds no lock.
  */
 int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length);
+/** A record of `bytes` not yet queued; NULL when out of memory. */
+engine_record *engine_record_make(engine_connection *owner, const uint8_t *bytes, size_t length);
+/** Queues a made record without waking, answering 1 when the caller must wake. */
+int engine_record_link(engine *engine, engine_record *record);
 void engine_wake(engine *engine);
 void engine_resume_if_drained(engine *engine, engine_connection *connection);
 engine_outcome engine_end_connection(engine *engine, engine_connection *connection, uint32_t why,
@@ -754,6 +867,12 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
 engine_outcome engine_read_one_way(engine_connection *connection, const weivel_standard_wire_header *header,
                                    const uint8_t *payload, size_t length, int into_definition);
 void engine_run_free(engine_run *run);
+/**
+ * The binding released a handle `lending_call` answered: every SERVE record still queued for a definition in `lent`
+ * is dropped and its call refused, and calls into them are refused while the other side holds them for that call.
+ */
+void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lending_call, const uint64_t *lent,
+                                  size_t lent_count);
 engine_run *engine_take_run(engine *engine, uint64_t id);
 void engine_submit_run(engine *engine, engine_run *run);
 void engine_resubmit_releases(engine *engine);
@@ -766,6 +885,80 @@ weivel_status engine_stand_in_call(engine_stand_in *stand_in, engine_connection 
 /** Retires a stand-in its last call out found emptied, once no call into it is in flight. */
 void engine_stand_in_retire_idle(engine_connection *connection, engine_stand_in *stand_in);
 void engine_fail_waiting(engine_connection *connection);
+
+/* wire_engine_references.c */
+void engine_staging_begin(engine_staging *staging, engine *engine, engine_connection *connection);
+/** Undoes every handing the staging made, for a part that failed or a record that will not reach the binding. */
+void engine_staging_discard(engine_staging *staging);
+/** The staging's handings, the caller's to keep with its record; the staging is left empty. */
+uint64_t *engine_staging_take(engine_staging *staging, size_t *count);
+/** Ends a staging whose handings reached the binding. */
+void engine_staging_end(engine_staging *staging);
+/** Undoes handings a dropped record kept. */
+void engine_references_undo(engine *engine, const uint64_t *made, size_t count);
+/** Ends the handle reference `id`, what it named being freed. */
+void engine_reference_end(engine *engine, uint64_t id);
+/** Detaches every reference made for a connection whose tables end, ending its handle references. */
+void engine_references_detach(engine_connection *connection);
+/** The references the engine holds for the binding. */
+size_t engine_reference_count(engine *engine);
+/** The references made for `connection`. */
+uint32_t engine_connection_reference_count(engine *engine, engine_connection *connection);
+void engine_references_free(engine *engine);
+/** The token an adopted handle's pointer carries, and whether it is one. */
+int engine_adopted_token(engine *engine, const void *pointer, uint64_t *token);
+/** An adopted handle crossed (+1) or the peer released it (-1); at 0 released, it is let go. */
+void engine_adopted_crossed(engine *engine, const void *pointer, int change);
+engine_outcome engine_reference_release(engine *engine, uint64_t reference);
+engine_outcome engine_reference_description(engine *engine, uint64_t reference,
+                                            const weivel_standard_description **description);
+engine_outcome engine_adopt(engine *engine, const weivel_standard_wire_engine_adoption *adoption, uint64_t *reference,
+                            uint64_t *generation);
+
+/* wire_engine_records.c, a record made in a buffer: begun with its kind, queued with its length filled. */
+void engine_record_begin(weivel_standard_wire_buffer *buffer, uint32_t kind);
+void engine_record_finish(engine *engine, weivel_standard_wire_buffer *buffer, engine_connection *owner);
+
+/* wire_engine_serve.c, the staged calls served by a pool thread or the binding. */
+engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_area *area, uint64_t call,
+                                  uint32_t status);
+engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_area *area, const void *definition,
+                                  const weivel_standard_description *description, uint32_t operation, uint64_t *call);
+/** A run of `shape`'s `operation` with a variable per parameter and an empty place for each answer. */
+engine_run *engine_run_prepare(engine *engine, engine_shape *shape, size_t operation);
+/** The staged bytes the area's `in` holds, into `*length`; 0 when `in_length` passes `in_capacity`. */
+int engine_area_in_length(const weivel_standard_wire_engine_area *area, size_t *length);
+
+/* wire_engine_calls.c */
+engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_area *area, uint64_t target,
+                                  uint32_t operation, uint64_t *call);
+/** Releases across the received handle the binding's reference `reference` names, answered by the object `target`. */
+engine_outcome engine_release_received_handle(engine *engine, uint64_t target, uint64_t reference, const char *type);
+/** Frees the blocks a decode kept in answers' STORAGE members and trees, for answers no consumer will release. */
+void engine_free_decoded_answers(const engine_shape *shape, size_t operation, void **answers);
+/** Decodes a binding's staged inputs into a run's arguments. */
+engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel_standard_wire_engine_area *area);
+/**
+ * Queues the ANSWERED record of a binding's call, its answers or refusal staged from `arguments` naming the handles
+ * `connection` received (NULL for none), after one reference
+ * per held answer the operation may answer (`held`, NULL for none held), and answers the status the record carries.
+ */
+uint32_t engine_record_answered(engine *engine, engine_connection *connection, uint64_t call, engine_shape *shape,
+                                size_t operation, void *const *arguments, const uint64_t *held, uint32_t status);
+/** The answers of `operation` that cross with a held id, as the ANSWERED record carries one reference for each. */
+size_t engine_held_answer_count(const engine_shape *shape, size_t operation);
+/**
+ * Makes the reference a binding holds the answer of `call` in `parameter` under, the received held answer then matched
+ * by it; 0 when none was received, as for an answer that holds no definition, or on OUT_OF_MEMORY.
+ */
+uint64_t engine_hold_received_answer(engine *engine, engine_connection *connection, uint64_t call, size_t parameter,
+                                     uint64_t answered_by, size_t release);
+/** Releases across a held answer a binding's reference names, through the stand-in that answered it. */
+void engine_release_received_answer(engine *engine, uint64_t answered_by, size_t release, const void *key);
+/** Ends what calls into a received definition's stand-in answered, as a C consumer's release of it would. */
+engine_outcome engine_release_received_definition(engine *engine, uint64_t reference);
+engine_outcome engine_stand_in_call_api(weivel_standard_wire_engine *handle, uint64_t reference,
+                                        const void **definition);
 
 /* Thread state. */
 uint64_t engine_thread_cause(void);
