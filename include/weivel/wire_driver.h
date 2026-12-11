@@ -15,10 +15,12 @@
  * engine never reaches the host.
  *
  * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
- * through the engine's table, which a callback may call. A drain-thread or release-thread callback never waits for
- * another record, a call's answer or a plugin's outcome (the engine's rule for a record handler); a `serve` may block,
- * since each has a thread of its own and holds no record behind it, but one blocked on something only a later SERVE
- * can provide waits on the pool's ceiling.
+ * through the engine's table, which a callback may call. A drain-thread or release-thread callback never blocks: it
+ * never waits for another record, a call's answer or a plugin's outcome (the engine's rule for a record handler). The
+ * release thread is marked as the engine's (`mark_thread`), so a handle it releases through a stand-in is released
+ * without waiting for the peer, and a stand-in call it makes anyway is a marked thread's wait (spec 10.7). A `serve`
+ * may block, since each has a thread of its own and holds no record behind it, but one blocked on something only a
+ * later SERVE can provide waits on the pool's ceiling.
  */
 
 #include <stddef.h>
@@ -49,9 +51,15 @@ typedef struct weivel_standard_wire_driver_callbacks {
                    size_t count, const weivel_standard_wire_driver_capability *capabilities);
     /** The export withdrew a mirror, or its connection ended: release the mirror plugin, then `forget`. */
     void (*withdrawn)(void *context, uint64_t mirror);
-    /** A withdrawn provider is idle and every release queued before this has run: deactivate its plugin. */
+    /**
+     * A withdrawn provider is idle and every release queued before this has run: deactivate its plugin, on the release
+     * thread, without blocking.
+     */
     void (*provider_idle)(void *context, uint64_t provider);
-    /** A connection ended, after the releases queued before it; the driver already closed its transport. */
+    /**
+     * A connection ended, after the releases queued before it; the driver already closed its transport. On the release
+     * thread, without blocking.
+     */
     void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
     void (*log)(void *context, uint32_t level, const char *text);
     /** An import's list was read whole, after the `mirror` call of each of its `providers`; 0 for an empty list. */
@@ -71,12 +79,13 @@ typedef struct weivel_standard_wire_driver_callbacks {
                   const uint8_t *inputs, size_t inputs_length);
     /**
      * Run the release `operation` of the provider `token` on what it answered, `released` (HOST's adopted handle's
-     * token, HOST_NATIVE's answer pointer), on the release thread. A release once drained is never dropped.
+     * token, HOST_NATIVE's answer pointer), on the release thread, without blocking. A release once drained is never
+     * dropped.
      */
     void (*release)(void *context, uint64_t token, uint32_t operation, uint64_t released);
     /**
      * Drop the object adopted as `token` when `reference` and `generation` are still its own, on the release thread,
-     * after every release queued before it has returned.
+     * after every release queued before it has returned, without blocking.
      */
     void (*let_go)(void *context, uint64_t token, uint64_t reference, uint64_t generation);
 } weivel_standard_wire_driver_callbacks;
