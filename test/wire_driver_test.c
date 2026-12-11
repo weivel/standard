@@ -44,6 +44,9 @@ typedef struct host {
     /** How many releases reached `release`, and how long `ended` takes. */
     uint64_t releases;
     unsigned ended_milliseconds;
+    /** How long `connected` holds the drain thread, and set once it began doing so. */
+    unsigned connected_milliseconds;
+    uint64_t connecting;
     /** The capability `mirror` accepts; NULL for the probe. */
     const char *capability;
     /** The provider a served host provides. */
@@ -56,10 +59,19 @@ typedef struct host {
     int idle_before_release_done;
 } host;
 
+/** Records an accepted connection; while `connected_milliseconds` is set, holds the drain thread that long first. */
 static void on_connected(void *context, uint64_t connection, uint64_t export_id) {
     host *seen = context;
+    unsigned milliseconds;
     if (export_id == 0) {
         return;
+    }
+    weivel_standard_lock_acquire(seen->lock);
+    milliseconds = seen->connected_milliseconds;
+    seen->connecting = (uint64_t)(milliseconds > 0);
+    weivel_standard_lock_release(seen->lock);
+    if (milliseconds > 0) {
+        sleep_milliseconds(milliseconds);
     }
     weivel_standard_lock_acquire(seen->lock);
     seen->accepted = connection;
@@ -697,22 +709,22 @@ typedef struct served_pair {
     const probe *mirror;
     /** The stand-in for whatever capability the pair serves. */
     const void *definition;
+    char endpoint[512];
 } served_pair;
 
 static int make_served_pair_of(served_pair *made, const char *capability,
                                const weivel_standard_description *description, uint32_t serving,
                                uint32_t thread_ceiling, int serves) {
-    char endpoint[512];
     memset(made, 0, sizeof *made);
     CHECK(make_host_serving(&made->exporter, thread_ceiling, serves));
     CHECK(make_host(&made->importer));
     made->importer.capability = capability;
-    fresh_endpoint(endpoint, sizeof endpoint);
-    provide_served(&made->exporter, capability, description, serving, endpoint);
+    fresh_endpoint(made->endpoint, sizeof made->endpoint);
+    provide_served(&made->exporter, capability, description, serving, made->endpoint);
     CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(made->importer.driver),
                                                       capability, description,
                                                       NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    CHECK(weivel_standard_wire_driver_connect(made->importer.driver, endpoint, TEST_SECRET, 32, &made->connection,
+    CHECK(weivel_standard_wire_driver_connect(made->importer.driver, made->endpoint, TEST_SECRET, 32, &made->connection,
                                               NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_seen(&made->importer, &made->importer.mirror));
     CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(made->importer.driver),
@@ -1018,14 +1030,15 @@ static void check_a_release_runs_while_the_pool_is_full(void) {
 
 /**
  * Destroying an exporter whose importer still holds its cursors runs every release the ending causes before destroy
- * returns, each one of them, rather than dropping those drained once the pool has stopped. One pool thread makes the
- * engine's releases of the held handles run one after another, so most are drained while destroy has moved on.
+ * returns, each one of them, rather than dropping those drained after the pool or the release thread stopped. A second
+ * connection's slow `connected` holds the drain thread, so the releases are drained only once destroy has moved on.
  */
 static void check_destroy_delivers_the_releases_its_ending_causes(void) {
     served_pair made;
     size_t at;
     size_t opened = 0;
-    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 1, 1)) {
+    uint64_t second = 0;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
         for (at = 0; at < HELD_CURSORS; at++) {
             probe_cursor *cursor = NULL;
             opened += made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK &&
@@ -1033,6 +1046,12 @@ static void check_destroy_delivers_the_releases_its_ending_causes(void) {
         }
     }
     CHECK(opened == HELD_CURSORS);
+    weivel_standard_lock_acquire(made.exporter.lock);
+    made.exporter.connected_milliseconds = 500;
+    weivel_standard_lock_release(made.exporter.lock);
+    CHECK(weivel_standard_wire_driver_connect(made.importer.driver, made.endpoint, TEST_SECRET, 32, &second, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&made.exporter, &made.exporter.connecting));
     weivel_standard_wire_driver_destroy(made.exporter.driver);
     made.exporter.driver = NULL;
     CHECK(made.exporter.releases == HELD_CURSORS);
