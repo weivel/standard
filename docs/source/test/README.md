@@ -55,9 +55,9 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [validate_test.c](../../../test/validate_test.c) - validation: every rule against its cases, and the order and uniqueness of the paths
 - [wire/](wire/) - the contracts and samples the wire's tests share, and the library the kit loads the contracts from
 - [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind of bytes crossing, a contract reaching a context refused, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
-- [wire_driver_test.c](../../../test/wire_driver_test.c) - the driver over real pipes and sockets, past the listener's census
+- [wire_driver_test.c](../../../test/wire_driver_test.c) - the driver over real pipes and sockets, past the listener's census, and a mirror's long names handed over whole
 - [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
-- [wire_engine_test.c](../../../test/wire_engine_test.c) - the engine: calls, callbacks, releases, withdrawals, bounds, backpressure and the end of a connection
+- [wire_engine_test.c](../../../test/wire_engine_test.c) - the engine: calls, callbacks, releases, withdrawals, bounds, backpressure, the end of a connection, and lists and updates refused whole
 - [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close
 - [wire_kinds_test.c](../../../test/wire_kinds_test.c) - definitions handed in, answered, handed back and described beside a description laid out here, held answers, the description limits, and mutated bytes
 - [wire_lock_test.c](../../../test/wire_lock_test.c) - Linux only: the endpoint lock counts only on the file at its path, and the lock file is unlinked while its lock is held
