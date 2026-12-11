@@ -1204,7 +1204,40 @@ static void a_known_struct_is_held_to_its_form_enums_and_definitions_included(vo
     an_offer_is_refused(&made, "definition's struct is named like a struct this program knows");
 }
 
+static int handles_named;
+
+static weivel_status count_identify(void *context, const char *type, void *handle, uint64_t *id) {
+    (void)context;
+    (void)type;
+    (void)handle;
+    handles_named++;
+    *id = 7;
+    return WEIVEL_STATUS_OK;
+}
+
+/** A part measured before it is written names each handle once, in the writing walk, as each definition is named. */
+static void a_handle_is_named_once_however_the_part_is_walked(void) {
+    weivel_standard_wire_contract *contract = NULL;
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_wire_handles handles;
+    int subscribed = 1;
+    void *answered = &subscribed;
+    void *arguments[2] = {NULL, &answered};
+    memset(&handles, 0, sizeof handles);
+    handles.size = (uint32_t)sizeof handles;
+    handles.identify = count_identify;
+    handles_named = 0;
+    CHECK(weivel_standard_wire_contract_make(wire_subscriptions_description(), &contract, NULL) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_wire_encode(contract, 0, WEIVEL_STANDARD_WIRE_ANSWERS, arguments, &handles, NULL, &buffer,
+                                      NULL) == WEIVEL_STATUS_OK);
+    CHECK(handles_named == 1);
+    CHECK(buffer.length == 8 && buffer.bytes[0] == 7);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(contract);
+}
+
 int main(void) {
+    a_handle_is_named_once_however_the_part_is_walked();
     a_definition_handed_in_crosses_as_the_senders_id_with_what_it_offers();
     bytes_that_are_no_definition_are_refused();
     a_refused_definition_name_or_find_refuses_the_part();
