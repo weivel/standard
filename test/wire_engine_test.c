@@ -893,6 +893,54 @@ static void check_entries_past_their_bound_refuse_the_call_locally(void) {
     pair_free(&made);
 }
 
+/* A provider holding a listener for as long as the subscription it answered. */
+
+struct subscription {
+    const listener *heard;
+};
+
+static int subscriptions_released;
+
+static weivel_status subscriptions_subscribe(void *context, const listener *heard, subscription **answered) {
+    (void)context;
+    *answered = calloc(1, sizeof **answered);
+    if (*answered == NULL) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
+    }
+    (*answered)->heard = heard;
+    return WEIVEL_STATUS_OK;
+}
+
+static void subscriptions_release(void *context, subscription *answered) {
+    (void)context;
+    sleep_milliseconds(50);
+    free(answered);
+    count_by(&subscriptions_released, 1);
+}
+
+static void check_a_release_returns_once_what_its_call_lent_is_released(void) {
+    pair made;
+    subscriptions provider;
+    listener local = local_listener();
+    uint64_t provider_id = 0;
+    const subscriptions *mirror;
+    subscription *answered = NULL;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = subscriptions_subscribe;
+    provider.release_subscription = subscriptions_release;
+    count_by(&subscriptions_released, -counted(&subscriptions_released));
+    CHECK(stand_pair(&made, "subscriptions", wire_subscriptions_description(), &provider, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->subscribe(mirror->context, &local, &answered) == WEIVEL_STATUS_OK && answered != NULL);
+        mirror->release_subscription(mirror->context, answered);
+        CHECK(counted(&subscriptions_released) == 1);
+    }
+    pair_free(&made);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -917,6 +965,7 @@ int main(void) {
     RUN(check_records_past_their_high_water_pause_and_resume);
     RUN(check_stand_ins_past_their_bound_refuse_the_part);
     RUN(check_entries_past_their_bound_refuse_the_call_locally);
+    RUN(check_a_release_returns_once_what_its_call_lent_is_released);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }

@@ -345,6 +345,7 @@ static void release_held_of(engine_connection *connection, engine_mirror *mirror
             engine_send_release_of(connection, stand_in, engine_release_of_handle_type(stand_in->shape, handle->type),
                                    handle->id);
         }
+        weivel_standard_memory_release(handle->lent);
         weivel_standard_memory_release(handle);
     }
     for (;;) {

@@ -141,12 +141,18 @@ static int keep_blocks(engine_stand_in *stand_in, void **storages, size_t count,
 }
 
 /** The handles an answer made were answered by a call that lent definitions still held for them. */
-static void mark_received_lending(engine_connection *connection, const engine_crossing *crossing, uint64_t call) {
+static void mark_received_lending(engine_connection *connection, const engine_crossing *crossing,
+                                  const engine_waiting *waiting) {
     size_t at;
     weivel_standard_lock_acquire(connection->lock);
     for (at = 0; at < crossing->handle_count; at++) {
         engine_received_handle *received = (engine_received_handle *)(uintptr_t)crossing->handles[at];
-        received->lending_call = call;
+        received->lending_call = waiting->call | ENGINE_OWN_CALL;
+        received->lent = weivel_standard_memory_allocate(waiting->lent_count * sizeof *received->lent);
+        if (received->lent != NULL) {
+            memcpy(received->lent, waiting->lent, waiting->lent_count * sizeof *received->lent);
+            received->lent_count = waiting->lent_count;
+        }
     }
     weivel_standard_lock_release(connection->lock);
 }
@@ -181,7 +187,7 @@ static weivel_status decode_answers(engine_connection *connection, engine_waitin
                                    waiting->stand_in->reference);
         }
         if (lends_past_the_call(waiting, status)) {
-            mark_received_lending(connection, &crossing, waiting->call | ENGINE_OWN_CALL);
+            mark_received_lending(connection, &crossing, waiting);
         }
         if (!keep_blocks(waiting->stand_in, storages, count - 1, &refused)) {
             status = refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
@@ -420,13 +426,23 @@ static weivel_status call_across(engine_stand_in *stand_in, size_t operation, vo
 
 /* Releasing through a stand-in. */
 
-/** 1 while an entry of the connection still holds holdings of `call`: a definition lent by it, not yet released. */
-static int holds_call(engine_connection *connection, uint64_t call) {
-    engine_entry *entry;
-    for (entry = connection->entries; entry != NULL; entry = entry->next) {
+/**
+ * 1 while a definition the handle's call lent is still held for that call, or a call into it is still in flight: the
+ * caller holds the connection's lock.
+ */
+static int lent_still_reaches(engine_connection *connection, const engine_received_handle *received) {
+    size_t at;
+    for (at = 0; at < received->lent_count; at++) {
+        engine_entry *entry = engine_entry_find(connection, received->lent[at]);
         engine_holding *holding;
+        if (entry == NULL) {
+            continue;
+        }
+        if (entry->calls > 0) {
+            return 1;
+        }
         for (holding = entry->holdings; holding != NULL; holding = holding->next) {
-            if (holding->call == call) {
+            if (holding->call == received->lending_call) {
                 return 1;
             }
         }
@@ -435,16 +451,16 @@ static int holds_call(engine_connection *connection, uint64_t call) {
 }
 
 /**
- * Waits until the other side released every definition the handle's call lent, so once a release returns nothing
- * made on behalf of the handle reaches the caller (`events.h`'s promise); from inside a call into one of them it
- * returns at once, since waiting there would wait on itself.
+ * Waits until the other side released every definition the handle's call lent and no call into them is in flight, so
+ * once a release returns nothing made on behalf of the handle reaches the caller (`events.h`'s promise); from inside a
+ * call into one of them it returns at once, since waiting there would wait on itself.
  */
-static void await_lent_released(engine_connection *connection, uint64_t call) {
-    if (call == 0 || engine_thread_cause() != 0) {
+static void await_lent_released(engine_connection *connection, const engine_received_handle *received) {
+    if (received->lending_call == 0 || engine_thread_cause() != 0) {
         return;
     }
     weivel_standard_lock_acquire(connection->lock);
-    while (connection->state != STATE_ENDED && holds_call(connection, call)) {
+    while (connection->state != STATE_ENDED && lent_still_reaches(connection, received)) {
         weivel_standard_lock_wait(connection->lock);
     }
     weivel_standard_lock_release(connection->lock);
@@ -454,7 +470,6 @@ static void release_handle(engine_stand_in *stand_in, size_t operation, void *ha
     engine_connection *connection = stand_in->connection;
     engine_received_handle **link;
     engine_received_handle *received = NULL;
-    uint64_t lending;
     weivel_standard_lock_acquire(connection->lock);
     for (link = &connection->received_handles; *link != NULL; link = &(*link)->next) {
         if ((void *)*link == handle) {
@@ -467,10 +482,10 @@ static void release_handle(engine_stand_in *stand_in, size_t operation, void *ha
     if (received == NULL) {
         return;
     }
-    lending = received->lending_call;
     engine_send_release_of(connection, stand_in, operation, received->id);
+    await_lent_released(connection, received);
+    weivel_standard_memory_release(received->lent);
     weivel_standard_memory_release(received);
-    await_lent_released(connection, lending);
 }
 
 static void release_held(engine_stand_in *stand_in, size_t operation, void *answer) {
