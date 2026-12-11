@@ -266,6 +266,8 @@ struct engine_stand_in {
     uint64_t token;
     /** For a mirror's stand-in: the mirror. */
     struct engine_mirror *mirror;
+    /** For a definition the binding adopted: the HOST provider its calls are served by, carrying its token. */
+    engine_provider *host;
 };
 
 typedef struct engine_closure_context {

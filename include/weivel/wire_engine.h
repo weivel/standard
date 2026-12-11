@@ -242,7 +242,10 @@ typedef struct weivel_standard_wire_engine_adoption {
     /** A weivel_standard_wire_engine_adopted. */
     uint32_t kind;
     uint64_t token;
-    /** A DEFINITION's description, checked, which must outlive the reference. */
+    /**
+     * A DEFINITION's description, checked, which must outlive the reference. The definition is lent like a C one, and
+     * each call into it from across reaches the binding as a SERVE record naming `token`.
+     */
     const weivel_standard_description *description;
     /** A DEFINITION's offered operations, `ceil(n / 8)` bytes; NULL for every one. */
     const uint8_t *offered;

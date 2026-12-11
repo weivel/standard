@@ -237,15 +237,59 @@ void engine_adopted_crossed(engine *engine, const void *pointer, int change) {
     }
 }
 
+static int adopts_a_handle(const weivel_standard_wire_engine_adoption *read) {
+    return read->kind == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE && read->handle_type != NULL &&
+           read->handle_type[0] != 0;
+}
+
+static int adopts_a_definition(const weivel_standard_wire_engine_adoption *read) {
+    return read->kind == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION && read->description != NULL &&
+           weivel_standard_description_check(read->description, NULL) == WEIVEL_STATUS_OK &&
+           (read->offered == NULL || read->offered_length == (read->description->operation_count + 7) / 8);
+}
+
+/** 1 when what the token was adopted as is what it is adopted as again: the same handle type, or a definition. */
+static int adopted_alike(const engine_reference *found, const weivel_standard_wire_engine_adoption *read) {
+    if (found->handle_type == NULL || read->kind != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE) {
+        return found->handle_type == NULL && read->kind == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    }
+    return strcmp(found->handle_type, read->handle_type) == 0;
+}
+
+/**
+ * A definition the binding lends: a stand-in whose calls from across are served as SERVE records naming its token,
+ * through a HOST provider of its own, and whose struct is what the codec lends under an entry like any C definition.
+ */
+static engine_reference *adopt_definition(engine *engine, const weivel_standard_wire_engine_adoption *read) {
+    engine_shape *shape = engine_shape_of(engine, read->description, NULL, 1);
+    engine_stand_in *stand_in = shape == NULL ? NULL : engine_stand_in_make(engine, shape, BACKEND_HOST, read->offered);
+    engine_provider *host;
+    engine_reference *made;
+    if (stand_in == NULL) {
+        return NULL;
+    }
+    host = weivel_standard_memory_allocate_zeroed(1, sizeof *host);
+    made = host == NULL ? NULL : make_reference(engine, REFERENCE_ADOPTED, stand_in->definition, NULL);
+    if (made == NULL) {
+        weivel_standard_memory_release(host);
+        engine_stand_in_let_go(stand_in);
+        return NULL;
+    }
+    host->serving = (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    host->token = read->token;
+    stand_in->host = host;
+    stand_in->token = read->token;
+    stand_in->reference = made->id;
+    return made;
+}
+
 engine_outcome engine_adopt(engine *engine, const weivel_standard_wire_engine_adoption *adoption, uint64_t *reference,
                             uint64_t *generation) {
     weivel_standard_wire_engine_adoption read;
     engine_reference *found;
     weivel_standard_sized_read(&read, sizeof read, adoption);
-    if (read.token == 0 || read.kind != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE || read.handle_type == NULL ||
-        read.handle_type[0] == 0) {
-        return read.kind == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION ? WEIVEL_STANDARD_WIRE_ENGINE_REFUSED
-                                                                                  : WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    if (read.token == 0 || !(adopts_a_handle(&read) || adopts_a_definition(&read))) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     weivel_standard_lock_acquire(engine->references_lock);
     found = adopted_of_token_locked(engine, read.token);
@@ -255,10 +299,10 @@ engine_outcome engine_adopt(engine *engine, const weivel_standard_wire_engine_ad
     }
     weivel_standard_lock_release(engine->references_lock);
     if (found != NULL) {
-        return strcmp(found->handle_type, read.handle_type) == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_DONE
-                                                                  : WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+        return adopted_alike(found, &read) ? WEIVEL_STANDARD_WIRE_ENGINE_DONE : WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    found = make_reference(engine, REFERENCE_ADOPTED, NULL, read.handle_type);
+    found = adopts_a_handle(&read) ? make_reference(engine, REFERENCE_ADOPTED, NULL, read.handle_type)
+                                   : adopt_definition(engine, &read);
     if (found == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
@@ -337,6 +381,10 @@ engine_outcome engine_reference_release(engine *engine, uint64_t id) {
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
     if (held.kind == REFERENCE_ADOPTED) {
+        engine_stand_in *adopted = NULL;
+        if (held.handle_type == NULL && engine_stand_in_owns(engine, held.pointer, &adopted)) {
+            engine_stand_in_let_go(adopted);
+        }
         engine_record_let_go(engine, held.token, held.id, held.generation);
     } else if (held.kind == REFERENCE_HANDLE) {
         engine_release_received_handle(engine, held.pointer, held.handle_type);
