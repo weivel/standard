@@ -169,12 +169,16 @@ engine_outcome engine_handshake_begin(engine_connection *connection) {
 /** The handshake passed: the export lists, the import waits for the list. */
 static void handshake_passed(engine_connection *connection) {
     engine *engine = connection->engine;
+    int64_t now;
+    weivel_standard_lock_acquire(engine->registry);
+    now = engine->now;
+    weivel_standard_lock_release(engine->registry);
     weivel_standard_lock_acquire(connection->lock);
     if (connection->export != NULL) {
         connection->state = STATE_OPEN;
     } else {
         connection->state = STATE_AWAITING_LIST;
-        connection->deadline = engine->now + (int64_t)connection->deadline_milliseconds;
+        connection->deadline = now + (int64_t)connection->deadline_milliseconds;
     }
     weivel_standard_lock_release(connection->lock);
     engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED, connection, connection->id);
