@@ -277,22 +277,52 @@ engine_connection *engine_find_connection(engine *engine, uint64_t id) {
     return connection;
 }
 
+#define DEADLINE_SNAPSHOT 256u
+
+/** The connections, snapshotted under the registry's lock, so each is then read under its own lock alone. */
+static size_t snapshot_connections(engine *engine, engine_connection **connections, size_t capacity) {
+    engine_connection *connection;
+    size_t count = 0;
+    weivel_standard_lock_acquire(engine->registry);
+    for (connection = engine->connections; connection != NULL && count < capacity; connection = connection->next) {
+        connections[count++] = connection;
+    }
+    weivel_standard_lock_release(engine->registry);
+    return count;
+}
+
+/** A connection's handshake or list deadline, 0 for none. */
+static int64_t deadline_of(engine_connection *connection) {
+    int64_t deadline;
+    weivel_standard_lock_acquire(connection->lock);
+    deadline = connection->state != STATE_OPEN && connection->state != STATE_ENDED ? connection->deadline : 0;
+    weivel_standard_lock_release(connection->lock);
+    return deadline;
+}
+
 /** The earliest deadline of a connection's handshake or list, or a withdrawn provider's; 0 for none. */
 static int64_t earliest_deadline(engine *engine) {
+    engine_connection *connections[DEADLINE_SNAPSHOT];
+    size_t count = snapshot_connections(engine, connections, DEADLINE_SNAPSHOT);
     int64_t earliest = 0;
-    engine_connection *connection;
     engine_provider *provider;
-    weivel_standard_lock_acquire(engine->registry);
-    for (connection = engine->connections; connection != NULL; connection = connection->next) {
-        if (connection->state != STATE_OPEN && connection->state != STATE_ENDED &&
-            (earliest == 0 || connection->deadline < earliest)) {
-            earliest = connection->deadline;
+    size_t at;
+    for (at = 0; at < count; at++) {
+        int64_t deadline = deadline_of(connections[at]);
+        if (deadline != 0 && (earliest == 0 || deadline < earliest)) {
+            earliest = deadline;
         }
     }
+    weivel_standard_lock_acquire(engine->registry);
     for (provider = engine->providers; provider != NULL; provider = provider->next) {
-        if (provider->withdrawal_deadline != 0 && provider->listing > 0 &&
-            (earliest == 0 || provider->withdrawal_deadline < earliest)) {
-            earliest = provider->withdrawal_deadline;
+        uint64_t listing;
+        int64_t deadline;
+        weivel_standard_lock_acquire(engine->counts);
+        listing = provider->listing;
+        deadline = provider->withdrawal_deadline;
+        weivel_standard_lock_release(engine->counts);
+        if (deadline != 0 && listing > 0 && (earliest == 0 || deadline < earliest)) {
+            earliest = deadline;
         }
     }
     weivel_standard_lock_release(engine->registry);
@@ -323,27 +353,42 @@ static engine_outcome engine_next_deadline(weivel_standard_wire_engine *handle, 
     return earliest == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
+/** 1 when a withdrawn provider the connection still lists ran past its deadline at `now`. */
+static int holds_a_provider_past_its_deadline(engine_connection *connection, int64_t now) {
+    size_t at;
+    int expired = 0;
+    weivel_standard_lock_acquire(connection->lock);
+    for (at = 0; !expired && connection->state != STATE_ENDED && at < connection->listed_count; at++) {
+        engine_provider *provider = connection->listed[at];
+        int64_t deadline;
+        weivel_standard_lock_acquire(connection->engine->counts);
+        deadline = provider->withdrawal_deadline;
+        weivel_standard_lock_release(connection->engine->counts);
+        expired = connection->listed_withdrawn[at] == 1 && deadline != 0 && deadline <= now;
+    }
+    weivel_standard_lock_release(connection->lock);
+    return expired;
+}
+
 /** The connections whose handshake or list ran out at `now`, and those still holding a provider past its deadline. */
 static size_t collect_expired(engine *engine, int64_t now, uint64_t *ids, size_t capacity) {
-    size_t count = 0;
-    engine_connection *connection;
+    engine_connection *connections[DEADLINE_SNAPSHOT];
+    size_t count;
+    size_t expired = 0;
+    size_t at;
     weivel_standard_lock_acquire(engine->registry);
-    engine->now = now;
-    for (connection = engine->connections; connection != NULL && count < capacity; connection = connection->next) {
-        int expired = connection->state != STATE_OPEN && connection->state != STATE_ENDED &&
-                      connection->deadline <= now;
-        size_t at;
-        for (at = 0; !expired && at < connection->listed_count; at++) {
-            engine_provider *provider = connection->listed[at];
-            expired = provider != NULL && !connection->listed_withdrawn[at] && provider->withdrawal_deadline != 0 &&
-                      provider->withdrawal_deadline <= now && connection->state != STATE_ENDED;
-        }
-        if (expired) {
-            ids[count++] = connection->id;
-        }
+    if (now > engine->now) {
+        engine->now = now;
     }
     weivel_standard_lock_release(engine->registry);
-    return count;
+    count = snapshot_connections(engine, connections, DEADLINE_SNAPSHOT);
+    for (at = 0; at < count && expired < capacity; at++) {
+        int64_t deadline = deadline_of(connections[at]);
+        if ((deadline != 0 && deadline <= now) || holds_a_provider_past_its_deadline(connections[at], now)) {
+            ids[expired++] = connections[at]->id;
+        }
+    }
+    return expired;
 }
 
 static engine_outcome engine_advance(weivel_standard_wire_engine *handle, int64_t now, uint32_t *pending) {

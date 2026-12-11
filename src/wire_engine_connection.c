@@ -382,42 +382,49 @@ static size_t frame_limit(engine_connection *connection) {
                                                     : connection->engine->limits.frame_bytes;
 }
 
-/** Takes the bytes the frame being read still needs; answers how many it took, or SIZE_MAX for a length refused. */
+/** Grows the frame being read to hold `length` bytes; 0 when memory ran out. */
+static int grow_reading(engine_connection *connection, size_t length) {
+    size_t capacity = connection->reading_capacity == 0 ? 64 : connection->reading_capacity;
+    uint8_t *grown;
+    if (length <= connection->reading_capacity) {
+        return 1;
+    }
+    while (capacity < length) {
+        capacity = capacity > SIZE_MAX / 2 ? length : capacity * 2;
+    }
+    grown = weivel_standard_memory_reallocate(connection->reading, capacity);
+    if (grown == NULL) {
+        return 0;
+    }
+    connection->reading = grown;
+    connection->reading_capacity = capacity;
+    return 1;
+}
+
+/**
+ * Takes the bytes the frame being read still needs; answers how many it took, or SIZE_MAX for a length refused. The
+ * frame's memory grows only as its bytes arrive, so a length prefix alone makes the engine allocate nothing.
+ */
 static size_t take_bytes(engine_connection *connection, const uint8_t *bytes, size_t length) {
     size_t wanted;
     size_t taken;
     if (connection->reading_length < 4) {
-        taken = 4 - connection->reading_length < length ? 4 - connection->reading_length : length;
-        if (connection->reading_capacity < 4) {
-            uint8_t *made = weivel_standard_memory_reallocate(connection->reading, 64);
-            if (made == NULL) {
-                return SIZE_MAX;
-            }
-            connection->reading = made;
-            connection->reading_capacity = 64;
-        }
-        memcpy(connection->reading + connection->reading_length, bytes, taken);
-        connection->reading_length += taken;
-        if (connection->reading_length == 4) {
-            size_t total = (size_t)wire_get_u32(connection->reading) + 4;
-            if (total < WEIVEL_STANDARD_WIRE_HEADER_SIZE || total > frame_limit(connection)) {
-                return SIZE_MAX;
-            }
-            if (total > connection->reading_capacity) {
-                uint8_t *grown = weivel_standard_memory_reallocate(connection->reading, total);
-                if (grown == NULL) {
-                    return SIZE_MAX;
-                }
-                connection->reading = grown;
-                connection->reading_capacity = total;
-            }
-        }
-        return taken;
+        wanted = 4 - connection->reading_length;
+    } else {
+        wanted = (size_t)wire_get_u32(connection->reading) + 4 - connection->reading_length;
     }
-    wanted = (size_t)wire_get_u32(connection->reading) + 4 - connection->reading_length;
     taken = wanted < length ? wanted : length;
+    if (!grow_reading(connection, connection->reading_length + taken)) {
+        return SIZE_MAX;
+    }
     memcpy(connection->reading + connection->reading_length, bytes, taken);
     connection->reading_length += taken;
+    if (connection->reading_length == 4) {
+        size_t total = (size_t)wire_get_u32(connection->reading) + 4;
+        if (total < WEIVEL_STANDARD_WIRE_HEADER_SIZE || total > frame_limit(connection)) {
+            return SIZE_MAX;
+        }
+    }
     return taken;
 }
 

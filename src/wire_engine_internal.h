@@ -111,6 +111,7 @@ typedef struct engine_provider {
     uint64_t in_flight;
     /** Connections that listed it and have neither answered its withdrawal nor ended. */
     uint64_t listing;
+    /** Guarded by the counts lock. */
     int64_t withdrawal_deadline;
 } engine_provider;
 
