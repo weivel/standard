@@ -41,8 +41,9 @@ typedef struct host {
     /** What each natively served `open` answers as its cursor, one byte apart, and how many it answered. */
     char cursor[64];
     size_t opened;
-    /** How many releases reached `release`. */
+    /** How many releases reached `release`, and how long `ended` takes. */
     uint64_t releases;
+    unsigned ended_milliseconds;
     /** The capability `mirror` accepts; NULL for the probe. */
     const char *capability;
     /** The provider a served host provides. */
@@ -116,9 +117,16 @@ static void on_idle(void *context, uint64_t provider) {
 
 static void on_ended(void *context, uint64_t connection, uint32_t why, const char *detail) {
     host *seen = context;
+    unsigned milliseconds;
     (void)connection;
     (void)why;
     (void)detail;
+    weivel_standard_lock_acquire(seen->lock);
+    milliseconds = seen->ended_milliseconds;
+    weivel_standard_lock_release(seen->lock);
+    if (milliseconds > 0) {
+        sleep_milliseconds(milliseconds);
+    }
     weivel_standard_lock_acquire(seen->lock);
     seen->ended++;
     weivel_standard_lock_release(seen->lock);
@@ -1010,13 +1018,14 @@ static void check_a_release_runs_while_the_pool_is_full(void) {
 
 /**
  * Destroying an exporter whose importer still holds its cursors runs every release the ending causes before destroy
- * returns, each one of them, rather than dropping those drained once the pool has stopped.
+ * returns, each one of them, rather than dropping those drained once the pool has stopped. One pool thread makes the
+ * engine's releases of the held handles run one after another, so most are drained while destroy has moved on.
  */
 static void check_destroy_delivers_the_releases_its_ending_causes(void) {
     served_pair made;
     size_t at;
     size_t opened = 0;
-    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 1, 1)) {
         for (at = 0; at < HELD_CURSORS; at++) {
             probe_cursor *cursor = NULL;
             opened += made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK &&
