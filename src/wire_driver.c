@@ -171,16 +171,6 @@ static int submit(void *context, uint64_t run, uint32_t blocking) {
 
 /* Connections. */
 
-static driver_connection *connection_of(weivel_standard_wire_driver *driver, uint64_t id) {
-    driver_connection *connection;
-    weivel_standard_lock_acquire(driver->lock);
-    for (connection = driver->connections; connection != NULL && connection->id != id;
-         connection = connection->next) {
-    }
-    weivel_standard_lock_release(driver->lock);
-    return connection;
-}
-
 static size_t take_nothing(void *context, const uint8_t *bytes, size_t length) {
     (void)context;
     (void)bytes;
@@ -445,18 +435,21 @@ static void act_on_log(weivel_standard_wire_driver *driver, const uint8_t *recor
     }
 }
 
+/** Acts on a connection's record under the driver's lock, so a destroy closing the connection meanwhile waits. */
 static void act_on_connection(weivel_standard_wire_driver *driver, uint32_t kind, uint64_t id) {
-    driver_connection *connection = connection_of(driver, id);
-    if (connection == NULL) {
-        return;
+    driver_connection *connection;
+    weivel_standard_lock_acquire(driver->lock);
+    for (connection = driver->connections; connection != NULL && connection->id != id;
+         connection = connection->next) {
     }
-    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING) {
+    if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING) {
         signal_connection(connection, &connection->write_wanted, 1);
-    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME) {
+    } else if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME) {
         signal_connection(connection, &connection->paused, 0);
-    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) {
+    } else if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) {
         weivel_standard_wire_proven(connection->transport);
     }
+    weivel_standard_lock_release(driver->lock);
 }
 
 static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
@@ -718,11 +711,14 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(weivel_stand
     if (driver == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    connection = connection_of(driver, id);
-    if (connection == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    weivel_standard_lock_acquire(driver->lock);
+    for (connection = driver->connections; connection != NULL && connection->id != id;
+         connection = connection->next) {
     }
-    weivel_standard_wire_interrupt(connection->transport);
+    if (connection != NULL) {
+        weivel_standard_wire_interrupt(connection->transport);
+    }
+    weivel_standard_lock_release(driver->lock);
     return driver->api->end(driver->engine, id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
 }
 
