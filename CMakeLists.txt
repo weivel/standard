@@ -28,6 +28,12 @@ if(NOT TARGET weivel_core)
     add_subdirectory(${WEIVEL_CORE_SOURCE_DIR} core EXCLUDE_FROM_ALL)
 endif()
 
+option(WEIVEL_STANDARD_FUZZ "Build the engine's libFuzzer harness, the standard's sources instrumented for it, with clang"
+    OFF)
+if(WEIVEL_STANDARD_FUZZ)
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 include(cmake/libffi.cmake)
 
 set(WEIVEL_STANDARD_SOURCES

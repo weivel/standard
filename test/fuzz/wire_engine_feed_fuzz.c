@@ -13,7 +13,8 @@
  * libFuzzer harness for the engine's feed path: two engines pass a real handshake and list over in-memory buffers,
  * then the fuzzer's bytes are fed to one side as if the other had sent them, the first byte choosing which. Every call
  * a fed frame hands the pool runs once the feed returned, as a pool thread would. Built with WEIVEL_STANDARD_FUZZ.
- * With ENGINE_FUZZ_SEEDS it is instead a program writing a seed corpus of well-formed frames into the directory named.
+ * With ENGINE_FUZZ_FRESH both engines are made and freed for every input, so a leak shows. With ENGINE_FUZZ_SEEDS it
+ * is instead a program writing a seed corpus of well-formed frames into the directory named.
  */
 
 typedef struct buffer {
@@ -330,7 +331,11 @@ static void free_side(side *made) {
 }
 
 /** How many inputs one pair of engines takes before it is made afresh, since each keeps its stand-ins until destroy. */
+#if defined(ENGINE_FUZZ_FRESH)
+#define INPUTS_PER_ENGINE 1
+#else
 #define INPUTS_PER_ENGINE 256
+#endif
 
 static side exporter;
 static side importer;
@@ -371,6 +376,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     drain(&importer);
     end_side(&importer);
     end_side(&exporter);
+#if defined(ENGINE_FUZZ_FRESH)
+    free_side(&importer);
+    free_side(&exporter);
+    inputs_since_made = 0;
+#endif
     return 0;
 }
 
@@ -442,8 +452,9 @@ int main(int argc, char **argv) {
     put_u64(&payload, 1);
     seed(directory, "release-cursor", 1, WEIVEL_STANDARD_WIRE_ONE_WAY, 0, 10, &payload);
     payload.length = 0;
-    put_u64(&payload, 5);
     put_u64(&payload, 1);
+    put_u64(&payload, 1);
+    sink(&payload, (const uint8_t[]){2}, 1);
     put_u32(&payload, 1);
     seed(directory, "release", 1, WEIVEL_STANDARD_WIRE_RELEASE, 0, 0, &payload);
     payload.length = 0;
