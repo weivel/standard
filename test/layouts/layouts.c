@@ -309,6 +309,12 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_handles, hold_answer);
     FIELD(weivel_standard_wire_handles, held_answer);
     SIZE(weivel_standard_wire_handles);
+    FIELD(weivel_standard_wire_staged_references, size);
+    FIELD(weivel_standard_wire_staged_references, context);
+    FIELD(weivel_standard_wire_staged_references, handles);
+    FIELD(weivel_standard_wire_staged_references, identify_description);
+    FIELD(weivel_standard_wire_staged_references, find_description);
+    SIZE(weivel_standard_wire_staged_references);
     FIELD(weivel_standard_wire_session, size);
     FIELD(weivel_standard_wire_session, secret);
     FIELD(weivel_standard_wire_session, secret_length);
