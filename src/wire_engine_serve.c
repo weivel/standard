@@ -810,7 +810,7 @@ static void run_invoke(engine_run *run) {
     engine *engine = run->invoker;
     engine_crossing kept;
     uint32_t answered = (uint32_t)engine_call_definition(run->shape, run->definition, run->operation, run->arguments);
-    engine_record_answered(engine, run->id, run->shape, run->operation, (void *const *)run->arguments, answered);
+    engine_record_answered(engine, run->id, run->shape, run->operation, (void *const *)run->arguments, NULL, answered);
     memset(&kept, 0, sizeof kept);
     release_answers(run, &kept, answered, WEIVEL_STATUS_OK);
     engine_run_free(run);

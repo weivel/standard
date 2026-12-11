@@ -269,6 +269,35 @@ engine_outcome engine_adopt(engine *engine, const weivel_standard_wire_engine_ad
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
+/* Held answers a binding's calls were answered. */
+
+uint64_t engine_hold_received_answer(engine *engine, engine_connection *connection, uint64_t call, size_t parameter,
+                                     uint64_t answered_by, size_t release) {
+    engine_received_held *held;
+    engine_reference *made = make_reference(engine, REFERENCE_HELD_ANSWER, NULL, NULL);
+    if (made == NULL) {
+        return 0;
+    }
+    made->answered_by = answered_by;
+    made->release = release;
+    weivel_standard_lock_acquire(connection->lock);
+    for (held = connection->received_held; held != NULL && !(held->call == call && held->parameter == parameter);
+         held = held->next) {
+    }
+    if (held != NULL) {
+        held->answer = made->pointer;
+    }
+    weivel_standard_lock_release(connection->lock);
+    if (held == NULL) {
+        weivel_standard_lock_acquire(engine->references_lock);
+        unlink_locked(engine, made);
+        weivel_standard_lock_release(engine->references_lock);
+        free_reference(made);
+        return 0;
+    }
+    return made->id;
+}
+
 /* Releasing what the binding holds. */
 
 /** What naming no held reference answers: ENDED for an id this engine gave, MALFORMED otherwise. */
@@ -282,7 +311,8 @@ static engine_outcome not_held(engine *engine, uint64_t id) {
 
 /**
  * Ends the binding's holding: an adopted handle no call answered across is let go at once, one that crossed when the
- * peer releases it; a handle the other side answered is released across; a description is freed.
+ * peer releases it; a handle or a held answer the other side answered is released across; a description is freed; a
+ * received definition ends what calls into it answered.
  */
 engine_outcome engine_reference_release(engine *engine, uint64_t id) {
     engine_reference *reference;
@@ -299,7 +329,9 @@ engine_outcome engine_reference_release(engine *engine, uint64_t id) {
     }
     weivel_standard_lock_release(engine->references_lock);
     if (reference == NULL) {
-        return not_held(engine, id);
+        return engine_release_received_definition(engine, id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE
+                   ? WEIVEL_STANDARD_WIRE_ENGINE_DONE
+                   : not_held(engine, id);
     }
     if (!let_go) {
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -308,6 +340,8 @@ engine_outcome engine_reference_release(engine *engine, uint64_t id) {
         engine_record_let_go(engine, held.token, held.id, held.generation);
     } else if (held.kind == REFERENCE_HANDLE) {
         engine_release_received_handle(engine, held.pointer, held.handle_type);
+    } else if (held.kind == REFERENCE_HELD_ANSWER) {
+        engine_release_received_answer(engine, held.answered_by, held.release, held.pointer);
     }
     free_reference(reference);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
