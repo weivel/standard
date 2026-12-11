@@ -1306,6 +1306,21 @@ engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_ar
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
+engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t call, const char *detail) {
+    engine *engine = ENGINE_OF(handle);
+    engine_run *run = engine == NULL ? NULL : take_run_of(engine, call, 2);
+    engine_connection *connection;
+    if (run == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    connection = run->connection;
+    engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
+    engine_refuse_call(connection, run->shape, run->operation, run->call, detail, WEIVEL_STATUS_REFUSED, 0);
+    engine_count_served_out(connection, (int)run->blocking);
+    finish_run(run);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
 /** The shape of a description handed in as a contract, or nested in one; NULL for any other. */
 static engine_shape *known_shape_of(engine *engine, const weivel_standard_description *description) {
     engine_shape *shape;

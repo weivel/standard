@@ -7,12 +7,14 @@
  * transport (`weivel/wire_endpoint.h`), so a C program writes no wire code of its own. It runs, per connection, a
  * reader that blocks in a read and feeds the engine and a writer an OUTGOING record wakes; per listen, an accepting
  * thread; and one drain thread, one timer thread and the pool every call the engine makes runs on. The host hands
- * it a callback table the drain thread calls for the only records a C host acts on: MIRROR, WITHDRAWN, PROVIDER_IDLE,
- * ENDED and LOG. Every C provider is served by the engine and every C consumer calls the engine's stand-ins.
+ * it a callback table: the drain thread calls it for MIRROR, LISTED, WITHDRAWN, PROVIDER_IDLE, ENDED, LOG and
+ * CONNECTED, and a pool thread for SERVE, RELEASE and LET_GO, the records of a provider the host serves HOST or
+ * HOST_NATIVE (`weivel_standard_wire_engine_serving`). A C provider served by the engine never reaches the host.
  *
  * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
- * through the engine's table, which a callback may call. A callback never waits for another record, a call's answer
- * or a plugin's outcome (the engine's rule for a record handler).
+ * through the engine's table, which a callback may call. A drain-thread callback never waits for another record, a
+ * call's answer or a plugin's outcome (the engine's rule for a record handler); a pool-thread callback may block, since
+ * each has a thread of its own and holds no record behind it.
  */
 
 #include <stddef.h>
@@ -30,7 +32,7 @@ typedef struct weivel_standard_wire_driver_capability {
     const char *capability;
 } weivel_standard_wire_driver_capability;
 
-/** What the drain thread calls. A NULL function ignores its record. First shape ends at `log`. */
+/** What the driver calls per record; a NULL function ignores its record, but for `serve`. First shape ends at `log`. */
 typedef struct weivel_standard_wire_driver_callbacks {
     uint32_t size;
     void *context;
@@ -52,6 +54,21 @@ typedef struct weivel_standard_wire_driver_callbacks {
     void (*listed)(void *context, uint64_t connection, uint32_t providers);
     /** A connection passed its handshake: an accepted one with the export it serves, an import with 0. */
     void (*connected)(void *context, uint64_t connection, uint64_t export_id);
+    /**
+     * A call into a HOST or HOST_NATIVE provider, on a pool thread of its own: make it, then answer `call` once with
+     * the engine's `answer`, on this thread or any other, a connection's end included. `native` is HOST_NATIVE's
+     * arguments, the engine's until that `answer` returns; `inputs` is HOST's staged inputs, the driver's copy until
+     * this returns. With no `serve`, or no thread left under the ceiling, the driver answers REFUSED, naming why.
+     */
+    void (*serve)(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking, void *native,
+                  const uint8_t *inputs, size_t inputs_length);
+    /**
+     * Run the release `operation` of the provider `token` on what it answered, `released` (HOST's adopted handle's
+     * token, HOST_NATIVE's answer pointer), on a pool thread; one the pool cannot take now waits for a thread to free.
+     */
+    void (*release)(void *context, uint64_t token, uint32_t operation, uint64_t released);
+    /** Drop the object adopted as `token` when `reference` and `generation` are still its own, on a pool thread. */
+    void (*let_go)(void *context, uint64_t token, uint64_t reference, uint64_t generation);
 } weivel_standard_wire_driver_callbacks;
 
 /** What create takes. First shape ends at `callbacks`. */
@@ -118,7 +135,8 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
 
 /**
  * Stops listening, ends every connection, waits for every thread and destroys the engine. Every provider must have
- * been withdrawn and every mirror forgotten first; no call may be in flight. A no-op for NULL.
+ * been withdrawn and every mirror forgotten first; no call may be in flight, and no `serve` may still be running or
+ * unanswered. A no-op for NULL.
  */
 WEIVEL_STANDARD_API void weivel_standard_wire_driver_destroy(weivel_standard_wire_driver *driver);
 

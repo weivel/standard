@@ -922,6 +922,11 @@ void engine_record_finish(engine *engine, weivel_standard_wire_buffer *buffer, e
 /* wire_engine_serve.c, the staged calls served by a pool thread or the binding. */
 engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_area *area, uint64_t call,
                                   uint32_t status);
+/**
+ * Answers a SERVE record REFUSED with the engine's own refusal naming `detail`, for a binding that will not make the
+ * call: the standard's driver, which holds no contract's refusal layout. MALFORMED for a call no queued SERVE named.
+ */
+engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t call, const char *detail);
 engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_area *area, const void *definition,
                                   const weivel_standard_description *description, uint32_t operation, uint64_t *call);
 /** A run of `shape`'s `operation` with a variable per parameter and an empty place for each answer. */
