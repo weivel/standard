@@ -179,10 +179,15 @@ static int read_definition(wire_reader *reader, const weivel_standard_descriptio
                            void *description_slot, const weivel_standard_field_path *path) {
     const uint8_t *at = reader->bytes + reader->position;
     const uint8_t *mask = NULL;
-    uint8_t whose = 0;
+    uint8_t whose = WEIVEL_STANDARD_WIRE_SENDERS;
     uint64_t id = 0;
     uint32_t operations = 0;
-    if (!wire_read_u8(reader, &whose, path)) {
+    if (reader->staged != NULL) {
+        if (!wire_read_u64(reader, &id, path)) {
+            return 0;
+        }
+        whose = id == 0 ? WEIVEL_STANDARD_WIRE_NOBODYS : WEIVEL_STANDARD_WIRE_SENDERS;
+    } else if (!wire_read_u8(reader, &whose, path)) {
         return 0;
     }
     if (whose == WEIVEL_STANDARD_WIRE_NOBODYS) {
@@ -195,7 +200,7 @@ static int read_definition(wire_reader *reader, const weivel_standard_descriptio
     if (whose > WEIVEL_STANDARD_WIRE_RECEIVERS) {
         return weivel_standard_wire_fail(&reader->failure, path, "a whose byte is neither 0, 1 nor 2");
     }
-    if (!wire_read_u64(reader, &id, path)) {
+    if (reader->staged == NULL && !wire_read_u64(reader, &id, path)) {
         return 0;
     }
     if (id == 0) {
@@ -220,6 +225,10 @@ static int read_definition(wire_reader *reader, const weivel_standard_descriptio
     reader->deferred[reader->deferred_count].slot = slot;
     reader->deferred[reader->deferred_count].description = description;
     reader->deferred[reader->deferred_count].description_slot = description_slot;
+    reader->deferred[reader->deferred_count].whose = whose;
+    reader->deferred[reader->deferred_count].id = id;
+    reader->deferred[reader->deferred_count].operations = operations;
+    reader->deferred[reader->deferred_count].mask = mask;
     reader->deferred_count++;
     return 1;
 }
@@ -324,7 +333,12 @@ static int read_texts(wire_reader *reader, void *slot, size_t *count, const weiv
     const char **texts;
     void *taken = NULL;
     size_t at;
-    if (!wire_read_count(reader, 1, count, path) || !wire_take_array(reader, *count, sizeof *texts, &taken, path)) {
+    int present = 1;
+    if (reader->staged != NULL ? !wire_read_staged_count(reader, 1, &present, count, path)
+                               : !wire_read_count(reader, 1, count, path)) {
+        return 0;
+    }
+    if (!wire_take_array(reader, *count, sizeof *texts, &taken, path)) {
         return 0;
     }
     texts = taken;
@@ -348,7 +362,10 @@ static int read_texts(wire_reader *reader, void *slot, size_t *count, const weiv
 static int read_raw_bytes(wire_reader *reader, void *slot, size_t *count, const weivel_standard_field_path *path) {
     const uint8_t *at = NULL;
     void *taken = NULL;
-    if (!wire_count_nodes(reader, 1, path) || !wire_read_count(reader, 1, count, path) ||
+    int present = 1;
+    if (!wire_count_nodes(reader, 1, path) ||
+        (reader->staged != NULL ? !wire_read_staged_count(reader, 1, &present, count, path)
+                                : !wire_read_count(reader, 1, count, path)) ||
         !wire_read_bytes(reader, *count, &at, path) || (*count > 0 && !wire_take(reader, *count, &taken, path))) {
         return 0;
     }
@@ -389,6 +406,35 @@ static int read_pointer(wire_reader *reader, const wire_field *field, void *slot
  * Reads one member or input of the field's kind into `slot`, as C holds it, or into nothing while measuring; a
  * counted kind leaves its count in `count`.
  */
+/** A staged DESCRIPTION: the reference of a description the staged form's references find. */
+static int read_staged_description(wire_reader *reader, void *slot, const weivel_standard_field_path *path) {
+    const weivel_standard_description *found = NULL;
+    uint64_t reference = 0;
+    weivel_status status;
+    if (!wire_read_u64(reader, &reference, path)) {
+        return 0;
+    }
+    if (reference != 0) {
+        if (++reader->descriptions > WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART) {
+            return weivel_standard_wire_fail(&reader->failure, path, "the part holds more descriptions than the limit");
+        }
+        reader->holdings++;
+        if (!wire_is_measuring(reader)) {
+            status = reader->staged->find_description(reader->staged->context, reference, &found);
+            if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+                return weivel_standard_wire_fail_memory(&reader->failure);
+            }
+            if (status != WEIVEL_STATUS_OK || found == NULL) {
+                return weivel_standard_wire_fail(&reader->failure, path, "no description is held under its reference");
+            }
+        }
+    }
+    if (slot != NULL) {
+        memcpy(slot, &found, sizeof found);
+    }
+    return 1;
+}
+
 static int read_slot(wire_reader *reader, const wire_field *field, void *slot, size_t *count, uint32_t depth,
                      const weivel_standard_field_path *path) {
     const char *text = NULL;
@@ -425,7 +471,8 @@ static int read_slot(wire_reader *reader, const wire_field *field, void *slot, s
     case WEIVEL_STANDARD_DESCRIBED_DEFINITION:
         return read_definition(reader, field->nested, slot, NULL, path);
     case WEIVEL_STANDARD_DESCRIBED_DESCRIPTION:
-        return weivel_standard_wire_read_description(reader, slot, path);
+        return reader->staged != NULL ? read_staged_description(reader, slot, path)
+                                      : weivel_standard_wire_read_description(reader, slot, path);
     default:
         return wire_count_nodes(reader, 1, path) && read_scalar(reader, field->kind, slot, path);
     }
@@ -513,7 +560,7 @@ static int read_answer_value(wire_reader *reader, const wire_field *field, stage
 static int read_answer(wire_reader *reader, const wire_field *field, staged_parameter *staged, int writes,
                        const weivel_standard_field_path *path) {
     uint64_t held = 0;
-    if (!field->holds_definitions) {
+    if (!field->holds_definitions || reader->staged != NULL) {
         return read_answer_value(reader, field, staged, writes, path);
     }
     reader->holdings = 0;
@@ -781,6 +828,7 @@ static int refuse_definition(wire_reader *reader, const part_call *call, const w
     walk.length = reader->length;
     walk.handles = reader->handles;
     walk.limits = reader->limits;
+    walk.staged = reader->staged;
     walk.locating = (size_t)(deferred->at - reader->bytes);
     measure_part(&walk, call);
     weivel_standard_memory_release(walk.failure.path);
@@ -802,10 +850,10 @@ static const weivel_standard_description *deferred_description(const wire_deferr
 }
 
 /** A definition the sender offers: one offered bit per operation its description lists, every release among them. */
-static int offers_what_it_must(const weivel_standard_description *description, const uint8_t *at) {
+static int offers_what_it_must(const weivel_standard_description *description, const wire_deferred *deferred) {
     weivel_standard_description own;
-    uint32_t operations = wire_get_u32(at + 9);
-    const uint8_t *mask = at + 13;
+    uint32_t operations = deferred->operations;
+    const uint8_t *mask = deferred->mask;
     size_t operation;
     weivel_standard_sized_read(&own, sizeof own, description);
     if (operations != own.operation_count) {
@@ -829,7 +877,7 @@ static int deferred_are_whole(wire_reader *reader, const part_call *call) {
         if (description == NULL) {
             return refuse_definition(reader, call, deferred, "a described definition has no description beside it");
         }
-        if (deferred->at[0] == WEIVEL_STANDARD_WIRE_SENDERS && !offers_what_it_must(description, deferred->at)) {
+        if (deferred->whose == WEIVEL_STANDARD_WIRE_SENDERS && !offers_what_it_must(description, deferred)) {
             return refuse_definition(reader, call, deferred,
                                      "a definition's offered mask does not fit its description, or leaves a release "
                                      "out");
@@ -842,14 +890,13 @@ static int resolve_definition(wire_reader *reader, const part_call *call, finds_
                               const wire_deferred *deferred) {
     const weivel_standard_description *described = deferred_description(deferred);
     const weivel_standard_description *recorded = NULL;
-    uint32_t whose = deferred->at[0];
+    uint32_t whose = deferred->whose;
     int senders = whose == WEIVEL_STANDARD_WIRE_SENDERS;
     const void *definition = NULL;
     int equal = 1;
     weivel_status status =
-        find(reader->handles->context, described, whose, wire_get_u64(deferred->at + 1),
-             senders ? deferred->at + 13 : NULL, senders ? mask_bytes(wire_get_u32(deferred->at + 9)) : 0, &recorded,
-             &definition);
+        find(reader->handles->context, described, whose, deferred->id, senders ? deferred->mask : NULL,
+             senders ? mask_bytes(deferred->operations) : 0, &recorded, &definition);
     if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
         return weivel_standard_wire_fail_memory(&reader->failure);
     }
@@ -946,12 +993,11 @@ static int decode_part(wire_reader *reader, const part_call *call, void **storag
     return 1;
 }
 
-weivel_status weivel_standard_wire_decode(const weivel_standard_wire_contract *contract, size_t operation,
-                                          weivel_standard_wire_part part, const uint8_t *payload,
-                                          size_t payload_length, void *const *arguments,
-                                          const weivel_standard_wire_handles *handles,
-                                          const weivel_standard_wire_limits *limits, void **storages,
-                                          weivel_standard_refusal *refusal) {
+static weivel_status decode(const weivel_standard_wire_contract *contract, size_t operation,
+                            weivel_standard_wire_part part, const uint8_t *payload, size_t payload_length,
+                            void *const *arguments, const weivel_standard_wire_handles *handles,
+                            const wire_staged *staged, const weivel_standard_wire_limits *limits, void **storages,
+                            weivel_standard_refusal *refusal) {
     wire_reader reader;
     part_call call;
     size_t count = 0;
@@ -970,6 +1016,7 @@ weivel_status weivel_standard_wire_decode(const weivel_standard_wire_contract *c
     reader.bytes = payload;
     reader.length = payload_length;
     reader.handles = handles;
+    reader.staged = staged;
     reader.limits = weivel_standard_wire_limits_read(limits);
     reader.locating = SIZE_MAX;
     call.operation = &contract->operations[operation];
@@ -984,6 +1031,27 @@ weivel_status weivel_standard_wire_decode(const weivel_standard_wire_contract *c
     release_deferred(&reader);
     weivel_standard_memory_release(call.staged);
     return status;
+}
+
+weivel_status weivel_standard_wire_decode(const weivel_standard_wire_contract *contract, size_t operation,
+                                          weivel_standard_wire_part part, const uint8_t *payload,
+                                          size_t payload_length, void *const *arguments,
+                                          const weivel_standard_wire_handles *handles,
+                                          const weivel_standard_wire_limits *limits, void **storages,
+                                          weivel_standard_refusal *refusal) {
+    return decode(contract, operation, part, payload, payload_length, arguments, handles, NULL, limits, storages,
+                  refusal);
+}
+
+weivel_status wire_staged_decode(const weivel_standard_wire_contract *contract, size_t operation,
+                                 weivel_standard_wire_part part, const uint8_t *bytes, size_t length,
+                                 void *const *arguments, const weivel_standard_wire_handles *handles,
+                                 const wire_staged *staged, const weivel_standard_wire_limits *limits,
+                                 void **storages, weivel_standard_refusal *refusal) {
+    if (staged == NULL || staged->find_description == NULL) {
+        return weivel_standard_refuse_call(refusal, "no staged references were given", "pass the staged references");
+    }
+    return decode(contract, operation, part, bytes, length, arguments, handles, staged, limits, storages, refusal);
 }
 
 void weivel_standard_wire_storage_release(void *storage) {

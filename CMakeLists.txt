@@ -75,6 +75,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_engine_export.c
     src/wire_engine_import.c
     src/wire_engine_records.c
+    src/wire_engine_references.c
     src/wire_engine_serve.c
     src/wire_engine_shape.c
     src/wire_engine_staged.c

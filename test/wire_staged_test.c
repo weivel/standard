@@ -1,0 +1,577 @@
+#include "check.h"
+#include "test_threads.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "lock.h"
+#include "weivel/wire_engine.h"
+#include "weivel/wire_staged.h"
+#include "wire_bytes.h"
+#include "wire_engine_internal.h"
+#include "wire/engine_pair.h"
+#include "wire/probe.h"
+#include "wire/samples.h"
+
+/* Staged bytes, written the way a binding writes them. */
+
+typedef struct staged_bytes {
+    uint8_t bytes[512];
+    size_t length;
+} staged_bytes;
+
+static void put_u32(staged_bytes *staged, uint32_t value) {
+    wire_put_u32(staged->bytes + staged->length, value);
+    staged->length += 4;
+}
+
+static void put_u64(staged_bytes *staged, uint64_t value) {
+    wire_put_u64(staged->bytes + staged->length, value);
+    staged->length += 8;
+}
+
+static void put_f64(staged_bytes *staged, double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    put_u64(staged, bits);
+}
+
+static void put_text(staged_bytes *staged, const char *text) {
+    if (text == NULL) {
+        put_u32(staged, WEIVEL_STANDARD_WIRE_STAGED_NULL);
+        return;
+    }
+    put_u32(staged, (uint32_t)strlen(text));
+    memcpy(staged->bytes + staged->length, text, strlen(text));
+    staged->length += strlen(text);
+}
+
+static double get_f64(const uint8_t *at) {
+    uint64_t bits = wire_get_u64(at);
+    double value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static staged_bytes scalars_inputs(uint32_t flags, uint64_t big, int64_t delta, double ratio, uint64_t amount) {
+    staged_bytes staged;
+    staged.length = 0;
+    put_u32(&staged, flags);
+    put_u64(&staged, big);
+    put_u64(&staged, (uint64_t)delta);
+    put_f64(&staged, ratio);
+    put_u64(&staged, amount);
+    return staged;
+}
+
+/* The codec, on the probe's contract. */
+
+typedef struct staged_codec {
+    weivel_standard_wire_contract *contract;
+    engine_staging staging;
+    engine *engine;
+} staged_codec;
+
+static int codec_make(staged_codec *codec, weivel_standard_wire_engine **handle,
+                      const weivel_standard_wire_engine_functions *api) {
+    weivel_standard_wire_engine_options options;
+    memset(&options, 0, sizeof options);
+    options.size = (uint32_t)sizeof options;
+    options.version = WEIVEL_STANDARD_WIRE_ENGINE_VERSION;
+    options.submit = (weivel_standard_wire_engine_submit)(void (*)(void))abort;
+    options.seed = 7;
+    if (api->create(&options, handle) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        return 0;
+    }
+    codec->engine = ENGINE_OF(*handle);
+    codec->contract = contract_of(wire_probe_description());
+    engine_staging_begin(&codec->staging, codec->engine);
+    return codec->contract != NULL;
+}
+
+static weivel_status stage(staged_codec *codec, size_t operation, weivel_standard_wire_part part, void *const *arguments,
+                           weivel_standard_wire_buffer *buffer) {
+    memset(buffer, 0, sizeof *buffer);
+    buffer->size = (uint32_t)sizeof *buffer;
+    return wire_staged_encode(codec->contract, operation, part, arguments, &codec->staging.handles,
+                              &codec->staging.staged, NULL, buffer, NULL);
+}
+
+static weivel_status unstage(staged_codec *codec, size_t operation, weivel_standard_wire_part part,
+                             const uint8_t *bytes, size_t length, void *const *arguments, void **storages) {
+    return wire_staged_decode(codec->contract, operation, part, bytes, length, arguments, &codec->staging.handles,
+                              &codec->staging.staged, NULL, storages, NULL);
+}
+
+static void release_storages(void **storages, size_t count) {
+    size_t at;
+    for (at = 0; at < count; at++) {
+        weivel_standard_wire_storage_release(storages[at]);
+    }
+}
+
+static void check_scalars_stage_as_the_form_says(void) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *handle = NULL;
+    staged_codec codec;
+    uint32_t flags = 0x0F;
+    uint64_t big = 21;
+    int64_t delta = -5;
+    double ratio = 3.5;
+    size_t amount = 9;
+    void *arguments[10] = {&flags, &big, &delta, &ratio, &amount, NULL, NULL, NULL, NULL, NULL};
+    staged_bytes expected = scalars_inputs(0x0F, 21, -5, 3.5, 9);
+    weivel_standard_wire_buffer buffer;
+    uint32_t read_flags = 0;
+    uint64_t read_big = 0;
+    int64_t read_delta = 0;
+    double read_ratio = 0;
+    size_t read_amount = 0;
+    void *read[10] = {&read_flags, &read_big, &read_delta, &read_ratio, &read_amount, NULL, NULL, NULL, NULL, NULL};
+    void *storages[10];
+    CHECK(codec_make(&codec, &handle, api));
+    CHECK(stage(&codec, PROBE_SCALARS, WEIVEL_STANDARD_WIRE_INPUTS, arguments, &buffer) == WEIVEL_STATUS_OK);
+    CHECK(buffer.length == expected.length && memcmp(buffer.bytes, expected.bytes, expected.length) == 0);
+    CHECK(unstage(&codec, PROBE_SCALARS, WEIVEL_STANDARD_WIRE_INPUTS, expected.bytes, expected.length, read,
+                  storages) == WEIVEL_STATUS_OK);
+    CHECK(read_flags == 0x0F && read_big == 21 && read_delta == -5 && read_ratio == 3.5 && read_amount == 9);
+    release_storages(storages, 10);
+    CHECK(unstage(&codec, PROBE_SCALARS, WEIVEL_STANDARD_WIRE_INPUTS, expected.bytes, expected.length - 1, read,
+                  storages) == WEIVEL_STATUS_MALFORMED);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(codec.contract);
+    api->destroy(handle);
+}
+
+static void check_texts_stage_null_apart_from_empty(void) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *handle = NULL;
+    staged_codec codec;
+    const char *key = NULL;
+    const char *keys[2] = {"first", ""};
+    const char *const *key_list = keys;
+    size_t key_count = 2;
+    const uint8_t *bytes = NULL;
+    size_t length = 0;
+    void *arguments[7] = {&key, &key_list, &key_count, &bytes, &length, NULL, NULL};
+    staged_bytes expected;
+    weivel_standard_wire_buffer buffer;
+    const char *read_key = "unset";
+    const char *const *read_keys = NULL;
+    size_t read_count = 0;
+    const uint8_t *read_bytes = (const uint8_t *)"unset";
+    size_t read_length = 7;
+    void *read[7] = {&read_key, &read_keys, &read_count, &read_bytes, &read_length, NULL, NULL};
+    void *storages[7];
+    expected.length = 0;
+    put_text(&expected, NULL);
+    put_u32(&expected, 2);
+    put_text(&expected, "first");
+    put_text(&expected, "");
+    put_u32(&expected, WEIVEL_STANDARD_WIRE_STAGED_NULL);
+    CHECK(codec_make(&codec, &handle, api));
+    CHECK(stage(&codec, PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, arguments, &buffer) == WEIVEL_STATUS_OK);
+    CHECK(buffer.length == expected.length && memcmp(buffer.bytes, expected.bytes, expected.length) == 0);
+    CHECK(unstage(&codec, PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, expected.bytes, expected.length, read, storages) ==
+          WEIVEL_STATUS_OK);
+    CHECK(read_key == NULL && read_count == 2 && strcmp(read_keys[0], "first") == 0 && read_keys[1][0] == 0);
+    CHECK(read_bytes == NULL && read_length == 0);
+    release_storages(storages, 7);
+    expected.bytes[4 + 4 + 4] = 0xC0;
+    CHECK(unstage(&codec, PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, expected.bytes, expected.length, read, storages) ==
+          WEIVEL_STATUS_MALFORMED);
+    wire_put_u32(expected.bytes + 4, 1000);
+    CHECK(unstage(&codec, PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, expected.bytes, expected.length, read, storages) ==
+          WEIVEL_STATUS_MALFORMED);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(codec.contract);
+    api->destroy(handle);
+}
+
+static void check_a_whole_sample_round_trips(void) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *handle = NULL;
+    staged_codec codec;
+    probe_sample samples[2];
+    size_t at;
+    CHECK(codec_make(&codec, &handle, api));
+    samples[0] = full_sample();
+    samples[1] = empty_sample();
+    for (at = 0; at < 2; at++) {
+        const probe_sample *sample = &samples[at];
+        probe_sample read;
+        void *arguments[3] = {&sample, NULL, NULL};
+        const probe_sample *read_pointer = &read;
+        void *read_arguments[3] = {&read_pointer, NULL, NULL};
+        void *storages[3];
+        weivel_standard_wire_buffer buffer;
+        memset(&read, 0, sizeof read);
+        read.size = (uint32_t)sizeof read;
+        CHECK(stage(&codec, PROBE_REFLECT, WEIVEL_STANDARD_WIRE_INPUTS, arguments, &buffer) == WEIVEL_STATUS_OK);
+        CHECK(unstage(&codec, PROBE_REFLECT, WEIVEL_STANDARD_WIRE_INPUTS, buffer.bytes, buffer.length,
+                      read_arguments, storages) == WEIVEL_STATUS_OK);
+        CHECK(samples_equal(sample, read_pointer));
+        release_storages(storages, 3);
+        weivel_standard_wire_buffer_release(&buffer);
+    }
+    weivel_standard_wire_contract_release(codec.contract);
+    api->destroy(handle);
+}
+
+/* HOST and HOST_NATIVE serving, over an engine pair. */
+
+/** What the exporter's binding saw and answers with, guarded by the side's lock where the drain writes it. */
+typedef struct host_binding {
+    uint32_t serving;
+    uint64_t adopted_reference;
+    uint64_t adopted_generation;
+    uint64_t stepped_cursor;
+    uint64_t released_token;
+    uint32_t released_operation;
+    uint64_t let_go_token;
+    uint64_t let_go_reference;
+    uint8_t answered[512];
+    size_t answered_length;
+} host_binding;
+
+#define HOST_TOKEN 77u
+#define CURSOR_TOKEN 900u
+#define SERVE_INPUTS 40u
+
+static void answer_staged(pair_side *side, uint64_t call, uint32_t status, const staged_bytes *staged) {
+    weivel_standard_wire_engine_area area;
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = staged->bytes;
+    area.in_capacity = staged->length;
+    CHECK(side->api->answer(side->engine, &area, call, status) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static void serve_scalars_staged(pair_side *side, uint64_t call, const uint8_t *inputs) {
+    staged_bytes answers;
+    answers.length = 0;
+    put_u32(&answers, ~wire_get_u32(inputs));
+    put_u64(&answers, wire_get_u64(inputs + 4) * 2);
+    put_u64(&answers, (uint64_t)(-(int64_t)wire_get_u64(inputs + 12)));
+    put_f64(&answers, get_f64(inputs + 20) / 2);
+    put_u64(&answers, wire_get_u64(inputs + 28) + 1);
+    answer_staged(side, call, WEIVEL_STATUS_OK, &answers);
+}
+
+static void serve_scalars_natively(pair_side *side, uint64_t call, void **arguments) {
+    void *at;
+    memcpy(&at, arguments[5], sizeof at);
+    *(uint32_t *)at = ~*(const uint32_t *)arguments[0];
+    memcpy(&at, arguments[6], sizeof at);
+    *(uint64_t *)at = *(const uint64_t *)arguments[1] * 2;
+    memcpy(&at, arguments[7], sizeof at);
+    *(int64_t *)at = -*(const int64_t *)arguments[2];
+    memcpy(&at, arguments[8], sizeof at);
+    *(double *)at = *(const double *)arguments[3] / 2;
+    memcpy(&at, arguments[9], sizeof at);
+    *(size_t *)at = *(const size_t *)arguments[4] + 1;
+    CHECK(side->api->answer(side->engine, NULL, call, WEIVEL_STATUS_OK) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static void serve_open(pair_side *side, host_binding *binding, uint64_t call) {
+    weivel_standard_wire_engine_adoption adoption;
+    staged_bytes answers;
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE;
+    adoption.token = CURSOR_TOKEN;
+    adoption.handle_type = "probe_cursor";
+    CHECK(side->api->adopt(side->engine, &adoption, &binding->adopted_reference, &binding->adopted_generation) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    answers.length = 0;
+    put_u64(&answers, binding->adopted_reference);
+    answer_staged(side, call, WEIVEL_STATUS_OK, &answers);
+}
+
+static void serve_step(pair_side *side, host_binding *binding, uint64_t call, const uint8_t *inputs) {
+    staged_bytes answers;
+    uint32_t count = wire_get_u32(inputs + 8);
+    const uint8_t *point = inputs + 12;
+    double position = 0;
+    uint32_t at;
+    binding->stepped_cursor = wire_get_u64(inputs);
+    for (at = 0; at < count; at++) {
+        point += 4 + wire_get_u32(point);
+        position += get_f64(point + 8);
+        point += 16;
+    }
+    answers.length = 0;
+    put_f64(&answers, position);
+    answer_staged(side, call, WEIVEL_STATUS_OK, &answers);
+}
+
+static void act_as_host(pair_side *side, const uint8_t *record) {
+    host_binding *binding = side->user;
+    uint32_t kind = wire_get_u32(record);
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        uint64_t call = wire_get_u64(record + 8);
+        uint32_t operation = wire_get_u32(record + 24);
+        uint64_t native = wire_get_u64(record + 32);
+        CHECK(wire_get_u64(record + 16) == HOST_TOKEN);
+        CHECK((native != 0) == (binding->serving == WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE));
+        if (operation == PROBE_SCALARS && native != 0) {
+            serve_scalars_natively(side, call, (void **)(uintptr_t)native);
+        } else if (operation == PROBE_SCALARS) {
+            serve_scalars_staged(side, call, record + SERVE_INPUTS);
+        } else if (operation == PROBE_OPEN) {
+            serve_open(side, binding, call);
+        } else if (operation == PROBE_STEP) {
+            serve_step(side, binding, call, record + SERVE_INPUTS);
+        }
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE) {
+        weivel_standard_lock_acquire(side->lock);
+        binding->released_operation = wire_get_u32(record + 16);
+        binding->released_token = wire_get_u64(record + 20);
+        weivel_standard_lock_release(side->lock);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO) {
+        weivel_standard_lock_acquire(side->lock);
+        binding->let_go_token = wire_get_u64(record + 8);
+        binding->let_go_reference = wire_get_u64(record + 16);
+        weivel_standard_lock_release(side->lock);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED) {
+        size_t length = wire_get_u32(record + 4);
+        weivel_standard_lock_acquire(side->lock);
+        if (length <= sizeof binding->answered) {
+            memcpy(binding->answered, record, length);
+            binding->answered_length = length;
+        }
+        weivel_standard_lock_release(side->lock);
+    }
+}
+
+/** Stands the probe as one provider of the exporter, served `serving`; the importer holds its contract too. */
+static int stand_served(pair *made, uint32_t serving, const void *definition) {
+    const char *capabilities[1] = {"probe"};
+    const void *definitions[1];
+    weivel_standard_host_export planned;
+    weivel_standard_wire_engine_provider provider;
+    uint64_t id = 0;
+    definitions[0] = definition;
+    made->importer.forgets = 1;
+    CHECK(made->exporter.api->contract(made->exporter.engine, "probe", wire_probe_description(), NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(made->importer.api->contract(made->importer.engine, "probe", wire_probe_description(), NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capabilities;
+    planned.capability_count = 1;
+    CHECK(made->exporter.api->export_capabilities(made->exporter.engine, &planned, &made->exporter.export_id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.import_name = "fixture";
+    provider.identity = "fixture.identity";
+    provider.serving = serving;
+    provider.token = HOST_TOKEN;
+    provider.capabilities = capabilities;
+    provider.definitions = definitions;
+    provider.capability_count = 1;
+    CHECK(made->exporter.api->provide(made->exporter.engine, made->exporter.export_id, &provider, &id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    return pair_open(made, PAIR_SECRET, PAIR_SECRET) &&
+           pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1);
+}
+
+static const probe *mirror_of(pair *made) {
+    const void *definition = NULL;
+    made->importer.api->stand_in(made->importer.engine, made->importer.mirrors[0], &definition);
+    return definition;
+}
+
+static void check_scalars_cross(const probe *mirror) {
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    CHECK(mirror->scalars(mirror->context, 0x0F, 21, -5, 3.5, 9, &inverted, &doubled, &negated, &half, &grown) ==
+          WEIVEL_STATUS_OK);
+    CHECK(inverted == ~0x0Fu && doubled == 42 && negated == 5 && half == 1.75 && grown == 10);
+}
+
+static void check_a_host_provider_answers_staged(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    probe_cursor *cursor = NULL;
+    probe_point points[2] = {{"a", 1, 0.25}, {"b", 2, 0.5}};
+    double position = 0;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        check_scalars_cross(mirror);
+        CHECK(mirror->open(mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        CHECK(mirror->step(mirror->context, cursor, points, 2, &position) == WEIVEL_STATUS_OK && position == 0.75);
+        CHECK(binding.stepped_cursor == binding.adopted_reference && binding.adopted_reference != 0);
+        mirror->release_cursor(mirror->context, cursor);
+        CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
+        weivel_standard_lock_acquire(made.exporter.lock);
+        CHECK(binding.released_token == CURSOR_TOKEN && binding.released_operation == PROBE_RELEASE_CURSOR);
+        CHECK(binding.let_go_token == CURSOR_TOKEN && binding.let_go_reference == binding.adopted_reference);
+        weivel_standard_lock_release(made.exporter.lock);
+    }
+    pair_free(&made);
+}
+
+static void check_a_native_provider_answers_in_c_memory(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        check_scalars_cross(mirror);
+        CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 1);
+    }
+    pair_free(&made);
+}
+
+/* A binding's own calls. */
+
+static weivel_status scalars_in_c(void *context, uint32_t flags, uint64_t big, int64_t delta, double ratio,
+                                  size_t amount, uint32_t *inverted, uint64_t *doubled, int64_t *negated,
+                                  double *half, size_t *grown) {
+    (void)context;
+    *inverted = ~flags;
+    *doubled = big * 2;
+    *negated = -delta;
+    *half = ratio / 2;
+    *grown = amount + 1;
+    return WEIVEL_STATUS_OK;
+}
+
+static void release_in_c(void *context, void *answer) {
+    (void)context;
+    (void)answer;
+}
+
+static probe c_probe(void) {
+    probe made;
+    memset(&made, 0, sizeof made);
+    made.size = (uint32_t)sizeof made;
+    made.scalars = scalars_in_c;
+    made.release_reflection = (void (*)(void *, probe_reflection *))release_in_c;
+    made.release_tree = (void (*)(void *, weivel_standard_value_tree *))release_in_c;
+    made.release_outline = (void (*)(void *, probe_outline *))release_in_c;
+    made.release_cursor = (void (*)(void *, probe_cursor *))release_in_c;
+    made.release_refusal = (void (*)(void *, weivel_standard_service_refusal *))release_in_c;
+    return made;
+}
+
+/** The scalars' ANSWERED record of `call`, staged as the form says. */
+static void check_scalars_answered(const host_binding *binding, uint64_t call) {
+    const uint8_t *record = binding->answered;
+    CHECK(binding->answered_length == 8 + 12 + 36);
+    CHECK(wire_get_u64(record + 8) == call && wire_get_u32(record + 16) == WEIVEL_STATUS_OK);
+    CHECK(wire_get_u32(record + 20) == ~0x0Fu && wire_get_u64(record + 24) == 42);
+    CHECK((int64_t)wire_get_u64(record + 32) == 5 && get_f64(record + 40) == 1.75 && wire_get_u64(record + 48) == 10);
+}
+
+static weivel_standard_wire_engine_area area_of(staged_bytes *staged) {
+    weivel_standard_wire_engine_area area;
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = staged->bytes;
+    area.in_capacity = staged->length;
+    return area;
+}
+
+static void check_a_binding_calls_a_mirror_and_invokes_c(void) {
+    pair made;
+    host_binding binding;
+    probe provider = c_probe();
+    staged_bytes inputs = scalars_inputs(0x0F, 21, -5, 3.5, 9);
+    weivel_standard_wire_engine_area area = area_of(&inputs);
+    uint64_t call = 0;
+    memset(&binding, 0, sizeof binding);
+    CHECK(pair_make(&made, NULL));
+    made.importer.user = &binding;
+    made.importer.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &provider));
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
+    weivel_standard_lock_acquire(made.importer.lock);
+    check_scalars_answered(&binding, call);
+    weivel_standard_lock_release(made.importer.lock);
+    CHECK(made.importer.api->invoke(made.importer.engine, &area, &provider, wire_probe_description(), PROBE_SCALARS,
+                                    &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 2));
+    weivel_standard_lock_acquire(made.importer.lock);
+    check_scalars_answered(&binding, call);
+    weivel_standard_lock_release(made.importer.lock);
+    inputs.length--;
+    area = area_of(&inputs);
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_RELEASE_CURSOR,
+                                  &call) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
+    pair_free(&made);
+}
+
+static void check_a_version_2_binding_is_handed_no_staged_record(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    staged_bytes inputs = scalars_inputs(0x0F, 21, -5, 3.5, 9);
+    weivel_standard_wire_engine_area area = area_of(&inputs);
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    uint64_t call = 0;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make_versions(&made, 2, 2));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->scalars(mirror->context, 0x0F, 21, -5, 3.5, 9, &inverted, &doubled, &negated, &half, &grown) ==
+              WEIVEL_STATUS_REFUSED);
+    }
+    CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+    pair_free(&made);
+}
+
+/** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
+#define RUN(test)                \
+    do {                         \
+        printf("%s\n", #test);   \
+        fflush(stdout);          \
+        test();                  \
+    } while (0)
+
+int main(void) {
+    RUN(check_scalars_stage_as_the_form_says);
+    RUN(check_texts_stage_null_apart_from_empty);
+    RUN(check_a_whole_sample_round_trips);
+    RUN(check_a_host_provider_answers_staged);
+    RUN(check_a_native_provider_answers_in_c_memory);
+    RUN(check_a_binding_calls_a_mirror_and_invokes_c);
+    RUN(check_a_version_2_binding_is_handed_no_staged_record);
+    return check_summary("wire_staged_test");
+}

@@ -46,9 +46,12 @@
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
  * field, record kind, staged kind or outcome appended, and only by appending. Version 2 reshaped the MIRROR record to
- * one per provider; no binding of version 1 is served.
+ * one per provider; no binding of version 1 is served. Version 3 serves the staged calls (adopt, call, invoke, answer,
+ * release, description) and HOST and HOST_NATIVE providers, with their SERVE, ANSWERED, RELEASE and LET_GO records;
+ * a binding of version 2 is never handed one of them: its staged calls answer REFUSED, and a call into its HOST
+ * provider is refused for it as before.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 2u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 3u
 
 /** The bytes of a nonce each opening hands in. */
 #define WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES 32u
@@ -194,7 +197,12 @@ typedef enum weivel_standard_wire_engine_serving {
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE = 1,
     /** Each call reaches the binding as a SERVE record with staged inputs, answered with `answer`. */
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST = 2,
-    /** As HOST, the inputs laid out in C memory; not served by this version. */
+    /**
+     * As HOST, the call laid out in C memory: a SERVE record's native arguments are an array with one pointer per
+     * parameter after the context, each pointing at that parameter's value as libffi passes it, inputs decoded and
+     * every answer's pointer at an empty place the binding writes before `answer`. What it answered is released through
+     * RELEASE records, the token released being the answer's pointer; a handle once the other side releases it.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE = 3
 } weivel_standard_wire_engine_serving;
 
@@ -247,9 +255,15 @@ typedef struct weivel_standard_wire_engine_adoption {
 typedef enum weivel_standard_wire_engine_record_kind {
     /** `u64` call, `u32` status, then the staged answers on OK, the refusal on REFUSED, nothing otherwise. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED = 1,
-    /** `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. */
+    /**
+     * `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. The
+     * call is what `answer` names; the binding answers every SERVE it is handed, a connection's end included.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
-    /** `u64` token, `u32` operation, `u64` token released. */
+    /**
+     * `u64` token, `u32` operation, `u64` token released: run the provider's release `operation` on what it answered.
+     * For a HOST provider the token released is the adopted handle's token, for HOST_NATIVE the answer's pointer.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE = 3,
     /**
      * One provider another program lists, every capability of it this side holds a contract alike for: `u64`

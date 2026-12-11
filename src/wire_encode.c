@@ -1,6 +1,7 @@
 #include "wire_bytes.h"
 #include "wire_canonical.h"
 #include "wire_contract.h"
+#include "wire_staged_codec.h"
 #include "wire_walk.h"
 
 #include "allocation.h"
@@ -8,6 +9,7 @@
 #include "sized.h"
 
 #include "weivel/value.h"
+#include "weivel/wire_staged.h"
 
 #include <math.h>
 #include <string.h>
@@ -25,6 +27,8 @@ typedef struct wire_writer {
     /** 1 while the part is walked to be measured, naming nothing and keeping nothing. */
     int measuring;
     wire_failure failure;
+    /** The staged form's references, when it writes the staged form rather than the wire's; NULL for the wire. */
+    const wire_staged *staged;
 } wire_writer;
 
 static int write_bytes(wire_writer *writer, const void *bytes, size_t length, const weivel_standard_field_path *path) {
@@ -74,14 +78,15 @@ static int count_nodes(wire_writer *writer, size_t nodes, const weivel_standard_
 static int write_text(wire_writer *writer, const char *text, const weivel_standard_field_path *path) {
     size_t length;
     if (text == NULL) {
-        return write_u8(writer, 0, path);
+        return writer->staged != NULL ? write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path)
+                                      : write_u8(writer, 0, path);
     }
     length = strlen(text);
     if (!weivel_standard_wire_text_is_clean(text, length)) {
         return weivel_standard_wire_fail(&writer->failure, path, "a text holds ill-formed UTF-8");
     }
-    return count_nodes(writer, 1, path) && write_u8(writer, 1, path) && write_count(writer, length, path) &&
-           write_bytes(writer, text, length, path);
+    return count_nodes(writer, 1, path) && (writer->staged != NULL || write_u8(writer, 1, path)) &&
+           write_count(writer, length, path) && write_bytes(writer, text, length, path);
 }
 
 static int write_value(wire_writer *writer, const weivel_standard_value *value, uint32_t depth, size_t value_depth,
@@ -221,17 +226,42 @@ static int description_crosses(wire_writer *writer, const weivel_standard_descri
     return count_nodes(writer, nodes, path);
 }
 
+/** A staged DESCRIPTION: the reference the staged form's references name it by. */
+static int write_staged_description(wire_writer *writer, const weivel_standard_description *description,
+                                    const weivel_standard_field_path *path) {
+    uint64_t reference = 1;
+    weivel_status status;
+    writer->holdings++;
+    if (writer->measuring) {
+        return write_u64(writer, reference, path);
+    }
+    status = writer->staged->identify_description(writer->staged->context, description, &reference);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return weivel_standard_wire_fail_memory(&writer->failure);
+    }
+    if (status != WEIVEL_STATUS_OK || reference == 0) {
+        return weivel_standard_wire_fail(&writer->failure, path, "no reference was named for a description");
+    }
+    return write_u64(writer, reference, path);
+}
+
 static int write_description(wire_writer *writer, const weivel_standard_description *description,
                              const weivel_standard_field_path *path) {
     wire_canonical_sink sink;
     wire_canonical_fault fault;
     if (description == NULL) {
-        return write_u8(writer, 0, path);
+        return writer->staged != NULL ? write_u64(writer, 0, path) : write_u8(writer, 0, path);
     }
     if (++writer->descriptions > WEIVEL_STANDARD_WIRE_DESCRIPTIONS_PER_PART) {
         return weivel_standard_wire_fail(&writer->failure, path, "the part holds more descriptions than the limit");
     }
-    if (!description_crosses(writer, description, path) || !write_u8(writer, 1, path)) {
+    if (!description_crosses(writer, description, path)) {
+        return 0;
+    }
+    if (writer->staged != NULL) {
+        return write_staged_description(writer, description, path);
+    }
+    if (!write_u8(writer, 1, path)) {
         return 0;
     }
     sink.context = writer;
@@ -315,13 +345,17 @@ static int write_definition(wire_writer *writer, const weivel_standard_descripti
     uint32_t whose = 0;
     uint64_t id = 0;
     if (definition == NULL) {
-        return write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
+        return writer->staged != NULL ? write_u64(writer, 0, path) : write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
     }
     if (!offers_what_it_must(writer, description, definition, &mask, path) || !count_nodes(writer, 1, path) ||
         !names_definition(writer, description, definition, &whose, &id, path)) {
         return 0;
     }
     writer->holdings++;
+    if (writer->staged != NULL) {
+        return write_u64(writer, id, path) && write_count(writer, mask.operations, path) &&
+               write_bytes(writer, mask.bytes, mask.length, path);
+    }
     if (whose == WEIVEL_STANDARD_WIRE_RECEIVERS) {
         return write_u8(writer, WEIVEL_STANDARD_WIRE_RECEIVERS, path) && write_u64(writer, id, path);
     }
@@ -337,7 +371,7 @@ static int write_described_definition(wire_writer *writer, const wire_type *type
     memcpy(&definition, base + field->offset, sizeof definition);
     memcpy(&description, base + type->fields[field->description_member].offset, sizeof description);
     if (definition == NULL) {
-        return write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
+        return writer->staged != NULL ? write_u64(writer, 0, path) : write_u8(writer, WEIVEL_STANDARD_WIRE_NOBODYS, path);
     }
     if (description == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "a described definition has no description beside it");
@@ -411,6 +445,9 @@ static int write_texts(wire_writer *writer, const void *slot, size_t count, cons
     if (count > 0 && texts == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "texts are NULL beside a count above zero");
     }
+    if (writer->staged != NULL && texts == NULL) {
+        return write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path);
+    }
     if (!write_count(writer, count, path)) {
         return 0;
     }
@@ -429,6 +466,9 @@ static int write_raw_bytes(wire_writer *writer, const void *slot, size_t count,
     memcpy(&bytes, slot, sizeof bytes);
     if (count > 0 && bytes == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "bytes are NULL beside a count above zero");
+    }
+    if (writer->staged != NULL && bytes == NULL) {
+        return count_nodes(writer, 1, path) && write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path);
     }
     return count_nodes(writer, 1, path) && write_count(writer, count, path) &&
            write_bytes(writer, bytes, count, path);
@@ -613,7 +653,7 @@ static int write_parameter(wire_writer *writer, const wire_operation *operation,
         return write_slot(writer, field, arguments[at], count, 0, &path);
     }
     memcpy(&answer, arguments[at], sizeof answer);
-    if (field->holds_definitions) {
+    if (field->holds_definitions && writer->staged == NULL) {
         return write_held_answer(writer, at, field, answer, &path);
     }
     return write_answer(writer, field, answer, &path);
@@ -625,10 +665,12 @@ static int write_parameter(wire_writer *writer, const wire_operation *operation,
  */
 static int write_part(const weivel_standard_wire_contract *contract, const wire_operation *called,
                       weivel_standard_wire_part part, void *const *arguments,
-                      const weivel_standard_wire_handles *handles, const weivel_standard_wire_limits *limits,
-                      weivel_standard_wire_buffer *buffer, int measuring, wire_writer *writer) {
+                      const weivel_standard_wire_handles *handles, const wire_staged *staged,
+                      const weivel_standard_wire_limits *limits, weivel_standard_wire_buffer *buffer, int measuring,
+                      wire_writer *writer) {
     size_t at;
     memset(writer, 0, sizeof *writer);
+    writer->staged = staged;
     writer->contract = contract;
     writer->buffer = buffer;
     writer->handles = handles;
@@ -643,11 +685,11 @@ static int write_part(const weivel_standard_wire_contract *contract, const wire_
     return 1;
 }
 
-weivel_status weivel_standard_wire_encode(const weivel_standard_wire_contract *contract, size_t operation,
-                                          weivel_standard_wire_part part, void *const *arguments,
-                                          const weivel_standard_wire_handles *handles,
-                                          const weivel_standard_wire_limits *limits,
-                                          weivel_standard_wire_buffer *buffer, weivel_standard_refusal *refusal) {
+static weivel_status encode(const weivel_standard_wire_contract *contract, size_t operation,
+                            weivel_standard_wire_part part, void *const *arguments,
+                            const weivel_standard_wire_handles *handles, const wire_staged *staged,
+                            const weivel_standard_wire_limits *limits, weivel_standard_wire_buffer *buffer,
+                            weivel_standard_refusal *refusal) {
     wire_writer writer;
     const wire_operation *called;
     size_t length_before;
@@ -661,15 +703,34 @@ weivel_status weivel_standard_wire_encode(const weivel_standard_wire_contract *c
     }
     called = &contract->operations[operation];
     length_before = buffer->length;
-    if (contract->reaches_definitions && !write_part(contract, called, part, arguments, handles, limits, buffer, 1,
-                                                    &writer)) {
+    if (contract->reaches_definitions &&
+        !write_part(contract, called, part, arguments, handles, staged, limits, buffer, 1, &writer)) {
         buffer->length = length_before;
         return weivel_standard_wire_report(&writer.failure, refusal);
     }
     buffer->length = length_before;
-    if (!write_part(contract, called, part, arguments, handles, limits, buffer, 0, &writer)) {
+    if (!write_part(contract, called, part, arguments, handles, staged, limits, buffer, 0, &writer)) {
         buffer->length = length_before;
         return weivel_standard_wire_report(&writer.failure, refusal);
     }
     return WEIVEL_STATUS_OK;
+}
+
+weivel_status weivel_standard_wire_encode(const weivel_standard_wire_contract *contract, size_t operation,
+                                          weivel_standard_wire_part part, void *const *arguments,
+                                          const weivel_standard_wire_handles *handles,
+                                          const weivel_standard_wire_limits *limits,
+                                          weivel_standard_wire_buffer *buffer, weivel_standard_refusal *refusal) {
+    return encode(contract, operation, part, arguments, handles, NULL, limits, buffer, refusal);
+}
+
+weivel_status wire_staged_encode(const weivel_standard_wire_contract *contract, size_t operation,
+                                 weivel_standard_wire_part part, void *const *arguments,
+                                 const weivel_standard_wire_handles *handles, const wire_staged *staged,
+                                 const weivel_standard_wire_limits *limits, weivel_standard_wire_buffer *buffer,
+                                 weivel_standard_refusal *refusal) {
+    if (staged == NULL || staged->identify_description == NULL) {
+        return weivel_standard_refuse_call(refusal, "no staged references were given", "pass the staged references");
+    }
+    return encode(contract, operation, part, arguments, handles, staged, limits, buffer, refusal);
 }
