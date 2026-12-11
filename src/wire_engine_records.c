@@ -17,12 +17,20 @@ static void begin(record_maker *maker, uint32_t kind) {
     engine_put_u32(&maker->buffer, 0);
 }
 
-static void finish(engine *engine, record_maker *maker, engine_connection *owner) {
+static void finish_unwoken(engine *engine, record_maker *maker, engine_connection *owner, int *wakes) {
     if (maker->buffer.bytes != NULL && maker->buffer.length >= 8) {
         wire_put_u32(maker->buffer.bytes + 4, (uint32_t)maker->buffer.length);
-        engine_queue_record(engine, owner, maker->buffer.bytes, maker->buffer.length);
+        *wakes |= engine_queue_record_unwoken(engine, owner, maker->buffer.bytes, maker->buffer.length);
     }
     weivel_standard_wire_buffer_release(&maker->buffer);
+}
+
+static void finish(engine *engine, record_maker *maker, engine_connection *owner) {
+    int wakes = 0;
+    finish_unwoken(engine, maker, owner, &wakes);
+    if (wakes) {
+        engine_wake(engine);
+    }
 }
 
 void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value) {
@@ -41,7 +49,7 @@ void engine_record_ended(engine *engine, engine_connection *connection, uint32_t
     finish(engine, &maker, NULL);
 }
 
-void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group) {
+void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes) {
     record_maker maker;
     size_t at;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR);
@@ -57,15 +65,15 @@ void engine_record_mirror(engine *engine, engine_connection *connection, const e
         engine_put_u32(&maker.buffer, entry->operation_count);
         engine_put_bytes(&maker.buffer, entry->offered, (entry->operation_count + 7u) / 8u);
     }
-    finish(engine, &maker, connection);
+    finish_unwoken(engine, &maker, connection, wakes);
 }
 
-void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers) {
+void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers, int *wakes) {
     record_maker maker;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED);
     engine_put_u64(&maker.buffer, connection->id);
     engine_put_u32(&maker.buffer, providers);
-    finish(engine, &maker, connection);
+    finish_unwoken(engine, &maker, connection, wakes);
 }
 
 void engine_record_deadline(engine *engine, uint32_t set, int64_t at) {

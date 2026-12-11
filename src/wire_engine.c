@@ -277,11 +277,11 @@ uint32_t engine_pending(engine *engine) {
     return pending;
 }
 
-void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length) {
+int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length) {
     engine_record *record = weivel_standard_memory_allocate(sizeof *record + length);
     int woke;
     if (record == NULL) {
-        return;
+        return 0;
     }
     record->next = NULL;
     record->bytes = (uint8_t *)(record + 1);
@@ -304,8 +304,18 @@ void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t
         owner->records++;
     }
     weivel_standard_lock_release(engine->queue);
-    if (woke && engine->wake != NULL) {
+    return woke;
+}
+
+void engine_wake(engine *engine) {
+    if (engine->wake != NULL) {
         engine->wake(engine->wake_context);
+    }
+}
+
+void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length) {
+    if (engine_queue_record_unwoken(engine, owner, bytes, length)) {
+        engine_wake(engine);
     }
 }
 
