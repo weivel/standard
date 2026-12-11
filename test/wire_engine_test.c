@@ -7,6 +7,7 @@
 
 #include "lock.h"
 #include "weivel/wire_engine.h"
+#include "wire_engine_internal.h"
 #include "wire/engine_pair.h"
 #include "wire/kinds.h"
 #include "wire/probe.h"
@@ -941,6 +942,217 @@ static void check_a_release_returns_once_what_its_call_lent_is_released(void) {
     pair_free(&made);
 }
 
+/* What the engine keeps of what ended. */
+
+static size_t swallow(void *context, const uint8_t *bytes, size_t length) {
+    (void)context;
+    (void)bytes;
+    return length;
+}
+
+static uint64_t open_stranger(pair_side *side, uint32_t serial) {
+    weivel_standard_wire_engine_opening opening;
+    uint8_t nonce[32];
+    uint64_t id = 0;
+    memset(nonce, 0xA5, sizeof nonce);
+    memcpy(nonce, &serial, sizeof serial);
+    memset(&opening, 0, sizeof opening);
+    opening.size = (uint32_t)sizeof opening;
+    opening.role = WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED;
+    opening.export_id = side->export_id;
+    opening.secret = PAIR_SECRET;
+    opening.secret_length = 32;
+    opening.nonce = nonce;
+    opening.try_write = swallow;
+    side->api->open(side->engine, &opening, &id);
+    return id;
+}
+
+static size_t live_connections(pair_side *side) {
+    engine *engine = ENGINE_OF(side->engine);
+    engine_connection *connection;
+    size_t count = 0;
+    weivel_standard_lock_acquire(engine->registry);
+    for (connection = engine->connections; connection != NULL; connection = connection->next) {
+        count++;
+    }
+    weivel_standard_lock_release(engine->registry);
+    return count;
+}
+
+static void check_ended_connections_hide_no_live_one(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    const probe *mirror;
+    probe_cursor *cursor = NULL;
+    uint64_t stranger;
+    uint32_t at;
+    CHECK(stand_pair(&made, "probe", wire_probe_description(), &provider, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror == NULL) {
+        pair_free(&made);
+        return;
+    }
+    CHECK(mirror->open(mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK);
+    stranger = open_stranger(&made.exporter, 1000000);
+    for (at = 0; at < 300; at++) {
+        made.exporter.api->end(made.exporter.engine, open_stranger(&made.exporter, 2000000 + at), 0, NULL);
+    }
+    CHECK(live_connections(&made.exporter) == 2);
+    made.exporter.api->advance(made.exporter.engine, 1000000, NULL);
+    CHECK(made.exporter.api->end(made.exporter.engine, stranger, 0, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(made.exporter.api->withdraw(made.exporter.engine, provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, 1));
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, 1));
+    CHECK(counted(&live_cursors) == 0);
+    pair_free(&made);
+}
+
+static weivel_status visit_once(void *context, uint64_t values, const listener *visitor) {
+    (void)context;
+    (void)values;
+    return visitor->hear(visitor->context, 1);
+}
+
+static void check_a_borrowed_stand_in_is_retired_once_its_call_answers(void) {
+    pair made;
+    weivel_standard_wire_engine_bounds narrow;
+    takes_definition takes;
+    provided one;
+    listener local = local_listener();
+    const takes_definition *mirror;
+    int at;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.kept_stand_ins = 8;
+    memset(&takes, 0, sizeof takes);
+    takes.size = (uint32_t)sizeof takes;
+    takes.subscribe = takes_subscribe;
+    takes.visit = visit_once;
+    one.capability = "takes";
+    one.description = wire_takes_definition_description();
+    one.definition = &takes;
+    CHECK(pair_make_bounded(&made, &narrow, NULL) && stand_providers(&made, &one, 1));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    for (at = 0; mirror != NULL && at < 20; at++) {
+        CHECK(mirror->visit(mirror->context, 1, &local) == WEIVEL_STATUS_OK);
+    }
+    CHECK(ENGINE_OF(made.exporter.engine)->kept_stand_in_count == 0);
+    pair_free(&made);
+}
+
+/* A listener whose last holding ends while a call into its stand-in runs. */
+
+static const listener *kept_heard;
+static guarded_flag hear_entered;
+static guarded_flag hear_go;
+static int hear_blocks;
+
+static weivel_status blocking_hear(void *context, uint64_t value) {
+    (void)context;
+    (void)value;
+    if (hear_blocks) {
+        flag_set(&hear_entered);
+        wait_for(&hear_go);
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status keep_subscribe(void *context, const listener *heard, subscription **answered) {
+    (void)context;
+    *answered = calloc(1, sizeof **answered);
+    if (*answered == NULL) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
+    }
+    (*answered)->heard = heard;
+    kept_heard = heard;
+    return WEIVEL_STATUS_OK;
+}
+
+static void keep_release(void *context, subscription *answered) {
+    (void)context;
+    free(answered);
+}
+
+typedef struct hearing {
+    weivel_status status;
+} hearing;
+
+static void hear_on_thread(void *argument) {
+    hearing *call = argument;
+    call->status = kept_heard->hear(kept_heard->context, 5);
+}
+
+typedef struct releasing {
+    const subscriptions *mirror;
+    subscription *answered;
+} releasing;
+
+static void release_on_thread(void *argument) {
+    releasing *release = argument;
+    release->mirror->release_subscription(release->mirror->context, release->answered);
+}
+
+static size_t stand_ins_of(pair_side *side) {
+    engine_connection *connection = engine_find_connection(ENGINE_OF(side->engine), side->connection);
+    size_t count;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    count = connection->stand_in_count;
+    weivel_standard_lock_release(connection->lock);
+    engine_connection_release(connection);
+    return count;
+}
+
+static void check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns(void) {
+    pair made;
+    subscriptions provider;
+    listener local = local_listener();
+    uint64_t provider_id = 0;
+    const subscriptions *mirror;
+    subscription *answered = NULL;
+    started_thread caller;
+    started_thread releaser;
+    hearing call;
+    releasing release;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = keep_subscribe;
+    provider.release_subscription = keep_release;
+    local.hear = blocking_hear;
+    flag_initialise(&hear_entered);
+    flag_initialise(&hear_go);
+    CHECK(stand_pair(&made, "subscriptions", wire_subscriptions_description(), &provider, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL && mirror->subscribe(mirror->context, &local, &answered) == WEIVEL_STATUS_OK) {
+        hear_blocks = 1;
+        thread_start(&caller, hear_on_thread, &call);
+        CHECK(wait_for(&hear_entered));
+        release.mirror = mirror;
+        release.answered = answered;
+        thread_start(&releaser, release_on_thread, &release);
+        sleep_milliseconds(200);
+        CHECK(stand_ins_of(&made.exporter) == 1);
+        flag_set(&hear_go);
+        thread_join(&caller);
+        thread_join(&releaser);
+        hear_blocks = 0;
+        CHECK(call.status == WEIVEL_STATUS_OK);
+        CHECK(stand_ins_of(&made.exporter) == 0);
+        CHECK(ENGINE_OF(made.exporter.engine)->kept_stand_in_count == 0);
+        CHECK(kept_heard->hear(kept_heard->context, 1) == WEIVEL_STATUS_REFUSED);
+    }
+    pair_free(&made);
+    flag_destroy(&hear_entered);
+    flag_destroy(&hear_go);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -966,6 +1178,9 @@ int main(void) {
     RUN(check_stand_ins_past_their_bound_refuse_the_part);
     RUN(check_entries_past_their_bound_refuse_the_call_locally);
     RUN(check_a_release_returns_once_what_its_call_lent_is_released);
+    RUN(check_ended_connections_hide_no_live_one);
+    RUN(check_a_borrowed_stand_in_is_retired_once_its_call_answers);
+    RUN(check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }

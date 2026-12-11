@@ -41,10 +41,10 @@ void engine_record_ended(engine *engine, engine_connection *connection, uint32_t
     finish(engine, &maker, NULL);
 }
 
-void engine_record_mirror(engine *engine, const engine_mirror *mirror) {
+void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror *mirror) {
     record_maker maker;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR);
-    engine_put_u64(&maker.buffer, mirror->connection->id);
+    engine_put_u64(&maker.buffer, connection->id);
     engine_put_u64(&maker.buffer, mirror->id);
     engine_put_u32(&maker.buffer, mirror->verdict);
     engine_put_text(&maker.buffer, mirror->capability);
@@ -52,7 +52,7 @@ void engine_record_mirror(engine *engine, const engine_mirror *mirror) {
     engine_put_text(&maker.buffer, mirror->identity);
     engine_put_u32(&maker.buffer, mirror->operation_count);
     engine_put_bytes(&maker.buffer, mirror->offered, (mirror->operation_count + 7u) / 8u);
-    finish(engine, &maker, mirror->connection);
+    finish(engine, &maker, connection);
 }
 
 void engine_record_deadline(engine *engine, uint32_t set, int64_t at) {

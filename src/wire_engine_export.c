@@ -353,21 +353,6 @@ void engine_send_list(engine_connection *connection) {
     }
 }
 
-/** The connections of an export, snapshotted; connections are kept until destroy. */
-static size_t connections_of(engine *engine, engine_export *export, engine_connection **connections,
-                             size_t capacity) {
-    engine_connection *connection;
-    size_t count = 0;
-    weivel_standard_lock_acquire(engine->registry);
-    for (connection = engine->connections; connection != NULL && count < capacity; connection = connection->next) {
-        if (connection->export == export) {
-            connections[count++] = connection;
-        }
-    }
-    weivel_standard_lock_release(engine->registry);
-    return count;
-}
-
 static void add_to_connection(engine_connection *connection, engine_provider *provider) {
     weivel_standard_wire_buffer frame;
     uint32_t index;
@@ -390,16 +375,14 @@ static void add_to_connection(engine_connection *connection, engine_provider *pr
     }
 }
 
-#define EXPORT_MOST_CONNECTIONS 256u
-
 engine_outcome engine_provide_call(weivel_standard_wire_engine *handle, uint64_t export_id,
                                    const weivel_standard_wire_engine_provider *provider, uint64_t *provider_id) {
     engine *engine = ENGINE_OF(handle);
     weivel_standard_wire_engine_provider read;
     engine_export *export;
     engine_provider *made = NULL;
-    engine_connection *connections[EXPORT_MOST_CONNECTIONS];
-    size_t count;
+    engine_connection **connections;
+    size_t count = 0;
     size_t at;
     engine_outcome outcome;
     if (engine == NULL || provider == NULL || provider_id == NULL || provider->size < PROVIDER_FIRST_SHAPE) {
@@ -418,10 +401,11 @@ engine_outcome engine_provide_call(weivel_standard_wire_engine *handle, uint64_t
     made->next = engine->providers;
     engine->providers = made;
     weivel_standard_lock_release(engine->registry);
-    count = connections_of(engine, export, connections, EXPORT_MOST_CONNECTIONS);
+    connections = engine_snapshot_connections(engine, export, &count);
     for (at = 0; at < count; at++) {
         add_to_connection(connections[at], made);
     }
+    engine_release_snapshot(connections, count);
     *provider_id = made->id;
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -464,8 +448,8 @@ engine_provider *engine_provider_of(engine *engine, uint64_t id) {
 engine_outcome engine_withdraw_call(weivel_standard_wire_engine *handle, uint64_t provider_id) {
     engine *engine = ENGINE_OF(handle);
     engine_provider *provider;
-    engine_connection *connections[EXPORT_MOST_CONNECTIONS];
-    size_t count;
+    engine_connection **connections;
+    size_t count = 0;
     size_t at;
     uint64_t listing = 0;
     int64_t now;
@@ -484,10 +468,11 @@ engine_outcome engine_withdraw_call(weivel_standard_wire_engine *handle, uint64_
     if (already) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    count = connections_of(engine, provider->export, connections, EXPORT_MOST_CONNECTIONS);
+    connections = engine_snapshot_connections(engine, provider->export, &count);
     for (at = 0; at < count; at++) {
         listing += (uint64_t)withdraw_from_connection(connections[at], provider);
     }
+    engine_release_snapshot(connections, count);
     weivel_standard_lock_acquire(engine->registry);
     now = engine->now;
     weivel_standard_lock_release(engine->registry);
@@ -513,22 +498,20 @@ void engine_provider_count(engine *engine, engine_provider *provider, int64_t ch
 
 /** 1 when no connection keeps a handle or a held answer the provider made. */
 static int holds_nothing_of(engine *engine, engine_provider *provider) {
-    engine_connection *connections[EXPORT_MOST_CONNECTIONS];
-    size_t count = connections_of(engine, provider->export, connections, EXPORT_MOST_CONNECTIONS);
+    size_t count = 0;
+    engine_connection **connections = engine_snapshot_connections(engine, provider->export, &count);
     size_t at;
-    for (at = 0; at < count; at++) {
+    int holds = connections == NULL;
+    for (at = 0; at < count && !holds; at++) {
         engine_entry *entry;
-        int holds = 0;
         weivel_standard_lock_acquire(connections[at]->lock);
         for (entry = connections[at]->entries; entry != NULL && !holds; entry = entry->next) {
             holds = entry->provider == provider;
         }
         weivel_standard_lock_release(connections[at]->lock);
-        if (holds) {
-            return 0;
-        }
     }
-    return 1;
+    engine_release_snapshot(connections, count);
+    return !holds;
 }
 
 void engine_check_idle(engine *engine, engine_provider *provider) {
