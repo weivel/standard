@@ -415,6 +415,7 @@ static void check_a_withdrawn_provider_goes_idle_once_released(void) {
         CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, 1));
         CHECK(made.exporter.idle_provider == provider_id);
         CHECK(counted(&live_cursors) == 0);
+        CHECK(ENGINE_OF(made.importer.engine)->mirror_count == 0);
         CHECK(mirror->scalars(mirror->context, 1, 1, 1, 1, 1, &inverted, &doubled, &negated, &half, &grown) ==
               WEIVEL_STATUS_REFUSED);
     }
@@ -1434,6 +1435,83 @@ static void check_answers_to_a_peer_that_never_reads_are_bounded(void) {
     free(to_exporter);
 }
 
+/* An export adding list entries without end. */
+
+static void put_unknown_entry_added(held_bytes *into, uint32_t index) {
+    static const char capability[] = "not-a-capability-here";
+    static const char name[] = "flood";
+    uint8_t payload[256];
+    uint8_t header[24];
+    size_t at = 0;
+    uint32_t value;
+    uint32_t length;
+    uint32_t kind = WEIVEL_STANDARD_WIRE_LIST_UPDATE;
+    value = 0;
+    memcpy(payload + at, &value, 4);
+    at += 4;
+    value = 1;
+    memcpy(payload + at, &value, 4);
+    at += 4;
+    memcpy(payload + at, &index, 4);
+    at += 4;
+    value = (uint32_t)(sizeof capability - 1);
+    memcpy(payload + at, &value, 4);
+    memcpy(payload + at + 4, capability, value);
+    at += 4 + value;
+    value = (uint32_t)(sizeof name - 1);
+    memcpy(payload + at, &value, 4);
+    memcpy(payload + at + 4, name, value);
+    at += 4 + value;
+    memcpy(payload + at, &value, 4);
+    memcpy(payload + at + 4, name, value);
+    at += 4 + value;
+    memset(payload + at, 7, 32);
+    at += 32;
+    value = 1;
+    memcpy(payload + at, &value, 4);
+    at += 4;
+    payload[at++] = 1;
+    length = (uint32_t)(20 + at);
+    memset(header, 0, sizeof header);
+    memcpy(header, &length, 4);
+    memcpy(header + 4, &kind, 4);
+    hold_bytes(into, header, sizeof header);
+    hold_bytes(into, payload, at);
+}
+
+static void check_list_updates_are_bounded_and_log_within_their_rate(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *exporter = bare_engine(api, NULL);
+    weivel_standard_wire_engine *importer = bare_engine(api, NULL);
+    held_bytes *to_importer = calloc(1, sizeof *to_importer);
+    held_bytes *to_exporter = calloc(1, sizeof *to_exporter);
+    weivel_standard_host_export planned;
+    uint64_t export_id = 0;
+    uint64_t exporting;
+    uint64_t importing;
+    uint32_t index;
+    uint32_t logs = 0;
+    weivel_standard_wire_engine_outcome outcome = WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    memset(&planned, 0, sizeof planned);
+    api->export_capabilities(exporter, &planned, &export_id);
+    open_bare_pair(api, exporter, importer, export_id, &exporting, &importing, to_importer, to_exporter);
+    for (index = 0; index < 20000 && outcome != WEIVEL_STANDARD_WIRE_ENGINE_ENDED; index++) {
+        put_unknown_entry_added(to_importer, index);
+        outcome = hand_over(api, importer, importing, to_importer);
+        logs += drain_counting(api, importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG);
+    }
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(index <= 1025);
+    CHECK(logs <= 16);
+    api->end(importer, importing, 0, NULL);
+    api->end(exporter, exporting, 0, NULL);
+    api->destroy(importer);
+    api->destroy(exporter);
+    free(to_importer);
+    free(to_exporter);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -1465,6 +1543,7 @@ int main(void) {
     RUN(check_a_release_ends_the_holding_of_the_side_that_numbered_its_call);
     RUN(check_a_release_inside_another_definitions_call_still_waits);
     RUN(check_answers_to_a_peer_that_never_reads_are_bounded);
+    RUN(check_list_updates_are_bounded_and_log_within_their_rate);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }
