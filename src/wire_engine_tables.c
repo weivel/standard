@@ -797,6 +797,7 @@ void engine_tables_end(engine_connection *connection) {
     while (connection->received_handles != NULL) {
         engine_received_handle *received = connection->received_handles;
         connection->received_handles = received->next;
+        weivel_standard_memory_release(received->lent);
         weivel_standard_memory_release(received);
     }
     while (connection->received_held != NULL) {

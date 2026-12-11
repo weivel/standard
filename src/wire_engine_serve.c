@@ -303,6 +303,7 @@ void engine_entry_call_returned(engine_connection *connection, engine_entry *ent
         freed = 1;
     }
     weivel_standard_lock_release(connection->lock);
+    weivel_standard_lock_wake_waiters(connection->lock);
     if (freed) {
         engine_entry_free(entry);
         engine_release_attached(connection, id);

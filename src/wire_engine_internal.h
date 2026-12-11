@@ -239,6 +239,9 @@ typedef struct engine_received_handle {
     uint64_t target;
     /** This side's call that answered it, when that call lent definitions still held for it; else 0. */
     uint64_t lending_call;
+    /** The entries that call lent, which a release waits on until no call into them is in flight either. */
+    uint64_t *lent;
+    size_t lent_count;
 } engine_received_handle;
 
 /** An answer the other side keeps under an id, as this side's consumer holds it. */
