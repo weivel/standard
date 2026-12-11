@@ -94,6 +94,16 @@ typedef struct carries_description {
     void (*release_offer_list)(void *context, offer_list *answer);
 } carries_description;
 
+/**
+ * Takes a struct carrying a described definition, so a call into it hands the serving binding a description reference.
+ * First shape ends at `accept`.
+ */
+typedef struct takes_offer {
+    uint32_t size;
+    void *context;
+    weivel_status (*accept)(void *context, const offered *offer);
+} takes_offer;
+
 /** A subscription a provider answers for a listener it was handed, which it may call until the handle's release. */
 typedef struct subscription subscription;
 
@@ -131,5 +141,6 @@ WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_descri
 WIRE_PROBE_API const weivel_standard_description *wire_carries_description_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_ninefold_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_subscriptions_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_takes_offer_description(void);
 
 #endif
