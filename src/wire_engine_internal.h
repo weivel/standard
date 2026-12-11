@@ -615,6 +615,12 @@ uint64_t engine_next_id(engine *engine);
 uint64_t engine_fresh_cause(engine *engine);
 /** Queues a record; never with a connection's lock held, since it may call `wake`. */
 void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length);
+/**
+ * Queues a record without calling `wake`, so it may run under a connection's lock; answers 1 when the caller must call
+ * engine_wake once it holds no lock.
+ */
+int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length);
+void engine_wake(engine *engine);
 void engine_resume_if_drained(engine *engine, engine_connection *connection);
 engine_outcome engine_end_connection(engine *engine, engine_connection *connection, uint32_t why,
                                      const char *detail);
@@ -639,8 +645,9 @@ void engine_run_returned(engine_connection *connection);
 /* wire_engine_records.c */
 void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value);
 void engine_record_ended(engine *engine, engine_connection *connection, uint32_t why, const char *detail);
-void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group);
-void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers);
+/** Queue without waking, as engine_queue_record_unwoken does, setting `*wakes` when the caller must wake. */
+void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes);
+void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers, int *wakes);
 void engine_record_deadline(engine *engine, uint32_t set, int64_t at);
 void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, uint64_t generation);
 
