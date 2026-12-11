@@ -1537,6 +1537,84 @@ static void check_kept_answers_are_held_to_their_bytes(void) {
     pair_free(&made);
 }
 
+/* Descriptions received at run time; a refused answer part ends its connection. */
+
+static takes_definition served_takes = {(uint32_t)sizeof(takes_definition), NULL, NULL, NULL};
+static answers_definition served_answers = {(uint32_t)sizeof(answers_definition), NULL, NULL};
+static ninefold served_ninefold;
+
+static weivel_status offer_by_amount(void *context, uint64_t amount, offered *answer) {
+    (void)context;
+    if (amount == 0) {
+        answer->served = &served_takes;
+        answer->served_description = wire_takes_definition_description();
+    } else if (amount == 1) {
+        answer->served = &served_answers;
+        answer->served_description = wire_answers_definition_description();
+    } else {
+        served_ninefold.size = (uint32_t)sizeof served_ninefold;
+        answer->served = &served_ninefold;
+        answer->served_description = wire_ninefold_description();
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+static void release_offered_nothing(void *context, offered *answer) {
+    (void)context;
+    (void)answer;
+}
+
+static void check_received_descriptions_are_bounded_and_let_go(const weivel_standard_wire_engine_bounds *bounds) {
+    pair made;
+    carries_description provider;
+    provided one;
+    const carries_description *mirror;
+    offered answers[3];
+    size_t at;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.offer = offer_by_amount;
+    provider.release_offered = release_offered_nothing;
+    provider.release_offered_first = (void (*)(void *, offered_first *))release_offered_nothing;
+    provider.release_offer_list = (void (*)(void *, offer_list *))release_offered_nothing;
+    one.capability = "carries";
+    one.description = wire_carries_description_description();
+    one.definition = &provider;
+    CHECK(pair_make_bounded(&made, NULL, bounds) && stand_providers(&made, &one, 1));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    for (at = 0; mirror != NULL && at < 3; at++) {
+        memset(&answers[at], 0, sizeof answers[at]);
+        answers[at].size = (uint32_t)sizeof answers[at];
+    }
+    if (mirror != NULL) {
+        CHECK(mirror->offer(mirror->context, 0, &answers[0]) == WEIVEL_STATUS_OK);
+        CHECK(mirror->offer(mirror->context, 1, &answers[1]) == WEIVEL_STATUS_OK);
+        mirror->release_offered(mirror->context, &answers[0]);
+        CHECK(mirror->offer(mirror->context, 2, &answers[2]) == WEIVEL_STATUS_OK);
+        memset(&answers[0], 0, sizeof answers[0]);
+        answers[0].size = (uint32_t)sizeof answers[0];
+        CHECK(mirror->offer(mirror->context, 0, &answers[0]) != WEIVEL_STATUS_OK);
+    }
+    pair_free(&made);
+}
+
+static void check_received_descriptions_are_bounded_per_connection(void) {
+    weivel_standard_wire_engine_bounds narrow;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.descriptions = 2;
+    check_received_descriptions_are_bounded_and_let_go(&narrow);
+}
+
+static void check_received_descriptions_are_bounded_per_program(void) {
+    weivel_standard_wire_engine_bounds narrow;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.program_descriptions = 2;
+    check_received_descriptions_are_bounded_and_let_go(&narrow);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -1570,6 +1648,8 @@ int main(void) {
     RUN(check_answers_to_a_peer_that_never_reads_are_bounded);
     RUN(check_list_updates_are_bounded_and_log_within_their_rate);
     RUN(check_kept_answers_are_held_to_their_bytes);
+    RUN(check_received_descriptions_are_bounded_per_connection);
+    RUN(check_received_descriptions_are_bounded_per_program);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }

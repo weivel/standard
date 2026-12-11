@@ -178,12 +178,53 @@ void engine_entry_free(engine_entry *entry) {
     weivel_standard_memory_release(entry);
 }
 
+/** The connection's use of a received description, its place in the list, or `description_count` for none. */
+static size_t use_of(const engine_connection *connection, const engine_shape *shape) {
+    size_t at;
+    for (at = 0; at < connection->description_count && connection->descriptions[at].shape != shape; at++) {
+    }
+    return at;
+}
+
+/** Counts one more stand-in of a received shape on the connection; 0 when memory ran out. The caller holds the lock. */
+static int use_description(engine_connection *connection, engine_shape *shape) {
+    size_t at = use_of(connection, shape);
+    if (at == connection->description_count) {
+        engine_description_use *grown = weivel_standard_memory_reallocate(
+            connection->descriptions, (connection->description_count + 1) * sizeof *grown);
+        if (grown == NULL) {
+            return 0;
+        }
+        connection->descriptions = grown;
+        grown[at].shape = shape;
+        grown[at].stand_ins = 0;
+        connection->description_count++;
+    }
+    connection->descriptions[at].stand_ins++;
+    return 1;
+}
+
+/** Counts a stand-in of a received shape off the connection; the last one ends the use. The caller holds the lock. */
+static void unuse_description(engine_connection *connection, const engine_shape *shape) {
+    size_t at = use_of(connection, shape);
+    if (at == connection->description_count) {
+        return;
+    }
+    if (--connection->descriptions[at].stand_ins == 0) {
+        connection->descriptions[at] = connection->descriptions[connection->description_count - 1];
+        connection->description_count--;
+    }
+}
+
 static void unlink_stand_in(engine_connection *connection, engine_stand_in *stand_in) {
     engine_stand_in **link;
     for (link = &connection->stand_ins; *link != NULL; link = &(*link)->next_on_connection) {
         if (*link == stand_in) {
             *link = stand_in->next_on_connection;
             connection->stand_in_count--;
+            if (stand_in->shape->owned_description != NULL) {
+                unuse_description(connection, stand_in->shape);
+            }
             return;
         }
     }
@@ -659,6 +700,17 @@ static int stand_ins_full(const engine_connection *connection) {
     return connection->stand_in_count >= connection->engine->bounds.stand_ins;
 }
 
+/** 1 when the connection uses a description equal to `description` already, or below its bound of distinct ones. */
+static int has_room_for_description(engine_connection *connection, const weivel_standard_description *description) {
+    engine_shape *known = engine_received_shape_find(connection->engine, description);
+    int room;
+    weivel_standard_lock_acquire(connection->lock);
+    room = (known != NULL && use_of(connection, known) < connection->description_count) ||
+           connection->description_count < connection->engine->bounds.descriptions;
+    weivel_standard_lock_release(connection->lock);
+    return room;
+}
+
 static engine_stand_in *new_stand_in(engine_crossing *crossing, const weivel_standard_description *description,
                                      uint64_t id, const uint8_t *offered) {
     engine_connection *connection = crossing->connection;
@@ -666,7 +718,7 @@ static engine_stand_in *new_stand_in(engine_crossing *crossing, const weivel_sta
     engine_stand_in *stand_in;
     int copies = description != crossing->shape->description &&
                  weivel_standard_wire_contract_nested(crossing->shape->wire, description->definition) == NULL;
-    if (copies && connection->received_descriptions >= connection->engine->bounds.descriptions) {
+    if (copies && !has_room_for_description(connection, description)) {
         return NULL;
     }
     shape = shape_for(crossing, description);
@@ -682,7 +734,6 @@ static engine_stand_in *new_stand_in(engine_crossing *crossing, const weivel_sta
     weivel_standard_lock_release(connection->engine->counts);
     stand_in->target = id;
     stand_in->reference = engine_next_id(connection->engine);
-    connection->received_descriptions += (size_t)copies;
     return stand_in;
 }
 
@@ -714,6 +765,9 @@ static weivel_status find_definition(void *context, const weivel_standard_descri
         stand_in->next_on_connection = connection->stand_ins;
         connection->stand_ins = stand_in;
         connection->stand_in_count++;
+        if (stand_in->shape->owned_description != NULL && !use_description(connection, stand_in->shape)) {
+            status = WEIVEL_STATUS_OUT_OF_MEMORY;
+        }
     }
     holding = holding_of(&stand_in->holdings, crossing->call, 1);
     if (holding == NULL || !append_id(&crossing->ids, &crossing->count, &crossing->capacity, id)) {

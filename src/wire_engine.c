@@ -88,6 +88,7 @@ static engine_bounds read_bounds(const weivel_standard_wire_engine_bounds *given
     bounds.kept_answer_bytes = read.kept_answer_bytes == 0 ? 16u * 1024u * 1024u : read.kept_answer_bytes;
     bounds.frames_high = take_or(read.frames_high, 160);
     bounds.frames_bound = take_or(read.frames_bound, 256);
+    bounds.program_descriptions = take_or(read.program_descriptions, 1024);
     return bounds;
 }
 
@@ -154,6 +155,7 @@ static void free_connection(engine_connection *connection) {
     weivel_standard_memory_release(connection->listed_withdrawn);
     weivel_standard_memory_release(connection->mirrors);
     weivel_standard_memory_release(connection->mirror_withdrawn);
+    weivel_standard_memory_release(connection->descriptions);
     weivel_standard_lock_destroy(connection->lock);
     weivel_standard_memory_release(connection);
 }

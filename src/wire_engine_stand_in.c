@@ -109,6 +109,11 @@ static int make_closure(engine_stand_in *stand_in, size_t operation) {
 }
 
 static void free_stand_in(engine_stand_in *stand_in) {
+    if (stand_in->counted_in_shape) {
+        weivel_standard_lock_acquire(stand_in->engine->counts);
+        stand_in->shape->users--;
+        weivel_standard_lock_release(stand_in->engine->counts);
+    }
     size_t at;
     for (at = 0; stand_in->closures != NULL && at < stand_in->shape->operation_count; at++) {
         if (stand_in->closures[at] != NULL) {
@@ -182,6 +187,8 @@ static engine_stand_in *take_pooled(engine *engine, engine_shape *shape) {
                 engine->pooled_stand_in_count--;
                 found->pooled = 0;
                 found->held = 1;
+                found->shape->users++;
+                found->counted_in_shape = 1;
                 found->next_kept = engine->kept_stand_ins;
                 engine->kept_stand_ins = found;
                 engine->kept_stand_in_count++;
@@ -227,6 +234,10 @@ engine_stand_in *engine_stand_in_make(engine *engine, engine_shape *shape, uint3
     }
     stand_in->engine = engine;
     stand_in->shape = shape;
+    weivel_standard_lock_acquire(engine->counts);
+    shape->users++;
+    weivel_standard_lock_release(engine->counts);
+    stand_in->counted_in_shape = 1;
     stand_in->backend = backend;
     stand_in->held = 1;
     if (offered != NULL && mask_length > 0) {
@@ -304,6 +315,8 @@ void engine_stand_in_retire(engine_stand_in *stand_in) {
     stand_in->count = 0;
     stand_in->retire_when_idle = 0;
     stand_in->pooled = 1;
+    stand_in->shape->users--;
+    stand_in->counted_in_shape = 0;
     stand_in->next_kept = engine->pooled_stand_ins;
     engine->pooled_stand_ins = stand_in;
     engine->pooled_stand_in_count++;
@@ -311,6 +324,30 @@ void engine_stand_in_retire(engine_stand_in *stand_in) {
     weivel_standard_lock_release(engine->counts);
     if (trimmed != NULL) {
         free_stand_in(trimmed);
+    }
+}
+
+void engine_stand_ins_free_pooled(engine *engine, const engine_shape *shape) {
+    engine_stand_in **link;
+    engine_stand_in *freed = NULL;
+    weivel_standard_lock_acquire(engine->counts);
+    link = &engine->pooled_stand_ins;
+    while (*link != NULL) {
+        engine_stand_in *stand_in = *link;
+        if (stand_in->shape == shape) {
+            *link = stand_in->next_kept;
+            engine->pooled_stand_in_count--;
+            stand_in->next_kept = freed;
+            freed = stand_in;
+        } else {
+            link = &stand_in->next_kept;
+        }
+    }
+    weivel_standard_lock_release(engine->counts);
+    while (freed != NULL) {
+        engine_stand_in *stand_in = freed;
+        freed = stand_in->next_kept;
+        free_stand_in(stand_in);
     }
 }
 
