@@ -1,0 +1,528 @@
+#include "wire_engine_internal.h"
+
+#include "allocation.h"
+#include "sized.h"
+#include "wire_bytes.h"
+
+#include <string.h>
+
+#define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_options, seed) + sizeof(uint64_t))
+
+static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
+static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;
+
+uint64_t engine_thread_cause(void) {
+    return thread_cause;
+}
+
+void engine_set_thread_cause(uint64_t cause) {
+    thread_cause = cause;
+}
+
+int engine_thread_marked(engine *engine) {
+    return thread_marked == engine;
+}
+
+void engine_set_thread_marked(engine *engine, int marked) {
+    thread_marked = marked ? engine : NULL;
+}
+
+uint64_t engine_next_id(engine *engine) {
+    uint64_t id;
+    weivel_standard_lock_acquire(engine->ids);
+    id = ++engine->last_id;
+    weivel_standard_lock_release(engine->ids);
+    return id;
+}
+
+/** @implNote A cause is the seed mixed with a counter (splitmix64), so causes of two programs never meet by design. */
+uint64_t engine_fresh_cause(engine *engine) {
+    uint64_t mixed;
+    weivel_standard_lock_acquire(engine->ids);
+    mixed = engine->seed + (++engine->last_cause) * 0x9E3779B97F4A7C15ull;
+    weivel_standard_lock_release(engine->ids);
+    mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
+    mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
+    mixed ^= mixed >> 31;
+    return mixed == 0 ? 1 : mixed;
+}
+
+static uint32_t take_or(uint32_t value, uint32_t fallback) {
+    return value == 0 ? fallback : value;
+}
+
+static engine_bounds read_bounds(const weivel_standard_wire_engine_bounds *given) {
+    weivel_standard_wire_engine_bounds read;
+    engine_bounds bounds;
+    memset(&read, 0, sizeof read);
+    if (given != NULL && given->size >= sizeof(uint32_t)) {
+        weivel_standard_sized_read(&read, sizeof read, given);
+    }
+    bounds.entries = take_or(read.entries, 4096);
+    bounds.stand_ins = take_or(read.stand_ins, 4096);
+    bounds.kept_answers = take_or(read.kept_answers, 65536);
+    bounds.descriptions = take_or(read.descriptions, 256);
+    bounds.blocking_per_connection = take_or(read.blocking_per_connection, 16);
+    bounds.blocking_per_export = take_or(read.blocking_per_export, 64);
+    bounds.nonblocking_per_connection = take_or(read.nonblocking_per_connection, 64);
+    bounds.nonblocking_per_export = take_or(read.nonblocking_per_export, 256);
+    bounds.feed_frames_high = take_or(read.feed_frames_high, 48);
+    bounds.feed_frames_bound = take_or(read.feed_frames_bound, 64);
+    bounds.records_high = take_or(read.records_high, 768);
+    bounds.records_bound = take_or(read.records_bound, 1024);
+    bounds.kept_stand_ins = take_or(read.kept_stand_ins, 16384);
+    bounds.kept_answer_bytes = read.kept_answer_bytes == 0 ? 16u * 1024u * 1024u : read.kept_answer_bytes;
+    return bounds;
+}
+
+static engine_outcome make_locks(engine *made) {
+    made->registry = weivel_standard_lock_create();
+    made->queue = weivel_standard_lock_create();
+    made->counts = weivel_standard_lock_create();
+    made->runs_lock = weivel_standard_lock_create();
+    made->ids = weivel_standard_lock_create();
+    if (made->registry == NULL || made->queue == NULL || made->counts == NULL || made->runs_lock == NULL ||
+        made->ids == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+static void free_locks(engine *made) {
+    weivel_standard_lock_destroy(made->registry);
+    weivel_standard_lock_destroy(made->queue);
+    weivel_standard_lock_destroy(made->counts);
+    weivel_standard_lock_destroy(made->runs_lock);
+    weivel_standard_lock_destroy(made->ids);
+}
+
+static engine_outcome engine_create(const weivel_standard_wire_engine_options *options,
+                                    weivel_standard_wire_engine **handle) {
+    weivel_standard_wire_engine_options read;
+    engine *made;
+    if (options == NULL || handle == NULL || options->size < OPTIONS_FIRST_SHAPE) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    weivel_standard_sized_read(&read, sizeof read, options);
+    if (read.version == 0 || read.version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION || read.submit == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    made = weivel_standard_memory_allocate_zeroed(1, sizeof *made);
+    if (made == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    if (make_locks(made) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        free_locks(made);
+        weivel_standard_memory_release(made);
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    made->limits = weivel_standard_wire_limits_read(read.limits);
+    made->bounds = read_bounds(read.bounds);
+    made->version = read.version;
+    made->wake = read.wake;
+    made->wake_context = read.wake_context;
+    made->submit = read.submit;
+    made->submit_context = read.submit_context;
+    made->seed = read.seed;
+    made->withdrawal_milliseconds = take_or(read.withdrawal_milliseconds, ENGINE_DEFAULT_WITHDRAWAL);
+    *handle = (weivel_standard_wire_engine *)(void *)made;
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+static void free_connection(engine_connection *connection) {
+    engine_free_outgoing(connection);
+    engine_tables_end(connection);
+    weivel_standard_memory_release(connection->reading);
+    weivel_standard_memory_release(connection->listed);
+    weivel_standard_memory_release(connection->listed_withdrawn);
+    weivel_standard_memory_release(connection->mirrors);
+    weivel_standard_lock_destroy(connection->lock);
+    weivel_standard_memory_release(connection);
+}
+
+static void free_registry(engine *engine) {
+    while (engine->connections != NULL) {
+        engine_connection *connection = engine->connections;
+        engine->connections = connection->next;
+        free_connection(connection);
+    }
+    while (engine->all_mirrors != NULL) {
+        engine_mirror *mirror = engine->all_mirrors;
+        engine->all_mirrors = mirror->next;
+        weivel_standard_memory_release(mirror->capability);
+        weivel_standard_memory_release(mirror->import_name);
+        weivel_standard_memory_release(mirror->identity);
+        weivel_standard_memory_release(mirror->offered);
+        weivel_standard_memory_release(mirror);
+    }
+    while (engine->providers != NULL) {
+        engine_provider *provider = engine->providers;
+        engine->providers = provider->next;
+        weivel_standard_memory_release(provider->import_name);
+        weivel_standard_memory_release(provider->identity);
+        weivel_standard_memory_release(provider->offered);
+        weivel_standard_memory_release(provider);
+    }
+    while (engine->exports != NULL) {
+        engine_export *export = engine->exports;
+        size_t at;
+        engine->exports = export->next;
+        for (at = 0; at < export->capability_count; at++) {
+            weivel_standard_memory_release(export->capabilities[at]);
+        }
+        weivel_standard_memory_release(export->capabilities);
+        weivel_standard_memory_release(export);
+    }
+    while (engine->contracts != NULL) {
+        engine_contract *contract = engine->contracts;
+        engine->contracts = contract->next;
+        weivel_standard_memory_release(contract->capability);
+        weivel_standard_memory_release(contract);
+    }
+}
+
+static engine_outcome engine_destroy(weivel_standard_wire_engine *handle) {
+    engine *engine = ENGINE_OF(handle);
+    engine_connection *connection;
+    if (engine == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    for (connection = engine->connections; connection != NULL; connection = connection->next) {
+        if (connection->state != STATE_ENDED) {
+            return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
+        }
+    }
+    free_registry(engine);
+    engine_stand_ins_free(engine);
+    while (engine->records != NULL) {
+        engine_record *record = engine->records;
+        engine->records = record->next;
+        weivel_standard_memory_release(record);
+    }
+    while (engine->runs != NULL) {
+        engine_run *run = engine->runs;
+        engine->runs = run->next;
+        engine_run_free(run);
+    }
+    while (engine->deferred_releases != NULL) {
+        engine_run *run = engine->deferred_releases;
+        engine->deferred_releases = run->next;
+        engine_run_free(run);
+    }
+    engine_shapes_free(engine);
+    free_locks(engine);
+    weivel_standard_memory_release(engine);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+uint32_t engine_pending(engine *engine) {
+    uint32_t pending;
+    weivel_standard_lock_acquire(engine->queue);
+    pending = engine->record_count;
+    weivel_standard_lock_release(engine->queue);
+    return pending;
+}
+
+void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length) {
+    engine_record *record = weivel_standard_memory_allocate(sizeof *record + length);
+    int woke;
+    if (record == NULL) {
+        return;
+    }
+    record->next = NULL;
+    record->bytes = (uint8_t *)(record + 1);
+    record->owner = owner;
+    record->length = length;
+    memcpy(record->bytes, bytes, length);
+    weivel_standard_lock_acquire(engine->queue);
+    woke = engine->records == NULL;
+    if (engine->records_tail == NULL) {
+        engine->records = record;
+    } else {
+        engine->records_tail->next = record;
+    }
+    engine->records_tail = record;
+    engine->record_count++;
+    if (owner != NULL) {
+        owner->records++;
+    }
+    weivel_standard_lock_release(engine->queue);
+    if (woke && engine->wake != NULL) {
+        engine->wake(engine->wake_context);
+    }
+}
+
+void engine_log(engine *engine, uint32_t level, const char *text) {
+    size_t length = strlen(text);
+    uint8_t *bytes = weivel_standard_memory_allocate(16 + length);
+    if (bytes == NULL) {
+        return;
+    }
+    wire_put_u32(bytes, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG);
+    wire_put_u32(bytes + 4, (uint32_t)(12 + length + 4));
+    wire_put_u32(bytes + 8, level);
+    wire_put_u32(bytes + 12, (uint32_t)length);
+    memcpy(bytes + 16, text, length);
+    engine_queue_record(engine, NULL, bytes, 16 + length);
+    weivel_standard_memory_release(bytes);
+}
+
+engine_connection *engine_find_connection(engine *engine, uint64_t id) {
+    engine_connection *connection;
+    weivel_standard_lock_acquire(engine->registry);
+    for (connection = engine->connections; connection != NULL && connection->id != id;
+         connection = connection->next) {
+    }
+    weivel_standard_lock_release(engine->registry);
+    return connection;
+}
+
+/** The earliest deadline of a connection's handshake or list, or a withdrawn provider's; 0 for none. */
+static int64_t earliest_deadline(engine *engine) {
+    int64_t earliest = 0;
+    engine_connection *connection;
+    engine_provider *provider;
+    weivel_standard_lock_acquire(engine->registry);
+    for (connection = engine->connections; connection != NULL; connection = connection->next) {
+        if (connection->state != STATE_OPEN && connection->state != STATE_ENDED &&
+            (earliest == 0 || connection->deadline < earliest)) {
+            earliest = connection->deadline;
+        }
+    }
+    for (provider = engine->providers; provider != NULL; provider = provider->next) {
+        if (provider->withdrawal_deadline != 0 && provider->listing > 0 &&
+            (earliest == 0 || provider->withdrawal_deadline < earliest)) {
+            earliest = provider->withdrawal_deadline;
+        }
+    }
+    weivel_standard_lock_release(engine->registry);
+    return earliest;
+}
+
+void engine_announce_deadline(engine *engine) {
+    int64_t earliest = earliest_deadline(engine);
+    int changed;
+    weivel_standard_lock_acquire(engine->registry);
+    changed = engine->deadline_announced != (uint32_t)(earliest != 0) || engine->announced_deadline != earliest;
+    engine->deadline_announced = (uint32_t)(earliest != 0);
+    engine->announced_deadline = earliest;
+    weivel_standard_lock_release(engine->registry);
+    if (changed) {
+        engine_record_deadline(engine, earliest != 0, earliest);
+    }
+}
+
+static engine_outcome engine_next_deadline(weivel_standard_wire_engine *handle, int64_t *deadline) {
+    engine *engine = ENGINE_OF(handle);
+    int64_t earliest;
+    if (engine == NULL || deadline == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    earliest = earliest_deadline(engine);
+    *deadline = earliest;
+    return earliest == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+/** The connections whose handshake or list ran out at `now`, and those still holding a provider past its deadline. */
+static size_t collect_expired(engine *engine, int64_t now, uint64_t *ids, size_t capacity) {
+    size_t count = 0;
+    engine_connection *connection;
+    weivel_standard_lock_acquire(engine->registry);
+    engine->now = now;
+    for (connection = engine->connections; connection != NULL && count < capacity; connection = connection->next) {
+        int expired = connection->state != STATE_OPEN && connection->state != STATE_ENDED &&
+                      connection->deadline <= now;
+        size_t at;
+        for (at = 0; !expired && at < connection->listed_count; at++) {
+            engine_provider *provider = connection->listed[at];
+            expired = provider != NULL && !connection->listed_withdrawn[at] && provider->withdrawal_deadline != 0 &&
+                      provider->withdrawal_deadline <= now && connection->state != STATE_ENDED;
+        }
+        if (expired) {
+            ids[count++] = connection->id;
+        }
+    }
+    weivel_standard_lock_release(engine->registry);
+    return count;
+}
+
+static engine_outcome engine_advance(weivel_standard_wire_engine *handle, int64_t now, uint32_t *pending) {
+    engine *engine = ENGINE_OF(handle);
+    uint64_t expired[64];
+    size_t count;
+    size_t at;
+    if (engine == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    do {
+        count = collect_expired(engine, now, expired, 64);
+        for (at = 0; at < count; at++) {
+            engine_connection *connection = engine_find_connection(engine, expired[at]);
+            if (connection != NULL) {
+                engine_end_connection(engine, connection, WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE,
+                                      "a deadline passed");
+            }
+        }
+    } while (count == 64);
+    engine_announce_deadline(engine);
+    if (pending != NULL) {
+        *pending = engine_pending(engine);
+    }
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+static engine_outcome engine_mark_thread(weivel_standard_wire_engine *handle, uint32_t mark) {
+    engine *engine = ENGINE_OF(handle);
+    if (engine == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    engine_set_thread_marked(engine, mark != 0);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+#define AREA_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_area, out_length) + sizeof(size_t))
+
+/** 1 when a paused connection's queues are both below their low-water marks, which clears its pause. */
+static int drained_below_low_water(engine *engine, engine_connection *connection) {
+    int resumed = 0;
+    weivel_standard_lock_acquire(connection->lock);
+    weivel_standard_lock_acquire(engine->queue);
+    if (connection->paused && connection->records < engine->bounds.records_high / 2 &&
+        connection->feed_frames < engine->bounds.feed_frames_high / 2) {
+        connection->paused = 0;
+        resumed = 1;
+    }
+    weivel_standard_lock_release(engine->queue);
+    weivel_standard_lock_release(connection->lock);
+    return resumed;
+}
+
+void engine_resume_if_drained(engine *engine, engine_connection *connection) {
+    if (connection != NULL && drained_below_low_water(engine, connection)) {
+        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, NULL, connection->id);
+    }
+}
+
+static engine_outcome engine_records(weivel_standard_wire_engine *handle, weivel_standard_wire_engine_area *area,
+                                     uint32_t *count, uint32_t *pending) {
+    engine *engine = ENGINE_OF(handle);
+    uint32_t moved = 0;
+    engine_outcome outcome = WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    engine_connection *drained[64];
+    size_t drained_count = 0;
+    size_t at;
+    if (engine == NULL || area == NULL || area->size < AREA_FIRST_SHAPE || area->out == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    area->out_length = 0;
+    weivel_standard_lock_acquire(engine->queue);
+    while (engine->records != NULL && drained_count < 64) {
+        engine_record *record = engine->records;
+        if (record->length > area->out_capacity - area->out_length) {
+            if (moved == 0) {
+                outcome = WEIVEL_STANDARD_WIRE_ENGINE_SPACE;
+                if (count != NULL) {
+                    *count = (uint32_t)record->length;
+                }
+            }
+            break;
+        }
+        memcpy(area->out + area->out_length, record->bytes, record->length);
+        area->out_length += record->length;
+        engine->records = record->next;
+        if (engine->records == NULL) {
+            engine->records_tail = NULL;
+        }
+        engine->record_count--;
+        if (record->owner != NULL) {
+            record->owner->records--;
+            drained[drained_count++] = record->owner;
+        }
+        weivel_standard_memory_release(record);
+        moved++;
+    }
+    if (pending != NULL) {
+        *pending = engine->record_count;
+    }
+    weivel_standard_lock_release(engine->queue);
+    for (at = 0; at < drained_count; at++) {
+        engine_resume_if_drained(engine, drained[at]);
+    }
+    if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_SPACE) {
+        return outcome;
+    }
+    if (count != NULL) {
+        *count = moved;
+    }
+    return moved == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+/* Calls defined in the other sources, gathered into the table. */
+engine_outcome engine_contract_call(weivel_standard_wire_engine *, const char *, const weivel_standard_description *,
+                                    weivel_standard_refusal *);
+engine_outcome engine_export_call(weivel_standard_wire_engine *, const weivel_standard_host_export *, uint64_t *);
+engine_outcome engine_provide_call(weivel_standard_wire_engine *, uint64_t,
+                                   const weivel_standard_wire_engine_provider *, uint64_t *);
+engine_outcome engine_withdraw_call(weivel_standard_wire_engine *, uint64_t);
+engine_outcome engine_open_call(weivel_standard_wire_engine *, const weivel_standard_wire_engine_opening *,
+                                uint64_t *);
+engine_outcome engine_feed_call(weivel_standard_wire_engine *, uint64_t, const uint8_t *, size_t,
+                                weivel_standard_wire_engine_area *, uint32_t *, uint32_t *);
+engine_outcome engine_take_call(weivel_standard_wire_engine *, uint64_t, uint8_t *, size_t, size_t *, size_t *);
+engine_outcome engine_writable_call(weivel_standard_wire_engine *, uint64_t);
+engine_outcome engine_end_call(weivel_standard_wire_engine *, uint64_t, uint32_t, uint32_t *);
+engine_outcome engine_adopt_call(weivel_standard_wire_engine *, const weivel_standard_wire_engine_adoption *,
+                                 uint64_t *, uint64_t *);
+engine_outcome engine_call_call(weivel_standard_wire_engine *, weivel_standard_wire_engine_area *, uint64_t,
+                                uint32_t, uint64_t *);
+engine_outcome engine_invoke_call(weivel_standard_wire_engine *, weivel_standard_wire_engine_area *, const void *,
+                                  const weivel_standard_description *, uint32_t, uint64_t *);
+engine_outcome engine_answer_call(weivel_standard_wire_engine *, weivel_standard_wire_engine_area *, uint64_t,
+                                  uint32_t);
+engine_outcome engine_release_call(weivel_standard_wire_engine *, uint64_t, uint32_t *);
+engine_outcome engine_description_call(weivel_standard_wire_engine *, uint64_t,
+                                       const weivel_standard_description **);
+engine_outcome engine_stand_in_call_api(weivel_standard_wire_engine *, uint64_t, const void **);
+int engine_is_stand_in_call(weivel_standard_wire_engine *, const void *);
+engine_outcome engine_run_call(weivel_standard_wire_engine *, uint64_t, weivel_standard_wire_engine_area *,
+                               uint32_t *);
+engine_outcome engine_mirrored_call(weivel_standard_wire_engine *, uint64_t, uint32_t);
+engine_outcome engine_forget_call(weivel_standard_wire_engine *, uint64_t);
+
+static const weivel_standard_wire_engine_functions FUNCTIONS = {
+    (uint32_t)sizeof(weivel_standard_wire_engine_functions),
+    WEIVEL_STANDARD_WIRE_ENGINE_VERSION,
+    engine_create,
+    engine_destroy,
+    engine_advance,
+    engine_next_deadline,
+    engine_mark_thread,
+    engine_records,
+    engine_contract_call,
+    engine_export_call,
+    engine_provide_call,
+    engine_withdraw_call,
+    engine_open_call,
+    engine_feed_call,
+    engine_take_call,
+    engine_writable_call,
+    engine_end_call,
+    engine_adopt_call,
+    engine_call_call,
+    engine_invoke_call,
+    engine_answer_call,
+    engine_release_call,
+    engine_description_call,
+    engine_stand_in_call_api,
+    engine_is_stand_in_call,
+    engine_run_call,
+    engine_mirrored_call,
+    engine_forget_call,
+};
+
+const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version) {
+    if (version == 0 || version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
+        return NULL;
+    }
+    return &FUNCTIONS;
+}

@@ -1001,11 +1001,11 @@ static void a_frame_carries_its_header_and_length(void) {
           WEIVEL_STATUS_MALFORMED);
     CHECK(weivel_standard_wire_frame_parse(buffer.bytes, 10, &read, &payload, &payload_length) ==
           WEIVEL_STATUS_MALFORMED);
-    buffer.bytes[4] = WEIVEL_STANDARD_WIRE_RELEASE;
+    buffer.bytes[4] = WEIVEL_STANDARD_WIRE_KIND_LAST;
     CHECK(weivel_standard_wire_frame_parse(buffer.bytes, buffer.length, &read, &payload, &payload_length) ==
           WEIVEL_STATUS_OK);
-    CHECK(read.kind == WEIVEL_STANDARD_WIRE_RELEASE);
-    buffer.bytes[4] = WEIVEL_STANDARD_WIRE_RELEASE + 1;
+    CHECK(read.kind == WEIVEL_STANDARD_WIRE_WITHDRAWN);
+    buffer.bytes[4] = WEIVEL_STANDARD_WIRE_KIND_LAST + 1;
     CHECK(weivel_standard_wire_frame_parse(buffer.bytes, buffer.length, &read, &payload, &payload_length) ==
           WEIVEL_STATUS_MALFORMED);
     header.kind = 0;

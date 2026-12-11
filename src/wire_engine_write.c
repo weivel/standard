@@ -1,0 +1,283 @@
+#include "wire_engine_internal.h"
+
+#include "allocation.h"
+#include "wire_bytes.h"
+
+#include <string.h>
+
+/** A buffer whose memory ran out: every later put is a no-op and it holds no bytes. */
+#define BUFFER_FAILED SIZE_MAX
+
+static int reserve(weivel_standard_wire_buffer *buffer, size_t more) {
+    int out_of_memory = 0;
+    if (buffer->capacity == BUFFER_FAILED) {
+        return 0;
+    }
+    if (weivel_standard_wire_buffer_reserve(buffer, more, SIZE_MAX, &out_of_memory)) {
+        return 1;
+    }
+    weivel_standard_wire_buffer_release(buffer);
+    buffer->capacity = BUFFER_FAILED;
+    return 0;
+}
+
+void engine_put_bytes(weivel_standard_wire_buffer *buffer, const void *bytes, size_t length) {
+    if (length > 0 && reserve(buffer, length)) {
+        memcpy(buffer->bytes + buffer->length, bytes, length);
+        buffer->length += length;
+    }
+}
+
+void engine_put_u32(weivel_standard_wire_buffer *buffer, uint32_t value) {
+    uint8_t bytes[4];
+    wire_put_u32(bytes, value);
+    engine_put_bytes(buffer, bytes, sizeof bytes);
+}
+
+void engine_put_u64(weivel_standard_wire_buffer *buffer, uint64_t value) {
+    uint8_t bytes[8];
+    wire_put_u64(bytes, value);
+    engine_put_bytes(buffer, bytes, sizeof bytes);
+}
+
+void engine_put_text(weivel_standard_wire_buffer *buffer, const char *text) {
+    size_t length = strlen(text);
+    engine_put_u32(buffer, (uint32_t)length);
+    engine_put_bytes(buffer, text, length);
+}
+
+int engine_frame_begin(weivel_standard_wire_buffer *buffer, uint32_t kind, uint64_t call, uint32_t operation,
+                       uint32_t status) {
+    memset(buffer, 0, sizeof *buffer);
+    buffer->size = (uint32_t)sizeof *buffer;
+    engine_put_u32(buffer, 0);
+    engine_put_u32(buffer, kind);
+    engine_put_u64(buffer, call);
+    engine_put_u32(buffer, operation);
+    engine_put_u32(buffer, status);
+    return buffer->bytes != NULL;
+}
+
+int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer) {
+    if (buffer->bytes == NULL || buffer->length < WEIVEL_STANDARD_WIRE_HEADER_SIZE ||
+        buffer->length > engine->limits.frame_bytes || buffer->length - 4 > UINT32_MAX) {
+        return 0;
+    }
+    wire_put_u32(buffer->bytes, (uint32_t)(buffer->length - 4));
+    return 1;
+}
+
+void engine_free_outgoing(engine_connection *connection) {
+    while (connection->outgoing != NULL) {
+        engine_frame *frame = connection->outgoing;
+        connection->outgoing = frame->next;
+        weivel_standard_memory_release(frame->bytes);
+        weivel_standard_memory_release(frame);
+    }
+    connection->outgoing_tail = NULL;
+}
+
+/** Pops the head frame once written; the caller holds the connection's lock. Answers 1 when a feed-made one left. */
+static int pop_written(engine_connection *connection) {
+    engine_frame *frame = connection->outgoing;
+    int feed_made = frame->feed_made != 0;
+    connection->outgoing = frame->next;
+    if (connection->outgoing == NULL) {
+        connection->outgoing_tail = NULL;
+    }
+    if (feed_made && connection->feed_frames > 0) {
+        connection->feed_frames--;
+    }
+    weivel_standard_memory_release(frame->bytes);
+    weivel_standard_memory_release(frame);
+    return feed_made;
+}
+
+/**
+ * Writes what is queued, as the thread that put a frame on an empty queue: `try_write` outside the lock, until the
+ * queue is empty or the transport would block, when an OUTGOING record hands the connection to the host's writer.
+ */
+static void write_by_combining(engine_connection *connection) {
+    engine *engine = connection->engine;
+    int handed = 0;
+    int drained_feed = 0;
+    for (;;) {
+        const uint8_t *bytes;
+        size_t left;
+        size_t written;
+        weivel_standard_lock_acquire(connection->lock);
+        if (connection->outgoing == NULL || connection->state == STATE_ENDED) {
+            if (connection->state == STATE_ENDED) {
+                engine_free_outgoing(connection);
+            }
+            connection->writing = 0;
+            weivel_standard_lock_release(connection->lock);
+            break;
+        }
+        bytes = connection->outgoing->bytes + connection->outgoing->written;
+        left = connection->outgoing->length - connection->outgoing->written;
+        weivel_standard_lock_release(connection->lock);
+        written = connection->try_write(connection->try_write_context, bytes, left);
+        weivel_standard_lock_acquire(connection->lock);
+        if (written > left) {
+            written = 0;
+        }
+        connection->outgoing->written += written;
+        if (connection->outgoing->written == connection->outgoing->length) {
+            drained_feed |= pop_written(connection);
+        } else if (written < left) {
+            connection->writing = 0;
+            connection->handed_to_writer = 1;
+            handed = 1;
+            weivel_standard_lock_release(connection->lock);
+            break;
+        }
+        weivel_standard_lock_release(connection->lock);
+    }
+    if (handed) {
+        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, NULL, connection->id);
+    }
+    if (drained_feed) {
+        engine_resume_if_drained(engine, connection);
+    }
+}
+
+int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made) {
+    engine_frame *frame;
+    if (connection->state == STATE_ENDED) {
+        weivel_standard_memory_release(bytes);
+        return 0;
+    }
+    frame = weivel_standard_memory_allocate_zeroed(1, sizeof *frame);
+    if (frame == NULL) {
+        weivel_standard_memory_release(bytes);
+        return 0;
+    }
+    frame->bytes = bytes;
+    frame->length = length;
+    frame->feed_made = feed_made;
+    if (connection->outgoing_tail == NULL) {
+        connection->outgoing = frame;
+    } else {
+        connection->outgoing_tail->next = frame;
+    }
+    connection->outgoing_tail = frame;
+    if (feed_made) {
+        connection->feed_frames++;
+    }
+    if (!connection->writing && !connection->handed_to_writer) {
+        connection->writing = 1;
+        return 1;
+    }
+    return 0;
+}
+
+void engine_write_queued(engine_connection *connection) {
+    write_by_combining(connection);
+}
+
+void engine_write_frame(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made) {
+    int writes;
+    weivel_standard_lock_acquire(connection->lock);
+    writes = engine_queue_frame_locked(connection, bytes, length, feed_made);
+    weivel_standard_lock_release(connection->lock);
+    if (writes) {
+        write_by_combining(connection);
+    }
+}
+
+/** Finishes a frame and queues it under the lock the caller holds; answers 1 when the caller must then write. */
+int engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made) {
+    int writes;
+    if (!engine_frame_finish(connection->engine, frame)) {
+        weivel_standard_wire_buffer_release(frame);
+        return 0;
+    }
+    writes = engine_queue_frame_locked(connection, frame->bytes, frame->length, feed_made);
+    frame->bytes = NULL;
+    frame->length = 0;
+    frame->capacity = 0;
+    return writes;
+}
+
+void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made) {
+    if (!engine_frame_finish(connection->engine, frame)) {
+        weivel_standard_wire_buffer_release(frame);
+        return;
+    }
+    engine_write_frame(connection, frame->bytes, frame->length, feed_made);
+    frame->bytes = NULL;
+    frame->length = 0;
+    frame->capacity = 0;
+}
+
+engine_outcome engine_take_call(weivel_standard_wire_engine *handle, uint64_t id, uint8_t *to, size_t capacity,
+                                size_t *length, size_t *needed) {
+    engine *engine = ENGINE_OF(handle);
+    engine_connection *connection;
+    size_t copied = 0;
+    int drained_feed = 0;
+    if (engine == NULL || to == NULL || length == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    *length = 0;
+    connection = engine_find_connection(engine, id);
+    if (connection == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    if (connection->state == STATE_ENDED) {
+        weivel_standard_lock_release(connection->lock);
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    while (connection->outgoing != NULL && copied < capacity) {
+        engine_frame *frame = connection->outgoing;
+        size_t part = frame->length - frame->written;
+        if (part > capacity - copied) {
+            part = capacity - copied;
+        }
+        memcpy(to + copied, frame->bytes + frame->written, part);
+        copied += part;
+        frame->written += part;
+        if (frame->written == frame->length) {
+            drained_feed |= pop_written(connection);
+        }
+    }
+    if (needed != NULL) {
+        *needed = connection->outgoing == NULL ? 0 : connection->outgoing->length - connection->outgoing->written;
+    }
+    weivel_standard_lock_release(connection->lock);
+    *length = copied;
+    if (drained_feed) {
+        engine_resume_if_drained(engine, connection);
+    }
+    return copied == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+engine_outcome engine_writable_call(weivel_standard_wire_engine *handle, uint64_t id) {
+    engine *engine = ENGINE_OF(handle);
+    engine_connection *connection;
+    int writes;
+    if (engine == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    connection = engine_find_connection(engine, id);
+    if (connection == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    if (connection->state == STATE_ENDED) {
+        weivel_standard_lock_release(connection->lock);
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    connection->handed_to_writer = 0;
+    writes = connection->outgoing != NULL && !connection->writing;
+    if (writes) {
+        connection->writing = 1;
+    }
+    weivel_standard_lock_release(connection->lock);
+    if (writes) {
+        write_by_combining(connection);
+    }
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}

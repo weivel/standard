@@ -1,0 +1,529 @@
+#include "wire_engine_internal.h"
+
+#include "allocation.h"
+#include "wire_bytes.h"
+
+#include <string.h>
+
+/**
+ * @file
+ * A C caller's call into a stand-in (spec 10.7): the inputs encoded on the caller's thread, the frame written by
+ * combining, and the thread waiting on its own condition, holding no lock, until the feeder decodes the answer into
+ * the caller's answers and wakes it. A release through a stand-in crosses as the ONE_WAY its holding asks.
+ */
+
+static const char ENDED_REFUSAL[] = "the connection to the program providing it ended";
+static const char BOUND_REFUSAL[] = "too many things are held or in flight across this connection";
+static const char REFUSED_ACROSS[] = "the program across refused the call";
+
+void engine_send_release_of(engine_connection *connection, const engine_stand_in *stand_in, size_t operation,
+                            uint64_t id);
+
+/* The storage a decoded answer keeps its block in. */
+
+static const weivel_standard_described_type *type_named(const engine_shape *shape, const char *name) {
+    size_t at;
+    for (at = 0; name != NULL && at < shape->description->type_count; at++) {
+        if (strcmp(shape->description->types[at].name, name) == 0) {
+            return &shape->description->types[at];
+        }
+    }
+    return NULL;
+}
+
+/** Frees the block a decode kept in an answer's STORAGE member, for a release of that answer. */
+static void free_storage_of(const engine_shape *shape, const weivel_standard_described_parameter *parameter,
+                            void *answer) {
+    const weivel_standard_described_type *type =
+        parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_POINTER ? type_named(shape, parameter->type) : NULL;
+    size_t at;
+    uint32_t size;
+    if (type == NULL || answer == NULL) {
+        return;
+    }
+    memcpy(&size, answer, sizeof size);
+    for (at = 0; at < type->member_count; at++) {
+        const weivel_standard_described_member *member = &type->members[at];
+        if (member->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_STORAGE && member->offset + sizeof(void *) <= size) {
+            void *storage = NULL;
+            memcpy(&storage, (char *)answer + member->offset, sizeof storage);
+            weivel_standard_wire_storage_release(storage);
+            storage = NULL;
+            memcpy((char *)answer + member->offset, &storage, sizeof storage);
+        }
+    }
+}
+
+/* Waiting. */
+
+static void wake(engine_waiting *waiting, uint32_t status, uint32_t broken) {
+    weivel_standard_lock_acquire(waiting->lock);
+    waiting->status = status;
+    waiting->broken = broken;
+    waiting->done = 1;
+    weivel_standard_lock_wake_waiters(waiting->lock);
+    weivel_standard_lock_release(waiting->lock);
+}
+
+static void await(engine_waiting *waiting) {
+    weivel_standard_lock_acquire(waiting->lock);
+    while (!waiting->done) {
+        weivel_standard_lock_wait(waiting->lock);
+    }
+    weivel_standard_lock_release(waiting->lock);
+}
+
+void engine_fail_waiting(engine_connection *connection) {
+    engine_waiting *waiting;
+    weivel_standard_lock_acquire(connection->lock);
+    waiting = connection->waiting;
+    connection->waiting = NULL;
+    weivel_standard_lock_release(connection->lock);
+    while (waiting != NULL) {
+        engine_waiting *next = waiting->next;
+        wake(waiting, WEIVEL_STATUS_REFUSED, 1);
+        waiting = next;
+    }
+}
+
+static engine_waiting *unlink_waiting(engine_connection *connection, uint64_t call) {
+    engine_waiting **link;
+    engine_waiting *found = NULL;
+    weivel_standard_lock_acquire(connection->lock);
+    for (link = &connection->waiting; *link != NULL; link = &(*link)->next) {
+        if ((*link)->call == call) {
+            found = *link;
+            *link = found->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(connection->lock);
+    return found;
+}
+
+/* The answer, on the feeder. */
+
+/** Keeps the blocks an answer with no release took, as long as the stand-in that answered it (spec 9.2 rule 3). */
+static int keep_blocks(engine_stand_in *stand_in, void **storages, size_t count, int *refused) {
+    engine *engine = stand_in->engine;
+    size_t at;
+    size_t blocks = 0;
+    for (at = 0; at < count; at++) {
+        blocks += storages[at] != NULL;
+    }
+    if (blocks == 0) {
+        return 1;
+    }
+    weivel_standard_lock_acquire(engine->counts);
+    if (stand_in->kept_count + blocks > engine->bounds.kept_answers) {
+        weivel_standard_lock_release(engine->counts);
+        *refused = 1;
+        return 0;
+    }
+    if (stand_in->kept_count + blocks > stand_in->kept_capacity) {
+        size_t capacity = (stand_in->kept_count + blocks) * 2;
+        void **grown = weivel_standard_memory_reallocate(stand_in->kept, capacity * sizeof *grown);
+        if (grown == NULL) {
+            weivel_standard_lock_release(engine->counts);
+            return 0;
+        }
+        stand_in->kept = grown;
+        stand_in->kept_capacity = capacity;
+    }
+    for (at = 0; at < count; at++) {
+        if (storages[at] != NULL) {
+            stand_in->kept[stand_in->kept_count++] = storages[at];
+            storages[at] = NULL;
+        }
+    }
+    weivel_standard_lock_release(engine->counts);
+    return 1;
+}
+
+/** The handles an answer made were answered by a call that lent definitions still held for them. */
+static void mark_received_lending(engine_connection *connection, const engine_crossing *crossing, uint64_t call) {
+    size_t at;
+    weivel_standard_lock_acquire(connection->lock);
+    for (at = 0; at < crossing->handle_count; at++) {
+        engine_received_handle *received = (engine_received_handle *)(uintptr_t)crossing->handles[at];
+        received->lending_call = call;
+    }
+    weivel_standard_lock_release(connection->lock);
+}
+
+static int lends_past_the_call(const engine_waiting *waiting, uint32_t status) {
+    return waiting->lent_count > 0 && status == WEIVEL_STATUS_OK &&
+           !weivel_standard_wire_operation_borrows(waiting->shape->wire, waiting->operation);
+}
+
+static weivel_status decode_answers(engine_connection *connection, engine_waiting *waiting, const uint8_t *payload,
+                                    size_t length) {
+    engine_crossing crossing;
+    weivel_standard_wire_handles handles;
+    size_t count = waiting->shape->description->operations[waiting->operation].parameter_count;
+    void **storages = weivel_standard_memory_allocate_zeroed(count, sizeof(void *));
+    weivel_status status;
+    int refused = 0;
+    if (storages == NULL) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
+    }
+    engine_crossing_begin(&crossing, connection, waiting->shape, WEIVEL_STANDARD_WIRE_ANSWERS, waiting->operation,
+                          waiting->call | ENGINE_OWN_CALL, waiting->stand_in->reference);
+    handles = engine_handles_for(&crossing);
+    status = weivel_standard_wire_decode(waiting->shape->wire, waiting->operation, WEIVEL_STANDARD_WIRE_ANSWERS,
+                                         payload, length, waiting->arguments, &handles, &connection->engine->limits,
+                                         storages, NULL);
+    if (status == WEIVEL_STATUS_OK) {
+        if (crossing.received_held != NULL) {
+            engine_crossing_carry(&crossing);
+        } else {
+            engine_attach_holdings(connection, crossing.call, crossing.ids, crossing.count,
+                                   waiting->stand_in->reference);
+        }
+        if (lends_past_the_call(waiting, status)) {
+            mark_received_lending(connection, &crossing, waiting->call | ENGINE_OWN_CALL);
+        }
+        if (!keep_blocks(waiting->stand_in, storages, count - 1, &refused)) {
+            status = refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
+        }
+    }
+    for (count = 0; count + 1 < waiting->shape->description->operations[waiting->operation].parameter_count;
+         count++) {
+        weivel_standard_wire_storage_release(storages[count]);
+    }
+    weivel_standard_memory_release(storages);
+    engine_crossing_free(&crossing);
+    return status;
+}
+
+static weivel_status decode_refusal(engine_connection *connection, engine_waiting *waiting, const uint8_t *payload,
+                                    size_t length) {
+    size_t count = waiting->shape->description->operations[waiting->operation].parameter_count;
+    void **storages = weivel_standard_memory_allocate_zeroed(count, sizeof(void *));
+    weivel_status status;
+    int refused = 0;
+    if (storages == NULL) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
+    }
+    status = weivel_standard_wire_decode(waiting->shape->wire, waiting->operation, WEIVEL_STANDARD_WIRE_REFUSAL,
+                                         payload, length, waiting->arguments, NULL, &connection->engine->limits,
+                                         storages, NULL);
+    if (status == WEIVEL_STATUS_OK) {
+        keep_blocks(waiting->stand_in, storages, count - 1, &refused);
+    }
+    for (count = 0; count + 1 < waiting->shape->description->operations[waiting->operation].parameter_count;
+         count++) {
+        weivel_standard_wire_storage_release(storages[count]);
+    }
+    weivel_standard_memory_release(storages);
+    return status;
+}
+
+engine_outcome engine_read_answer(engine_connection *connection, const weivel_standard_wire_header *header,
+                                  const uint8_t *payload, size_t length) {
+    engine_waiting *waiting = unlink_waiting(connection, header->call);
+    uint32_t status = header->status;
+    weivel_status decoded = WEIVEL_STATUS_OK;
+    if (waiting == NULL || header->operation != waiting->operation) {
+        if (waiting != NULL) {
+            wake(waiting, WEIVEL_STATUS_REFUSED, 1);
+        }
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    if (status > WEIVEL_STATUS_OUT_OF_MEMORY) {
+        status = WEIVEL_STATUS_REFUSED;
+    }
+    if (status == WEIVEL_STATUS_OK) {
+        decoded = decode_answers(connection, waiting, payload, length);
+        if (decoded == WEIVEL_STATUS_REFUSED) {
+            status = WEIVEL_STATUS_REFUSED;
+            decoded = WEIVEL_STATUS_OK;
+            waiting->refusal_missing = 1;
+        }
+    } else if (status == WEIVEL_STATUS_REFUSED && engine_takes_refusal(waiting->shape, waiting->operation)) {
+        if (length == 0) {
+            waiting->refusal_missing = 1;
+        } else {
+            decoded = decode_refusal(connection, waiting, payload, length);
+        }
+    }
+    if (decoded != WEIVEL_STATUS_OK) {
+        wake(waiting, WEIVEL_STATUS_REFUSED, 1);
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    if (!lends_past_the_call(waiting, status)) {
+        engine_end_holdings_of_call(connection, waiting->call | ENGINE_OWN_CALL, waiting->lent, waiting->lent_count,
+                                    1);
+    }
+    wake(waiting, status, 0);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+/* Calling. */
+
+static weivel_status refuse_locally(engine_stand_in *stand_in, size_t operation, void **arguments,
+                                    const char *detail) {
+    const weivel_standard_described_operation *described = &stand_in->shape->description->operations[operation];
+    if (engine_takes_refusal(stand_in->shape, operation)) {
+        void *refusal = NULL;
+        memcpy(&refusal, arguments[described->parameter_count - 2], sizeof refusal);
+        engine_fill_refusal(stand_in->shape, operation, refusal, detail);
+    }
+    return WEIVEL_STATUS_REFUSED;
+}
+
+/** Counts a call this side makes in, unless past the outgoing caps (never above what the other side serves). */
+static int count_call_in(engine_connection *connection, int blocking, uint64_t *call) {
+    engine *engine = connection->engine;
+    int counted = 0;
+    weivel_standard_lock_acquire(connection->lock);
+    if (connection->state == STATE_OPEN &&
+        (blocking ? connection->calls_blocking < engine->bounds.blocking_per_connection
+                  : connection->calls_nonblocking < engine->bounds.nonblocking_per_connection)) {
+        if (blocking) {
+            connection->calls_blocking++;
+        } else {
+            connection->calls_nonblocking++;
+        }
+        *call = ++connection->last_call;
+        counted = 1;
+    }
+    weivel_standard_lock_release(connection->lock);
+    return counted;
+}
+
+static void count_call_out(engine_connection *connection, int blocking) {
+    weivel_standard_lock_acquire(connection->lock);
+    if (blocking) {
+        connection->calls_blocking--;
+    } else {
+        connection->calls_nonblocking--;
+    }
+    weivel_standard_lock_release(connection->lock);
+}
+
+static void begin_call_frame(const engine_stand_in *stand_in, weivel_standard_wire_buffer *frame, uint64_t call,
+                             size_t operation, uint64_t cause) {
+    if (stand_in->backend == BACKEND_ENTRY) {
+        engine_frame_begin(frame, WEIVEL_STANDARD_WIRE_CALL, call, (uint32_t)operation, WEIVEL_STATUS_OK);
+        engine_put_u32(frame, (uint32_t)stand_in->target);
+    } else {
+        engine_frame_begin(frame, WEIVEL_STANDARD_WIRE_DEFINITION_CALL, call, (uint32_t)operation, WEIVEL_STATUS_OK);
+        engine_put_u64(frame, stand_in->target);
+    }
+    engine_put_u64(frame, cause);
+}
+
+static engine_waiting *make_waiting(engine_stand_in *stand_in, size_t operation, void **arguments, uint64_t call,
+                                    uint64_t cause, const engine_crossing *crossing) {
+    engine_waiting *waiting = weivel_standard_memory_allocate_zeroed(1, sizeof *waiting);
+    if (waiting == NULL) {
+        return NULL;
+    }
+    waiting->lock = weivel_standard_lock_create();
+    if (crossing->count > 0) {
+        waiting->lent = weivel_standard_memory_allocate(crossing->count * sizeof *waiting->lent);
+    }
+    if (waiting->lock == NULL || (crossing->count > 0 && waiting->lent == NULL)) {
+        weivel_standard_lock_destroy(waiting->lock);
+        weivel_standard_memory_release(waiting->lent);
+        weivel_standard_memory_release(waiting);
+        return NULL;
+    }
+    if (crossing->count > 0) {
+        memcpy(waiting->lent, crossing->ids, crossing->count * sizeof *waiting->lent);
+    }
+    waiting->lent_count = crossing->count;
+    waiting->call = call;
+    waiting->cause = cause;
+    waiting->shape = stand_in->shape;
+    waiting->operation = operation;
+    waiting->arguments = arguments;
+    waiting->stand_in = stand_in;
+    return waiting;
+}
+
+static void free_waiting(engine_waiting *waiting) {
+    weivel_standard_lock_destroy(waiting->lock);
+    weivel_standard_memory_release(waiting->lent);
+    weivel_standard_memory_release(waiting);
+}
+
+/** Queues the frame and the waiting call together, so the answer always finds it; 0 once the connection ended. */
+static int send_waiting(engine_connection *connection, engine_waiting *waiting, weivel_standard_wire_buffer *frame) {
+    int writes;
+    weivel_standard_lock_acquire(connection->lock);
+    if (connection->state != STATE_OPEN) {
+        weivel_standard_lock_release(connection->lock);
+        weivel_standard_wire_buffer_release(frame);
+        return 0;
+    }
+    waiting->next = connection->waiting;
+    connection->waiting = waiting;
+    writes = engine_send_locked(connection, frame, 0);
+    weivel_standard_lock_release(connection->lock);
+    if (writes) {
+        engine_write_queued(connection);
+    }
+    return 1;
+}
+
+static weivel_status call_across(engine_stand_in *stand_in, size_t operation, void **arguments) {
+    engine_connection *connection = stand_in->connection;
+    int blocking = engine_is_blocking(stand_in->shape, operation);
+    uint64_t cause = engine_thread_cause() != 0 ? engine_thread_cause() : engine_fresh_cause(connection->engine);
+    uint64_t call = 0;
+    engine_crossing crossing;
+    weivel_standard_wire_handles handles;
+    weivel_standard_wire_buffer frame;
+    engine_waiting *waiting;
+    weivel_status status;
+    if (!count_call_in(connection, blocking, &call)) {
+        return refuse_locally(stand_in, operation, arguments,
+                              engine_state_of(connection) == STATE_ENDED ? ENDED_REFUSAL : BOUND_REFUSAL);
+    }
+    engine_crossing_begin(&crossing, connection, stand_in->shape, WEIVEL_STANDARD_WIRE_INPUTS, operation,
+                          call | ENGINE_OWN_CALL, 0);
+    handles = engine_handles_for(&crossing);
+    begin_call_frame(stand_in, &frame, call, operation, cause);
+    status = weivel_standard_wire_encode(stand_in->shape->wire, operation, WEIVEL_STANDARD_WIRE_INPUTS, arguments,
+                                         &handles, &connection->engine->limits, &frame, NULL);
+    waiting = status == WEIVEL_STATUS_OK ? make_waiting(stand_in, operation, arguments, call, cause, &crossing) : NULL;
+    if (waiting == NULL || !send_waiting(connection, waiting, &frame)) {
+        int bound = crossing.refused_by_bound;
+        engine_crossing_undo(&crossing);
+        engine_crossing_free(&crossing);
+        weivel_standard_wire_buffer_release(&frame);
+        if (waiting != NULL) {
+            free_waiting(waiting);
+        }
+        count_call_out(connection, blocking);
+        if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+            return status;
+        }
+        return status != WEIVEL_STATUS_OK && !bound ? WEIVEL_STATUS_MALFORMED
+                                                    : refuse_locally(stand_in, operation, arguments,
+                                                                     bound ? BOUND_REFUSAL : ENDED_REFUSAL);
+    }
+    engine_crossing_free(&crossing);
+    await(waiting);
+    status = (weivel_status)waiting->status;
+    if (waiting->broken) {
+        status = refuse_locally(stand_in, operation, arguments, ENDED_REFUSAL);
+    } else if (waiting->refusal_missing) {
+        status = refuse_locally(stand_in, operation, arguments, REFUSED_ACROSS);
+    }
+    free_waiting(waiting);
+    count_call_out(connection, blocking);
+    return status;
+}
+
+/* Releasing through a stand-in. */
+
+/** 1 while an entry of the connection still holds holdings of `call`: a definition lent by it, not yet released. */
+static int holds_call(engine_connection *connection, uint64_t call) {
+    engine_entry *entry;
+    for (entry = connection->entries; entry != NULL; entry = entry->next) {
+        engine_holding *holding;
+        for (holding = entry->holdings; holding != NULL; holding = holding->next) {
+            if (holding->call == call) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/**
+ * Waits until the other side released every definition the handle's call lent, so once a release returns nothing
+ * made on behalf of the handle reaches the caller (`events.h`'s promise); from inside a call into one of them it
+ * returns at once, since waiting there would wait on itself.
+ */
+static void await_lent_released(engine_connection *connection, uint64_t call) {
+    if (call == 0 || engine_thread_cause() != 0) {
+        return;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    while (connection->state != STATE_ENDED && holds_call(connection, call)) {
+        weivel_standard_lock_wait(connection->lock);
+    }
+    weivel_standard_lock_release(connection->lock);
+}
+
+static void release_handle(engine_stand_in *stand_in, size_t operation, void *handle) {
+    engine_connection *connection = stand_in->connection;
+    engine_received_handle **link;
+    engine_received_handle *received = NULL;
+    uint64_t lending;
+    weivel_standard_lock_acquire(connection->lock);
+    for (link = &connection->received_handles; *link != NULL; link = &(*link)->next) {
+        if ((void *)*link == handle) {
+            received = *link;
+            *link = received->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(connection->lock);
+    if (received == NULL) {
+        return;
+    }
+    lending = received->lending_call;
+    engine_send_release_of(connection, stand_in, operation, received->id);
+    weivel_standard_memory_release(received);
+    await_lent_released(connection, lending);
+}
+
+static void release_held(engine_stand_in *stand_in, size_t operation, void *answer) {
+    engine_connection *connection = stand_in->connection;
+    engine_received_held **link;
+    engine_received_held *held = NULL;
+    weivel_standard_lock_acquire(connection->lock);
+    for (link = &connection->received_held; *link != NULL; link = &(*link)->next) {
+        if ((*link)->answer == answer) {
+            held = *link;
+            *link = held->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(connection->lock);
+    if (held == NULL) {
+        return;
+    }
+    engine_send_release_of(connection, stand_in, operation, held->id);
+    engine_end_holdings_of_call(connection, held->call, held->carried, held->carried_count, 0);
+    weivel_standard_memory_release(held->carried);
+    weivel_standard_memory_release(held);
+}
+
+static void release_through(engine_stand_in *stand_in, size_t operation, void **arguments) {
+    const weivel_standard_described_operation *described = &stand_in->shape->description->operations[operation];
+    const weivel_standard_described_parameter *parameter;
+    void *released = NULL;
+    if (described->parameter_count != 2 || stand_in->connection == NULL) {
+        return;
+    }
+    parameter = &described->parameters[1];
+    memcpy(&released, arguments[0], sizeof released);
+    if (released == NULL) {
+        return;
+    }
+    if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_HANDLE) {
+        release_handle(stand_in, operation, released);
+        return;
+    }
+    if (weivel_standard_wire_operation_releases_a_held_answer(stand_in->shape->wire, operation)) {
+        release_held(stand_in, operation, released);
+    }
+    free_storage_of(stand_in->shape, parameter, released);
+}
+
+weivel_status engine_stand_in_call(engine_stand_in *stand_in, size_t operation, void **arguments) {
+    if (stand_in->shape->description->operations[operation].returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_NOTHING) {
+        release_through(stand_in, operation, arguments);
+        return WEIVEL_STATUS_OK;
+    }
+    if (stand_in->backend == BACKEND_HOST || stand_in->connection == NULL) {
+        return refuse_locally(stand_in, operation, arguments, ENDED_REFUSAL);
+    }
+    return call_across(stand_in, operation, arguments);
+}

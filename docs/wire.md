@@ -123,6 +123,16 @@ of a definition the receiver handed across, the `u64` id of the call it crossed 
 handed in, the holder's own for one answered), then a `u32` count of at least 1 of the holdings from that call it
 ends, and nothing after. A count past what the sender holds from that call ends the connection.
 
+**A list update.** Kind LIST_UPDATE, from an export after its list, call id 0, operation 0 and status OK, none read:
+a `u32` count of withdrawn entry indexes, each a `u32`, then a `u32` count of added entries, each a `u32` index then
+the entry as the list carries one. An index is never reused on a connection, so an added entry takes the next one; an
+import ends the connection on an index it never listed, one withdrawn twice, or an added index out of order.
+
+**A withdrawal answered.** Kind WITHDRAWN, from an import, call id 0, operation 0 and status OK: the `u32` index of an
+entry the export withdrew, sent once the import holds nothing of that entry any more (its mirror forgotten, every
+handle and held answer of it released across). The export's provider is idle only once every connection that listed
+it has sent this or ended. An export ends the connection on an index it did not withdraw or one answered twice.
+
 **An answer.** Kind ANSWER, the call's id and operation, and the operation's status, a `weivel_status`. Its payload is
 the answers part on OK, the refusal part on REFUSED when the operation takes a refusal, and nothing otherwise. A call
 whose inputs a side cannot decode answers MALFORMED, and so does one whose answers it cannot encode, each with
@@ -135,9 +145,9 @@ status beyond the published `weivel_status` values as REFUSED.
 **What ends a connection.** A side ends a connection on a frame it cannot take: a kind it does not read, a payload
 shorter than its target, an entry or an id outside what it holds, an operation outside the description or one that
 does not cross, a ONE_WAY of an operation that is no release crossing, a CALL of a release, or a RELEASE counting
-past what it holds. The export reads CALL, ONE_WAY, DEFINITION_CALL, DEFINITION_ONE_WAY, RELEASE and the ANSWERs to
-its stand-ins' calls; the import reads LIST, ANSWER, DEFINITION_CALL, DEFINITION_ONE_WAY and RELEASE, and ignores a
-second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
+past what it holds. The export reads CALL, ONE_WAY, DEFINITION_CALL, DEFINITION_ONE_WAY, RELEASE, WITHDRAWN and the ANSWERs
+to its stand-ins' calls; the import reads LIST, LIST_UPDATE, ANSWER, DEFINITION_CALL, DEFINITION_ONE_WAY and RELEASE,
+and ignores a second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
 then waits out the calls in flight into what it handed across, then releases everything it held for the other: every
 handle, every held answer through its provider's release, and every definition entry. A stand-in for the other side
 stays valid memory and answers REFUSED at once from then on.
@@ -149,6 +159,35 @@ on a worker, since a call into a stand-in waits for an answer only the reader ca
 refused: they are bounded by what the connection holds. A call into a stand-in has no deadline, as a mirrored call
 has none. How many calls, held things, stand-ins and received descriptions a side keeps is bounded per connection and,
 for what outlives one, per export; the numbers are each program's, stated in its own docs.
+
+## The engine
+
+`include/weivel/wire_engine.h` is everything above, written once: the handshake, the codec, the frames, the list and
+its updates, each connection's tables and counts, the bounds, a connection's end, and the libffi stand-ins and
+invoker, as an engine that does no I/O. A host program moves the bytes with its own transport, hands them to `feed`,
+and acts on the records it drains; the engine calls out only through `wake`, `submit` (the host's pool) and each
+connection's non-blocking `try_write`. It is reached through the one table `weivel_standard_wire_engine_api` answers,
+so a process holds one engine, one libffi and one set of tables however many languages load the standard. The staged
+form a binding hands it values in is `include/weivel/wire_staged.h`, frozen apart from the wire. libffi is a pinned
+sibling, `siblings/libffi`, built from source by `cmake/libffi.cmake` and linked statically with hidden visibility.
+
+Each connection's tables follow the counting above. Both sides number their calls from 1, so a side keys a holding
+by whose call it is: a RELEASE carries the bare call id, and a side holding the same definition from its own call `n`
+and from the other side's call `n` matches its own first.
+
+The handshake inside the engine is the transport's, with the version mismatch step naming the listener's version
+beside its reason, so the connecting side's refusal names both versions. The engine refuses an opening whose nonce
+is all zero or equal to one of its last 64 openings', takes no frame longer than a handshake step before the peer
+proved the secret, and logs at most one refusal per such connection and sixteen a second for all of them.
+
+The C defaults of every bound are in `weivel_standard_wire_engine_bounds`: 4096 entries and 4096 stand-ins per
+connection, 65536 kept answers, 256 received descriptions per connection, 16 blocking and 64 non-blocking calls
+served per connection and 64 and 256 per export or import, feed-made frames high water 48 and bound 64, records high
+water 768 and bound 1024, 16384 stand-ins kept until destroy, and a withdrawn provider's importers ended after 30
+seconds. What this version does not serve yet: a HOST_NATIVE provider, and the staged calls (`adopt`, `call`,
+`invoke`, `answer`, `release`, `description`), which answer REFUSED; an operation that answers a held answer beside
+another answer reaching a definition is refused when its contract is handed in, since the codec's handles cannot tell
+which of the two a definition belongs to.
 
 ## The transport
 

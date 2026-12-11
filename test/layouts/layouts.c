@@ -15,6 +15,7 @@
 #include "weivel/value.h"
 #include "weivel/wire.h"
 #include "weivel/wire_endpoint.h"
+#include "weivel/wire_engine.h"
 
 /**
  * @file
@@ -313,6 +314,97 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_session, fingerprint);
     FIELD(weivel_standard_wire_session, deadline_milliseconds);
     SIZE(weivel_standard_wire_session);
+    FIELD(weivel_standard_wire_engine_area, size);
+    FIELD(weivel_standard_wire_engine_area, in);
+    FIELD(weivel_standard_wire_engine_area, in_capacity);
+    FIELD(weivel_standard_wire_engine_area, out);
+    FIELD(weivel_standard_wire_engine_area, out_capacity);
+    FIELD(weivel_standard_wire_engine_area, out_length);
+    FIELD(weivel_standard_wire_engine_area, in_length);
+    SIZE(weivel_standard_wire_engine_area);
+    FIELD(weivel_standard_wire_engine_bounds, size);
+    FIELD(weivel_standard_wire_engine_bounds, entries);
+    FIELD(weivel_standard_wire_engine_bounds, stand_ins);
+    FIELD(weivel_standard_wire_engine_bounds, kept_answers);
+    FIELD(weivel_standard_wire_engine_bounds, descriptions);
+    FIELD(weivel_standard_wire_engine_bounds, blocking_per_connection);
+    FIELD(weivel_standard_wire_engine_bounds, blocking_per_export);
+    FIELD(weivel_standard_wire_engine_bounds, nonblocking_per_connection);
+    FIELD(weivel_standard_wire_engine_bounds, nonblocking_per_export);
+    FIELD(weivel_standard_wire_engine_bounds, feed_frames_high);
+    FIELD(weivel_standard_wire_engine_bounds, feed_frames_bound);
+    FIELD(weivel_standard_wire_engine_bounds, records_high);
+    FIELD(weivel_standard_wire_engine_bounds, records_bound);
+    FIELD(weivel_standard_wire_engine_bounds, kept_stand_ins);
+    FIELD(weivel_standard_wire_engine_bounds, kept_answer_bytes);
+    SIZE(weivel_standard_wire_engine_bounds);
+    FIELD(weivel_standard_wire_engine_options, size);
+    FIELD(weivel_standard_wire_engine_options, version);
+    FIELD(weivel_standard_wire_engine_options, limits);
+    FIELD(weivel_standard_wire_engine_options, bounds);
+    FIELD(weivel_standard_wire_engine_options, wake);
+    FIELD(weivel_standard_wire_engine_options, wake_context);
+    FIELD(weivel_standard_wire_engine_options, submit);
+    FIELD(weivel_standard_wire_engine_options, submit_context);
+    FIELD(weivel_standard_wire_engine_options, seed);
+    FIELD(weivel_standard_wire_engine_options, withdrawal_milliseconds);
+    SIZE(weivel_standard_wire_engine_options);
+    FIELD(weivel_standard_wire_engine_opening, size);
+    FIELD(weivel_standard_wire_engine_opening, role);
+    FIELD(weivel_standard_wire_engine_opening, export_id);
+    FIELD(weivel_standard_wire_engine_opening, secret);
+    FIELD(weivel_standard_wire_engine_opening, secret_length);
+    FIELD(weivel_standard_wire_engine_opening, nonce);
+    FIELD(weivel_standard_wire_engine_opening, deadline_milliseconds);
+    FIELD(weivel_standard_wire_engine_opening, now);
+    FIELD(weivel_standard_wire_engine_opening, try_write);
+    FIELD(weivel_standard_wire_engine_opening, try_write_context);
+    SIZE(weivel_standard_wire_engine_opening);
+    FIELD(weivel_standard_wire_engine_provider, size);
+    FIELD(weivel_standard_wire_engine_provider, capability);
+    FIELD(weivel_standard_wire_engine_provider, import_name);
+    FIELD(weivel_standard_wire_engine_provider, identity);
+    FIELD(weivel_standard_wire_engine_provider, serving);
+    FIELD(weivel_standard_wire_engine_provider, definition);
+    FIELD(weivel_standard_wire_engine_provider, token);
+    SIZE(weivel_standard_wire_engine_provider);
+    FIELD(weivel_standard_wire_engine_adoption, size);
+    FIELD(weivel_standard_wire_engine_adoption, kind);
+    FIELD(weivel_standard_wire_engine_adoption, token);
+    FIELD(weivel_standard_wire_engine_adoption, description);
+    FIELD(weivel_standard_wire_engine_adoption, offered);
+    FIELD(weivel_standard_wire_engine_adoption, offered_length);
+    FIELD(weivel_standard_wire_engine_adoption, handle_type);
+    SIZE(weivel_standard_wire_engine_adoption);
+    FIELD(weivel_standard_wire_engine_functions, size);
+    FIELD(weivel_standard_wire_engine_functions, version);
+    FIELD(weivel_standard_wire_engine_functions, create);
+    FIELD(weivel_standard_wire_engine_functions, destroy);
+    FIELD(weivel_standard_wire_engine_functions, advance);
+    FIELD(weivel_standard_wire_engine_functions, next_deadline);
+    FIELD(weivel_standard_wire_engine_functions, mark_thread);
+    FIELD(weivel_standard_wire_engine_functions, records);
+    FIELD(weivel_standard_wire_engine_functions, contract);
+    FIELD(weivel_standard_wire_engine_functions, export_capabilities);
+    FIELD(weivel_standard_wire_engine_functions, provide);
+    FIELD(weivel_standard_wire_engine_functions, withdraw);
+    FIELD(weivel_standard_wire_engine_functions, open);
+    FIELD(weivel_standard_wire_engine_functions, feed);
+    FIELD(weivel_standard_wire_engine_functions, take);
+    FIELD(weivel_standard_wire_engine_functions, writable);
+    FIELD(weivel_standard_wire_engine_functions, end);
+    FIELD(weivel_standard_wire_engine_functions, adopt);
+    FIELD(weivel_standard_wire_engine_functions, call);
+    FIELD(weivel_standard_wire_engine_functions, invoke);
+    FIELD(weivel_standard_wire_engine_functions, answer);
+    FIELD(weivel_standard_wire_engine_functions, release);
+    FIELD(weivel_standard_wire_engine_functions, description);
+    FIELD(weivel_standard_wire_engine_functions, stand_in);
+    FIELD(weivel_standard_wire_engine_functions, is_stand_in);
+    FIELD(weivel_standard_wire_engine_functions, run);
+    FIELD(weivel_standard_wire_engine_functions, mirrored);
+    FIELD(weivel_standard_wire_engine_functions, forget);
+    SIZE(weivel_standard_wire_engine_functions);
 }
 
 static void print_validation_layouts(void) {

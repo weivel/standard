@@ -137,11 +137,18 @@ typedef enum weivel_standard_wire_kind {
      * Ends holdings of a definition the receiver handed across: the `u64` id, the `u64` id of the call it crossed in,
      * and a `u32` count of the holdings of that call it ends (docs/wire.md).
      */
-    WEIVEL_STANDARD_WIRE_RELEASE = 8
+    WEIVEL_STANDARD_WIRE_RELEASE = 8,
+    /**
+     * From an export after its list: entries it withdrew and entries it added, each under an index never reused on the
+     * connection (docs/wire.md).
+     */
+    WEIVEL_STANDARD_WIRE_LIST_UPDATE = 9,
+    /** From an import: the `u32` index of an entry withdrawn, once it holds nothing of that entry any more. */
+    WEIVEL_STANDARD_WIRE_WITHDRAWN = 10
 } weivel_standard_wire_kind;
 
 /** The highest kind published. */
-#define WEIVEL_STANDARD_WIRE_KIND_LAST WEIVEL_STANDARD_WIRE_RELEASE
+#define WEIVEL_STANDARD_WIRE_KIND_LAST WEIVEL_STANDARD_WIRE_WITHDRAWN
 
 /** Whose a definition crossing is, its first byte on the wire. */
 typedef enum weivel_standard_wire_whose {
