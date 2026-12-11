@@ -204,6 +204,11 @@ typedef struct engine_entry {
     size_t carried_count;
     /** A handle answered by a call that lent definitions: that call's id on the other side. */
     uint64_t lending_call;
+    /**
+     * A definition lent to a call whose answered handle the binding released: calls into it are refused while the
+     * other side still holds it for that call.
+     */
+    uint64_t refused_for;
     /** The target an answered definition or handle belongs to (an entry index or a definition id), for withdrawal. */
     uint64_t target;
 } engine_entry;
@@ -802,6 +807,12 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
 engine_outcome engine_read_one_way(engine_connection *connection, const weivel_standard_wire_header *header,
                                    const uint8_t *payload, size_t length, int into_definition);
 void engine_run_free(engine_run *run);
+/**
+ * The binding released a handle `lending_call` answered: every SERVE record still queued for a definition in `lent`
+ * is dropped and its call refused, and calls into them are refused while the other side holds them for that call.
+ */
+void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lending_call, const uint64_t *lent,
+                                  size_t lent_count);
 engine_run *engine_take_run(engine *engine, uint64_t id);
 void engine_submit_run(engine *engine, engine_run *run);
 void engine_resubmit_releases(engine *engine);

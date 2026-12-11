@@ -236,12 +236,15 @@ typedef struct host_binding {
     uint8_t answered[512];
     size_t answered_length;
     uint32_t adopted_served;
+    guarded_flag gated_seen;
+    guarded_flag gate;
 } host_binding;
 
 #define HOST_TOKEN 77u
 #define CURSOR_TOKEN 900u
 #define SERVE_INPUTS 40u
 #define ADOPTED_TOKEN 55u
+#define GATED_TOKEN 56u
 
 static void answer_staged(pair_side *side, uint64_t call, uint32_t status, const staged_bytes *staged) {
     weivel_standard_wire_engine_area area;
@@ -330,6 +333,15 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
         weivel_standard_lock_acquire(side->lock);
         binding->adopted_served++;
         weivel_standard_lock_release(side->lock);
+        answer_staged(side, wire_get_u64(record + 8), WEIVEL_STATUS_OK, &nothing);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE && wire_get_u64(record + 16) == GATED_TOKEN) {
+        staged_bytes nothing;
+        nothing.length = 0;
+        weivel_standard_lock_acquire(side->lock);
+        binding->adopted_served++;
+        weivel_standard_lock_release(side->lock);
+        flag_set(&binding->gated_seen);
+        wait_for(&binding->gate);
         answer_staged(side, wire_get_u64(record + 8), WEIVEL_STATUS_OK, &nothing);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
         uint64_t call = wire_get_u64(record + 8);
@@ -858,6 +870,149 @@ static void check_a_nested_serve_into_an_adopted_definition_is_refused_while_the
     pair_free(&made);
 }
 
+/* A binding releasing the handle of a call that lent its own definition. */
+
+static const listener *kept_listener;
+static guarded_flag subscription_released;
+static char the_subscription;
+
+static weivel_status keep_listener(void *context, const listener *heard, subscription **answered) {
+    (void)context;
+    kept_listener = heard;
+    *answered = (subscription *)(void *)&the_subscription;
+    return WEIVEL_STATUS_OK;
+}
+
+static void note_subscription_released(void *context, subscription *answered) {
+    (void)context;
+    (void)answered;
+    flag_set(&subscription_released);
+}
+
+typedef struct hearing {
+    weivel_status status;
+    guarded_flag returned;
+} hearing;
+
+static void hear_once(void *argument) {
+    hearing *heard = argument;
+    heard->status = kept_listener->hear(kept_listener->context, 3);
+    flag_set(&heard->returned);
+}
+
+typedef struct releasing {
+    pair_side *side;
+    uint64_t reference;
+} releasing;
+
+static void release_reference(void *argument) {
+    releasing *release = argument;
+    CHECK(release->side->api->release(release->side->engine, release->reference, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+/** Subscribes the binding's adopted listener through a staged call, answering the subscription handle's reference. */
+static uint64_t subscribe_adopted(pair *made, host_binding *binding, uint64_t adopted) {
+    staged_bytes inputs;
+    weivel_standard_wire_engine_area area;
+    uint64_t call = 0;
+    uint64_t handle = 0;
+    inputs.length = 0;
+    put_u64(&inputs, adopted);
+    put_u32(&inputs, 2);
+    inputs.bytes[inputs.length++] = 3;
+    area = area_of(&inputs);
+    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 0, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
+    weivel_standard_lock_acquire(made->importer.lock);
+    CHECK(binding->answered_length == 8 + 12 + 8 && wire_get_u32(binding->answered + 16) == WEIVEL_STATUS_OK);
+    handle = wire_get_u64(binding->answered + 20);
+    weivel_standard_lock_release(made->importer.lock);
+    return handle;
+}
+
+static int await_queued(pair_side *side) {
+    time_t deadline = time(NULL) + 10;
+    while (engine_pending((engine *)(void *)side->engine) == 0) {
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
+}
+
+/**
+ * The binding holds one call into its lent listener and a second waits queued behind it: releasing the subscription
+ * refuses the queued one at once and hands it to the binding never, while the call it holds still answers.
+ */
+static void check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent(void) {
+    pair made;
+    host_binding binding;
+    subscriptions provider;
+    weivel_standard_wire_engine_adoption adoption;
+    hearing held;
+    hearing queued;
+    releasing release;
+    started_thread holding_thread;
+    started_thread queued_thread;
+    started_thread releasing_thread;
+    uint64_t adopted = 0;
+    uint64_t generation = 0;
+    memset(&binding, 0, sizeof binding);
+    flag_initialise(&binding.gated_seen);
+    flag_initialise(&binding.gate);
+    flag_initialise(&subscription_released);
+    flag_initialise(&held.returned);
+    flag_initialise(&queued.returned);
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = keep_listener;
+    provider.release_subscription = note_subscription_released;
+    kept_listener = NULL;
+    CHECK(pair_make(&made, NULL));
+    made.importer.user = &binding;
+    made.importer.on_record = act_as_host;
+    CHECK(stand_served_as(&made, "subscriptions", wire_subscriptions_description(),
+                          WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &provider));
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = GATED_TOKEN;
+    adoption.description = wire_subscriptions_description()->definitions[0];
+    CHECK(made.importer.api->adopt(made.importer.engine, &adoption, &adopted, &generation) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    release.side = &made.importer;
+    release.reference = subscribe_adopted(&made, &binding, adopted);
+    CHECK(release.reference != 0 && kept_listener != NULL);
+    if (release.reference != 0 && kept_listener != NULL) {
+        CHECK(thread_start(&holding_thread, hear_once, &held));
+        CHECK(await_flag(&binding.gated_seen));
+        CHECK(thread_start(&queued_thread, hear_once, &queued));
+        CHECK(await_queued(&made.importer));
+        CHECK(thread_start(&releasing_thread, release_reference, &release));
+        CHECK(await_flag(&queued.returned));
+        CHECK(queued.status == WEIVEL_STATUS_REFUSED);
+        flag_set(&binding.gate);
+        thread_join(&holding_thread);
+        thread_join(&queued_thread);
+        thread_join(&releasing_thread);
+        CHECK(held.status == WEIVEL_STATUS_OK);
+        CHECK(await_flag(&subscription_released));
+        weivel_standard_lock_acquire(made.importer.lock);
+        CHECK(binding.adopted_served == 1);
+        weivel_standard_lock_release(made.importer.lock);
+    }
+    CHECK(made.importer.api->release(made.importer.engine, adopted, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    pair_free(&made);
+    flag_destroy(&binding.gated_seen);
+    flag_destroy(&binding.gate);
+    flag_destroy(&subscription_released);
+    flag_destroy(&held.returned);
+    flag_destroy(&queued.returned);
+}
+
 static void check_a_version_2_binding_is_handed_no_staged_record(void) {
     pair made;
     host_binding binding;
@@ -908,6 +1063,7 @@ int main(void) {
     RUN(check_a_held_answer_is_released_by_its_reference);
     RUN(check_an_adopted_definition_is_served_as_serve_records);
     RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
+    RUN(check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent);
     RUN(check_a_version_2_binding_is_handed_no_staged_record);
     return check_summary("wire_staged_test");
 }

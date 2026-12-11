@@ -246,12 +246,14 @@ A binding lends a definition of its own by adopting it with its description, off
 it under an entry like any C definition, and serves each call into it from across as a SERVE record naming that
 token, as a HOST provider's. Released, its adoption is let go at once and a call into it from then on is refused. An
 ANSWERED record carries a reference for each held answer before the staged answers, which `release` releases across
-through the release the peer expects; `release` of a received definition ends what calls into it answered.
+through the release the peer expects; `release` of a received definition ends what calls into it answered. `release`
+of a handle never waits for calls into what its call lent, which run in the binding's own language: the SERVE records
+still queued for those definitions are dropped and their calls refused, and a call into them is refused while the
+other side still holds them for that call.
 
-What this version does not serve yet: `release` of a handle dropping the SERVE records still queued for a definition
-that handle's call lent; and an operation that answers a held answer beside another answer reaching a definition,
-which is refused when its contract is handed in, since the codec's handles cannot tell which of the two a definition
-belongs to.
+What this version does not serve yet: an operation that answers a held answer beside another answer reaching a
+definition, which is refused when its contract is handed in, since the codec's handles cannot tell which of the two a
+definition belongs to.
 
 `include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
 transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the
