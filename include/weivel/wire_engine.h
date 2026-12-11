@@ -1,0 +1,414 @@
+#ifndef WEIVEL_STANDARD_WIRE_ENGINE_H
+#define WEIVEL_STANDARD_WIRE_ENGINE_H
+
+/**
+ * @file
+ * The wire engine: everything that defines or decides calls between two host processes, written once, so a language
+ * moves bytes with its own I/O and maps its values at the edge, and writes no codec, frame, table, count, cap,
+ * handshake or list reader of its own. The design is weivel's records spec
+ * `2026-12-10-calls-between-processes-design.md`, section 10.
+ *
+ * Sans-I/O. The engine opens no socket or pipe, starts no thread, reads no clock and no random source, and never
+ * calls the core. Time comes from its caller (`advance`), randomness too (each opening's nonce and the seed of
+ * causes, which the host reads from the system's secure source, as weivel_standard_wire_stream_random does for C).
+ * What the host must act on is queued as records it drains. The engine calls out three ways, each outside every lock
+ * and none of which may block: `wake`, when the record queue goes from empty to holding one; `submit`, handing a call
+ * it must make to the host's pool; and a connection's `try_write`, which writes what the transport takes without
+ * blocking. Two calls block, only on threads the host chose: `run`, which calls a C provider through libffi, and a
+ * C caller's call into a stand-in, which waits for its answer.
+ *
+ * Conventions, the core's: every struct handed in or out begins with `uint32_t size`, fields are only appended, a
+ * zero field or one beyond `size` is its default, and a size below the first shape is MALFORMED. Every id is a `u64`,
+ * never 0 and never reused while the engine lives. Strings handed in are copied before the call returns. Staged
+ * bytes the engine wrote stay valid until the next call on the same area. Enums travel as `uint32_t`. An outcome a
+ * binding does not know reads as a failure, never as success.
+ *
+ * One standard per process. A binding reaches the engine only through the table weivel_standard_wire_engine_api
+ * answers, and hands that table to whatever else in the process needs the engine, so one engine, one libffi and one
+ * set of tables serve the process.
+ *
+ * Threads. feed and end of one connection: one thread at a time. take and writable: the connection's writer thread,
+ * only after an OUTGOING record. records: the one drain thread. run: a pool thread `submit` handed it to. destroy:
+ * nothing else in flight or following. Every other call: any thread. No lock is held while a provider, a release,
+ * `wake`, `submit` or `try_write` runs, nor while a thread waits.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "weivel/core.h"
+#include "weivel/description.h"
+#include "weivel/host.h"
+#include "weivel/standard.h"
+#include "weivel/standard_api.h"
+#include "weivel/wire.h"
+
+/**
+ * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
+ * field, record kind, staged kind or outcome appended, and only by appending.
+ */
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 1u
+
+/** The bytes of a nonce each opening hands in. */
+#define WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES 32u
+
+/** How a call ended. Append-only. */
+typedef enum weivel_standard_wire_engine_outcome {
+    WEIVEL_STANDARD_WIRE_ENGINE_DONE = 0,
+    /** Nothing waits: no record, no bytes, no deadline. */
+    WEIVEL_STANDARD_WIRE_ENGINE_NONE = 1,
+    /** The area's out region cannot hold the next whole record or value; `needed` says how many bytes. */
+    WEIVEL_STANDARD_WIRE_ENGINE_SPACE = 2,
+    /** The connection or reference named has ended or been let go; the call did nothing. */
+    WEIVEL_STANDARD_WIRE_ENGINE_ENDED = 3,
+    /** A bound, a cap or a nonce refused it. */
+    WEIVEL_STANDARD_WIRE_ENGINE_REFUSED = 4,
+    /** A wrong call: NULL, a size below the first shape, an unknown id, staged bytes that are not the part. */
+    WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED = 5,
+    /** Nothing changed. */
+    WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY = 6,
+    /** feed only: done, and the connection's queues are past their high-water mark; stop reading until RESUME. */
+    WEIVEL_STANDARD_WIRE_ENGINE_PAUSE = 7
+} weivel_standard_wire_engine_outcome;
+
+typedef struct weivel_standard_wire_engine weivel_standard_wire_engine;
+
+/**
+ * Memory the binding owns, which the engine reads and writes in place: the binding stages inputs and answers in `in`,
+ * and the engine writes records and staged values into `out`, setting `out_length`. One area per thread that calls
+ * with one. First shape ends at `out_length`.
+ */
+typedef struct weivel_standard_wire_engine_area {
+    uint32_t size;
+    const uint8_t *in;
+    size_t in_capacity;
+    uint8_t *out;
+    size_t out_capacity;
+    size_t out_length;
+    /** How many staged bytes `in` holds; 0 for `in_capacity`. A staged part must fill exactly these. */
+    size_t in_length;
+} weivel_standard_wire_engine_area;
+
+/** The engine's bounds (spec section 9.7); zero, or a field beyond `size`, takes C's default. First shape: `size`. */
+typedef struct weivel_standard_wire_engine_bounds {
+    uint32_t size;
+    /** Handles, definitions and held answers one side hands across on one connection; default 4096. */
+    uint32_t entries;
+    /** Stand-ins one side holds of one connection; default 4096. */
+    uint32_t stand_ins;
+    /** Answers with no release a mirror keeps; default 65536. */
+    uint32_t kept_answers;
+    /** Distinct received descriptions per connection; default 256. */
+    uint32_t descriptions;
+    /** Blocking calls served per connection; default 16. */
+    uint32_t blocking_per_connection;
+    /** Blocking calls served per export or import; default 64. */
+    uint32_t blocking_per_export;
+    /** Non-blocking calls served per connection; default 64. */
+    uint32_t nonblocking_per_connection;
+    /** Non-blocking calls served per export or import; default 256. */
+    uint32_t nonblocking_per_export;
+    /** Feed-made frames in a connection's outgoing queue: high water 48, bound 64. */
+    uint32_t feed_frames_high;
+    uint32_t feed_frames_bound;
+    /** Records queued for one connection: high water 768, bound 1024. */
+    uint32_t records_high;
+    uint32_t records_bound;
+    /** Stand-ins kept until destroy per program; default 16384. */
+    uint32_t kept_stand_ins;
+    /** Bytes of answers with no release a mirror keeps; default 16 MiB. */
+    uint64_t kept_answer_bytes;
+    /**
+     * Every frame in a connection's outgoing queue, whoever made it: high water 160, bound 256. A served call's answer
+     * holds its place among the served calls until it is written, so a peer that never reads stops being served.
+     */
+    uint32_t frames_high;
+    uint32_t frames_bound;
+    /** Distinct received descriptions the program keeps; default 1024. */
+    uint32_t program_descriptions;
+} weivel_standard_wire_engine_bounds;
+
+/** Called when the record queue goes from empty to holding one. Never blocks, never calls the engine back. */
+typedef void (*weivel_standard_wire_engine_wake)(void *context);
+
+/**
+ * Hands the call `run` to a thread of the pool at once, which calls `run` with it. Answers 1, or 0 at the pool's
+ * thread ceiling, which the engine then answers REFUSED. Never runs the call itself and never blocks.
+ */
+typedef int (*weivel_standard_wire_engine_submit)(void *context, uint64_t run, uint32_t blocking);
+
+/** Writes what the transport takes of `bytes` without blocking and answers how many, 0 when it would block. */
+typedef size_t (*weivel_standard_wire_engine_try_write)(void *context, const uint8_t *bytes, size_t length);
+
+/** What create takes. First shape ends at `seed`. */
+typedef struct weivel_standard_wire_engine_options {
+    uint32_t size;
+    /** WEIVEL_STANDARD_WIRE_ENGINE_VERSION as the binding was built. */
+    uint32_t version;
+    /** NULL for every default. Copied. */
+    const weivel_standard_wire_limits *limits;
+    /** NULL for every default. Copied. */
+    const weivel_standard_wire_engine_bounds *bounds;
+    weivel_standard_wire_engine_wake wake;
+    void *wake_context;
+    weivel_standard_wire_engine_submit submit;
+    void *submit_context;
+    /** From the system's secure source: the causes a call carries are drawn from it. */
+    uint64_t seed;
+    /**
+     * How long a withdrawn provider waits for its importers before their connections are ended, in milliseconds; 0
+     * for the default, 30000, and UINT32_MAX for none.
+     */
+    uint32_t withdrawal_milliseconds;
+} weivel_standard_wire_engine_options;
+
+/** Which side of the handshake a connection is. */
+typedef enum weivel_standard_wire_engine_role {
+    WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED = 1,
+    WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED = 2
+} weivel_standard_wire_engine_role;
+
+/** What open takes. First shape ends at `try_write_context`. */
+typedef struct weivel_standard_wire_engine_opening {
+    uint32_t size;
+    /** A weivel_standard_wire_engine_role. */
+    uint32_t role;
+    /** The export the connection serves, or 0 for an import, which reads a list. */
+    uint64_t export_id;
+    /** The session's secret, 32 to 256 bytes. Copied. */
+    const uint8_t *secret;
+    size_t secret_length;
+    /** WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES from the system's secure source. Copied. */
+    const uint8_t *nonce;
+    /** How long the handshake, and an import's wait for the list, may take; 0 for 5000. */
+    uint32_t deadline_milliseconds;
+    int64_t now;
+    weivel_standard_wire_engine_try_write try_write;
+    void *try_write_context;
+} weivel_standard_wire_engine_opening;
+
+/** How a provider is served. */
+typedef enum weivel_standard_wire_engine_serving {
+    /** `definition` is a C definition laid out by the contract; the engine calls it through libffi on the pool. */
+    WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE = 1,
+    /** Each call reaches the binding as a SERVE record with staged inputs, answered with `answer`. */
+    WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST = 2,
+    /** As HOST, the inputs laid out in C memory; not served by this version. */
+    WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE = 3
+} weivel_standard_wire_engine_serving;
+
+/** One implementation an export serves. First shape ends at `token`. */
+typedef struct weivel_standard_wire_engine_provider {
+    uint32_t size;
+    const char *capability;
+    const char *import_name;
+    const char *identity;
+    /** A weivel_standard_wire_engine_serving. */
+    uint32_t serving;
+    /** ENGINE: the C definition. It must stay valid until PROVIDER_IDLE. */
+    const void *definition;
+    /** HOST: the binding's name for the provider, carried by its SERVE records. */
+    uint64_t token;
+} weivel_standard_wire_engine_provider;
+
+/** What adopt turns into a reference. */
+typedef enum weivel_standard_wire_engine_adopted {
+    WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION = 1,
+    WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE = 2
+} weivel_standard_wire_engine_adopted;
+
+/** An object of the binding's language a staged value can carry. First shape ends at `handle_type`. */
+typedef struct weivel_standard_wire_engine_adoption {
+    uint32_t size;
+    /** A weivel_standard_wire_engine_adopted. */
+    uint32_t kind;
+    uint64_t token;
+    /** A DEFINITION's description, checked, which must outlive the reference. */
+    const weivel_standard_description *description;
+    /** A DEFINITION's offered operations, `ceil(n / 8)` bytes; NULL for every one. */
+    const uint8_t *offered;
+    size_t offered_length;
+    /** A HANDLE's type, as the description names it. Copied. */
+    const char *handle_type;
+} weivel_standard_wire_engine_adoption;
+
+/** The records a binding drains (spec 10.4). Kinds are never reused; 4 is no kind. */
+typedef enum weivel_standard_wire_engine_record_kind {
+    /** `u64` call, `u32` status, then the staged answers on OK, the refusal on REFUSED, nothing otherwise. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED = 1,
+    /** `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
+    /** `u64` token, `u32` operation, `u64` token released. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE = 3,
+    /** `u64` connection, `u64` mirror, `u32` verdict, the capability, import name and identity, then `u32` n and the mask. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR = 5,
+    /** `u64` mirror. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN = 6,
+    /** `u64` token, `u64` reference, `u64` generation. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO = 7,
+    /** `u64` connection, `u32` why, the detail. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED = 8,
+    /** `u64` provider. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE = 9,
+    /** `u32` set, `i64` at. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_DEADLINE = 10,
+    /** `u32` level, the text. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG = 11,
+    /** `u64` connection. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING = 12,
+    /** `u64` connection. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED = 13,
+    /** `u64` connection. */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME = 14
+} weivel_standard_wire_engine_record_kind;
+
+/** A MIRROR's verdict. */
+typedef enum weivel_standard_wire_engine_verdict {
+    WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK = 0,
+    /** No contract was handed in for the capability. */
+    WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_UNKNOWN = 1,
+    /** The contract handed in has another fingerprint. */
+    WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_DIFFERENT = 2
+} weivel_standard_wire_engine_verdict;
+
+/** What the host made of a MIRROR record. */
+typedef enum weivel_standard_wire_engine_mirror_outcome {
+    WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE = 1,
+    WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED = 2
+} weivel_standard_wire_engine_mirror_outcome;
+
+/** Why a connection ended, an ENDED record's `why`. */
+typedef enum weivel_standard_wire_engine_why {
+    /** The host ended it, or its transport closed. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST = 1,
+    /** The handshake refused the peer or ran past its deadline. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE = 2,
+    /** The peer sent bytes the wire refuses. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_PROTOCOL = 3,
+    /** A deadline passed: the list's, or a withdrawn provider's. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE = 4,
+    /** A queue passed its hard bound. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND = 5,
+    /** Memory ran out. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6
+} weivel_standard_wire_engine_why;
+
+/** A LOG record's level. */
+typedef enum weivel_standard_wire_engine_level {
+    WEIVEL_STANDARD_WIRE_ENGINE_INFO = 1,
+    WEIVEL_STANDARD_WIRE_ENGINE_WARNING = 2
+} weivel_standard_wire_engine_level;
+
+/** Every call of the engine, in spec 10.3's order. First shape ends at `forget`. */
+typedef struct weivel_standard_wire_engine_functions {
+    uint32_t size;
+    /** The version the table was made for: the binding's, or the library's when that is lower. */
+    uint32_t version;
+
+    /**
+     * Makes an engine.
+     *
+     * @return DONE; MALFORMED for NULL, a size below the first shape, a version above the library's, a NULL `submit`;
+     * OUT_OF_MEMORY.
+     */
+    weivel_standard_wire_engine_outcome (*create)(const weivel_standard_wire_engine_options *options,
+                                                  weivel_standard_wire_engine **engine);
+    /** Frees the engine and its stand-ins' closures: every connection ended, every provider idle, nothing in flight. */
+    weivel_standard_wire_engine_outcome (*destroy)(weivel_standard_wire_engine *engine);
+    /** Takes the time, ending what ran past its deadline; `pending` the records queued after. */
+    weivel_standard_wire_engine_outcome (*advance)(weivel_standard_wire_engine *engine, int64_t now,
+                                                   uint32_t *pending);
+    /** The earliest deadline, or NONE. */
+    weivel_standard_wire_engine_outcome (*next_deadline)(weivel_standard_wire_engine *engine, int64_t *deadline);
+    /** Marks the calling thread as an event loop of the engine (1), or unmarks it (0). */
+    weivel_standard_wire_engine_outcome (*mark_thread)(weivel_standard_wire_engine *engine, uint32_t mark);
+    /** Moves queued records, whole, into the area's out region; NONE when none waits. */
+    weivel_standard_wire_engine_outcome (*records)(weivel_standard_wire_engine *engine,
+                                                   weivel_standard_wire_engine_area *area, uint32_t *count,
+                                                   uint32_t *pending);
+
+    /** Hands in the contract a loaded library publishes for `capability`; it must outlive the engine. */
+    weivel_standard_wire_engine_outcome (*contract)(weivel_standard_wire_engine *engine, const char *capability,
+                                                    const weivel_standard_description *description,
+                                                    weivel_standard_refusal *refusal);
+    /** Registers one export of the plan. */
+    weivel_standard_wire_engine_outcome (*export_capabilities)(weivel_standard_wire_engine *engine,
+                                                               const weivel_standard_host_export *planned,
+                                                               uint64_t *export_id);
+    /** Adds an implementation to an export, listed on every connection from now on. */
+    weivel_standard_wire_engine_outcome (*provide)(weivel_standard_wire_engine *engine, uint64_t export_id,
+                                                   const weivel_standard_wire_engine_provider *provider,
+                                                   uint64_t *provider_id);
+    /** Stops new calls into the provider and withdraws it from every connection; PROVIDER_IDLE follows. */
+    weivel_standard_wire_engine_outcome (*withdraw)(weivel_standard_wire_engine *engine, uint64_t provider_id);
+
+    /** Starts a connection on a transport the host holds. */
+    weivel_standard_wire_engine_outcome (*open)(weivel_standard_wire_engine *engine,
+                                                const weivel_standard_wire_engine_opening *opening,
+                                                uint64_t *connection);
+    /**
+     * Takes bytes as the transport read them, any piece of any number of frames, and does all they ask in wire
+     * order. Records go to the area only while none is queued before them; `area` may be NULL.
+     *
+     * @return DONE; PAUSE; ENDED when the bytes ended the connection or it had ended; MALFORMED; OUT_OF_MEMORY.
+     */
+    weivel_standard_wire_engine_outcome (*feed)(weivel_standard_wire_engine *engine, uint64_t connection,
+                                                const uint8_t *bytes, size_t length,
+                                                weivel_standard_wire_engine_area *area, uint32_t *count,
+                                                uint32_t *pending);
+    /** Copies what waits to be written into `to`; NONE when nothing does. The writer thread only. */
+    weivel_standard_wire_engine_outcome (*take)(weivel_standard_wire_engine *engine, uint64_t connection,
+                                                uint8_t *to, size_t capacity, size_t *length, size_t *needed);
+    /** The writer drained the transport: writing is combining again. */
+    weivel_standard_wire_engine_outcome (*writable)(weivel_standard_wire_engine *engine, uint64_t connection);
+    /** The transport closed or the host ends the connection: spec 9.6's order. */
+    weivel_standard_wire_engine_outcome (*end)(weivel_standard_wire_engine *engine, uint64_t connection,
+                                               uint32_t why, uint32_t *pending);
+
+    /** Turns an object of the binding's language into a reference. */
+    weivel_standard_wire_engine_outcome (*adopt)(weivel_standard_wire_engine *engine,
+                                                 const weivel_standard_wire_engine_adoption *adoption,
+                                                 uint64_t *reference, uint64_t *generation);
+    /** Calls `operation` of a mirror or a received definition with inputs staged in the area. */
+    weivel_standard_wire_engine_outcome (*call)(weivel_standard_wire_engine *engine,
+                                                weivel_standard_wire_engine_area *area, uint64_t target,
+                                                uint32_t operation, uint64_t *call);
+    /** Calls `operation` of a local C definition with staged inputs, on the pool. */
+    weivel_standard_wire_engine_outcome (*invoke)(weivel_standard_wire_engine *engine,
+                                                  weivel_standard_wire_engine_area *area, const void *definition,
+                                                  const weivel_standard_description *description,
+                                                  uint32_t operation, uint64_t *call);
+    /** Answers a SERVE record with its status and the answers or refusal staged in the area. */
+    weivel_standard_wire_engine_outcome (*answer)(weivel_standard_wire_engine *engine,
+                                                  weivel_standard_wire_engine_area *area, uint64_t call,
+                                                  uint32_t status);
+    /** Ends the binding's holding of a reference it was handed. */
+    weivel_standard_wire_engine_outcome (*release)(weivel_standard_wire_engine *engine, uint64_t reference,
+                                                   uint32_t *pending);
+    /** The laid-out description of a received DESCRIPTION reference, valid while the reference is held. */
+    weivel_standard_wire_engine_outcome (*description)(weivel_standard_wire_engine *engine, uint64_t reference,
+                                                       const weivel_standard_description **description);
+
+    /** A C definition standing for `reference`, the same pointer every time, callable until destroy. */
+    weivel_standard_wire_engine_outcome (*stand_in)(weivel_standard_wire_engine *engine, uint64_t reference,
+                                                    const void **definition);
+    /** 1 for a pointer stand_in made, else 0. */
+    int (*is_stand_in)(weivel_standard_wire_engine *engine, const void *definition);
+    /** Makes the call `submit` handed over, on the calling thread. */
+    weivel_standard_wire_engine_outcome (*run)(weivel_standard_wire_engine *engine, uint64_t run,
+                                               weivel_standard_wire_engine_area *area, uint32_t *pending);
+
+    /** Reports what the host made of a MIRROR record: a weivel_standard_wire_engine_mirror_outcome. */
+    weivel_standard_wire_engine_outcome (*mirrored)(weivel_standard_wire_engine *engine, uint64_t mirror,
+                                                    uint32_t outcome);
+    /** The host released a mirror plugin: what is still held of it is released across. */
+    weivel_standard_wire_engine_outcome (*forget)(weivel_standard_wire_engine *engine, uint64_t mirror);
+} weivel_standard_wire_engine_functions;
+
+/**
+ * The engine's calls, for a binding built against `version`: NULL for a version above the library's, so one standard
+ * serves the process and nothing resolves it by path a second time.
+ */
+WEIVEL_STANDARD_API const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version);
+
+#endif

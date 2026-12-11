@@ -19,6 +19,19 @@ int weivel_standard_wire_fail(wire_failure *failure, const weivel_standard_field
     return 0;
 }
 
+int weivel_standard_wire_fail_at(wire_failure *failure, const char *path, const char *reason) {
+    if (failure->failed) {
+        return 0;
+    }
+    failure->failed = 1;
+    failure->reason = reason;
+    failure->path = weivel_standard_format_text("%s", path);
+    if (failure->path == NULL) {
+        failure->out_of_memory = 1;
+    }
+    return 0;
+}
+
 int weivel_standard_wire_fail_memory(wire_failure *failure) {
     if (!failure->failed) {
         failure->failed = 1;
@@ -79,6 +92,15 @@ int weivel_standard_wire_keys_repeat(const weivel_standard_entry *entries, size_
     }
     weivel_standard_memory_release(order);
     return repeats;
+}
+
+const void *weivel_standard_wire_handles_function(const weivel_standard_wire_handles *handles, size_t offset) {
+    const void *function;
+    if (handles == NULL || handles->size < offset + sizeof function) {
+        return NULL;
+    }
+    memcpy(&function, (const unsigned char *)handles + offset, sizeof function);
+    return function;
 }
 
 int weivel_standard_wire_text_is_clean(const char *text, size_t length) {

@@ -229,6 +229,16 @@ static int has_blocking(const describe_type *definition) {
     return 0;
 }
 
+static int has_borrowing(const describe_type *definition) {
+    size_t at;
+    for (at = 0; at < definition->operation_count; at++) {
+        if (definition->operations[at].borrowing) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void put_description(writing *state, const describe_reach *reach) {
     const char *prefix = state->prefix;
     put(state, "static const weivel_standard_description %sdescription = {\n", prefix);
@@ -256,7 +266,13 @@ static void put_description(writing *state, const describe_reach *reach) {
         put(state, "    .definitions = %sdefinitions,\n", prefix);
         put(state, "    .definition_count = sizeof(%sdefinitions) / sizeof(%sdefinitions[0]),\n", prefix, prefix);
     }
-    put(state, "    .answered_by = %s};\n\n", state->answered_by == NULL ? "NULL" : state->answered_by);
+    put(state, "    .answered_by = %s,\n", state->answered_by == NULL ? "NULL" : state->answered_by);
+    if (!has_borrowing(reach->definition)) {
+        put(state, "    .borrowing = NULL,\n    .borrowing_count = 0};\n\n");
+    } else {
+        put(state, "    .borrowing = %sborrowing,\n", prefix);
+        put(state, "    .borrowing_count = sizeof(%sborrowing) / sizeof(%sborrowing[0])};\n\n", prefix, prefix);
+    }
 }
 
 static void put_signature(writing *state) {
@@ -352,17 +368,27 @@ static void put_head(writing *state) {
 static void put_blocking(writing *state, const describe_type *definition) {
     size_t at;
     const char *separator = "";
-    if (!has_blocking(definition)) {
-        return;
-    }
-    put(state, "static const char *const %sblocking[] = {", state->prefix);
-    for (at = 0; at < definition->operation_count; at++) {
-        if (definition->operations[at].blocking) {
-            put(state, "%s\"%s\"", separator, definition->operations[at].name);
-            separator = ", ";
+    if (has_blocking(definition)) {
+        put(state, "static const char *const %sblocking[] = {", state->prefix);
+        for (at = 0; at < definition->operation_count; at++) {
+            if (definition->operations[at].blocking) {
+                put(state, "%s\"%s\"", separator, definition->operations[at].name);
+                separator = ", ";
+            }
         }
+        put(state, "};\n\n");
     }
-    put(state, "};\n\n");
+    if (has_borrowing(definition)) {
+        separator = "";
+        put(state, "static const char *const %sborrowing[] = {", state->prefix);
+        for (at = 0; at < definition->operation_count; at++) {
+            if (definition->operations[at].borrowing) {
+                put(state, "%s\"%s\"", separator, definition->operations[at].name);
+                separator = ", ";
+            }
+        }
+        put(state, "};\n\n");
+    }
 }
 
 /** A definition the headers declare, unless it is named as described elsewhere, which wins over the scan. */

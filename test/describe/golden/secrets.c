@@ -273,7 +273,9 @@ static const weivel_standard_description secrets_description = {
     .blocking_count = sizeof(secrets_blocking) / sizeof(secrets_blocking[0]),
     .definitions = NULL,
     .definition_count = 0,
-    .answered_by = NULL};
+    .answered_by = NULL,
+    .borrowing = NULL,
+    .borrowing_count = 0};
 
 const weivel_standard_description *describe_secrets(void);
 

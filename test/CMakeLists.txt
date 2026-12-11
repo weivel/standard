@@ -10,6 +10,7 @@ endfunction()
 standard_test(abi_test abi_test weivel_standard)
 standard_test(abi_shared_test abi_test weivel_standard_shared)
 standard_test(json_test json_test weivel_standard)
+standard_test(libffi_test libffi_test weivel_standard_libffi)
 standard_test(json_shared_test json_test weivel_standard_shared)
 standard_test(json_equality_test json_equality_test weivel_standard)
 target_include_directories(json_equality_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -205,13 +206,15 @@ weivel_describe(weivel_standard_wire_probe
     EXPORT WIRE_PROBE_API
     SERVICE probe SYMBOL wire_probe_description)
 weivel_describe(weivel_standard_wire_probe
-    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/refused.h
-    PREFIX wire_refused_described_
+    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/kinds.h
+    PREFIX wire_kinds_described_
     EXPORT WIRE_PROBE_API
     SERVICE takes_definition SYMBOL wire_takes_definition_description
     SERVICE answers_definition SYMBOL wire_answers_definition_description
     SERVICE carries_definition SYMBOL wire_carries_definition_description
-    SERVICE carries_description SYMBOL wire_carries_description_description)
+    SERVICE carries_description SYMBOL wire_carries_description_description
+    SERVICE ninefold SYMBOL wire_ninefold_description
+    SERVICE subscriptions SYMBOL wire_subscriptions_description)
 
 function(wire_test name source)
     standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)
@@ -219,6 +222,29 @@ function(wire_test name source)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
 endfunction()
 wire_test(wire_codec_test wire_codec_test weivel_standard)
+standard_test(wire_engine_test wire_engine_test weivel_standard weivel_standard_wire_probe)
+target_sources(wire_engine_test PRIVATE test_threads.c wire/engine_pair.c)
+target_include_directories(wire_engine_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(wire_engine_test PRIVATE weivel_standard_libffi)
+standard_test(wire_driver_test wire_driver_test weivel_standard weivel_standard_wire_probe)
+target_sources(wire_driver_test PRIVATE test_threads.c wire/endpoints.c)
+target_include_directories(wire_driver_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+
+if(WEIVEL_STANDARD_FUZZ)
+    foreach(fuzz_target wire_engine_feed_fuzz wire_engine_feed_fuzz_fresh)
+        add_executable(${fuzz_target} fuzz/wire_engine_feed_fuzz.c)
+        target_link_libraries(${fuzz_target} PRIVATE weivel_standard weivel_standard_wire_probe)
+        target_include_directories(${fuzz_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_options(${fuzz_target} PRIVATE -fsanitize=fuzzer)
+        target_link_options(${fuzz_target} PRIVATE -fsanitize=fuzzer)
+    endforeach()
+    target_compile_definitions(wire_engine_feed_fuzz_fresh PRIVATE ENGINE_FUZZ_FRESH)
+    add_executable(wire_engine_feed_fuzz_seeds fuzz/wire_engine_feed_fuzz.c)
+    target_link_libraries(wire_engine_feed_fuzz_seeds PRIVATE weivel_standard weivel_standard_wire_probe)
+    target_include_directories(wire_engine_feed_fuzz_seeds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(wire_engine_feed_fuzz_seeds PRIVATE ENGINE_FUZZ_SEEDS)
+endif()
+wire_test(wire_kinds_test wire_kinds_test weivel_standard)
 wire_test(wire_codec_shared_test wire_codec_test weivel_standard_shared)
 wire_test(wire_memory_test wire_memory_test weivel_standard_testing)
 foreach(transport_test wire_endpoint_test wire_handshake_test)

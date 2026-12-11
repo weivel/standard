@@ -412,11 +412,25 @@ static describe_outcome resolve_blocking(resolving *state, describe_operation *o
     return DESCRIBE_DONE;
 }
 
+static describe_outcome resolve_borrowing(resolving *state, describe_operation *operation) {
+    operation->borrowing = carries_tag(operation->doc, "@borrows");
+    if (operation->borrowing && operation->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING) {
+        return describe_refuse(state->refusal, operation->where.file, operation->where.line,
+                               "the release `%s` is tagged `@borrows`, and a release is handed no definition; take "
+                               "the tag off it",
+                               operation->name);
+    }
+    return DESCRIBE_DONE;
+}
+
 static describe_outcome resolve_operation(resolving *state, describe_operation *operation) {
     describe_outcome outcome = resolve_returns(state, operation);
     size_t at;
     if (outcome == DESCRIBE_DONE) {
         outcome = resolve_blocking(state, operation);
+    }
+    if (outcome == DESCRIBE_DONE) {
+        outcome = resolve_borrowing(state, operation);
     }
     if (outcome != DESCRIBE_DONE) {
         return outcome;
@@ -1370,6 +1384,56 @@ static describe_outcome every_type(resolving *state, type_pass pass) {
     return outcome;
 }
 
+/** 1 when the struct `name` holds, or reaches through structs it holds or points at, a definition. */
+static int reaches_a_definition(resolving *state, const char *name, size_t depth) {
+    const describe_type *type = name == NULL ? NULL : describe_model_type(state->model, name);
+    size_t at;
+    if (type == NULL || depth > state->model->type_count) {
+        return 0;
+    }
+    for (at = 0; at < type->member_count; at++) {
+        const describe_item *member = &type->members[at];
+        if (member->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION ||
+            member->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION ||
+            (member->element == WEIVEL_STANDARD_DESCRIBED_STRUCT && reaches_a_definition(state, member->type, depth + 1)) ||
+            (member->kind == WEIVEL_STANDARD_DESCRIBED_STRUCT && reaches_a_definition(state, member->type, depth + 1))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** 1 when an input of the operation is a definition, or points at a struct reaching one. */
+static int is_handed_a_definition(resolving *state, const describe_operation *operation) {
+    size_t at;
+    for (at = 1; at < operation->parameter_count; at++) {
+        const describe_item *parameter = &operation->parameters[at];
+        if (parameter->role != WEIVEL_STANDARD_DESCRIBED_INPUT) {
+            continue;
+        }
+        if (parameter->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION ||
+            (parameter->element == WEIVEL_STANDARD_DESCRIBED_STRUCT && reaches_a_definition(state, parameter->type, 0))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** An operation tagged `@borrows` is handed a definition to lend, or the tag says nothing. */
+static describe_outcome resolve_borrowed_inputs(resolving *state, describe_type *type) {
+    size_t at;
+    for (at = 0; at < type->operation_count; at++) {
+        const describe_operation *operation = &type->operations[at];
+        if (operation->borrowing && !is_handed_a_definition(state, operation)) {
+            return describe_refuse(state->refusal, operation->where.file, operation->where.line,
+                                   "the operation `%s` is tagged `@borrows` and is handed no definition to lend; take "
+                                   "the tag off it",
+                                   operation->name);
+        }
+    }
+    return DESCRIBE_DONE;
+}
+
 static describe_outcome resolve_definition_releases(resolving *state, describe_type *type) {
     return type->definition ? resolve_releases(state, type) : DESCRIBE_DONE;
 }
@@ -1392,6 +1456,9 @@ describe_outcome describe_resolve(describe_model *model, const describe_names *n
     }
     if (outcome == DESCRIBE_DONE) {
         outcome = every_type(&state, resolve_definition_releases);
+    }
+    if (outcome == DESCRIBE_DONE) {
+        outcome = every_type(&state, resolve_borrowed_inputs);
     }
     for (at = 0; outcome == DESCRIBE_DONE && at < model->handle_count; at++) {
         outcome = resolve_handle(&state, &model->handles[at]);

@@ -74,7 +74,9 @@
  * holds or points at; an answer that owns nothing has no release. A text or scalar answer has none.
  *
  * Blocking. An operation whose doc carries the tag `@blocking`, its reason after it, may block; a release carrying
- * it is refused.
+ * it is refused. Borrowing. An operation whose doc carries the tag `@borrows` lends the definitions handed to it for
+ * the call alone, and is listed in the description's `borrowing`; a release carrying it is refused, and one handed no
+ * definition is refused by the description check when the library is loaded.
  *
  * Shapes. A struct whose first member is `uint32_t size` must say `First shape ends at `<member>`` in its doc (or
  * `first shape ends at`, as after "Its"), the member or a definition's operation, two such lines agreeing; a struct

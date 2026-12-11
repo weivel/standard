@@ -266,6 +266,7 @@ static weivel_status find_address(void *context, const char *type, uint64_t id, 
 
 weivel_standard_wire_handles address_handles(int *refuse) {
     weivel_standard_wire_handles handles;
+    memset(&handles, 0, sizeof handles);
     handles.size = (uint32_t)sizeof handles;
     handles.context = refuse;
     handles.identify = identify_address;

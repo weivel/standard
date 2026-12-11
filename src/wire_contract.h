@@ -39,6 +39,15 @@ typedef struct wire_field {
     size_t count;
     /** A HANDLE's type name. */
     const char *handle_type;
+    /** For a DEFINITION, the nested description its `type` names. */
+    const weivel_standard_description *nested;
+    /** For a DESCRIBED_DEFINITION, the DESCRIPTION member beside it its `type` names. */
+    size_t description_member;
+    /**
+     * For an ANSWER naming a release: 1 when what it holds reaches a DEFINITION, a DESCRIPTION or a
+     * DESCRIBED_DEFINITION, so it crosses with the id of the held answer before it.
+     */
+    int holds_definitions;
 } wire_field;
 
 typedef struct wire_type {
@@ -53,12 +62,20 @@ typedef struct wire_type {
     size_t field_count;
     /** The first member naming a count another member already names, or WIRE_NO_INDEX. */
     size_t shared_count;
+    /** 1 when it holds a DESCRIBED_DEFINITION, whose description a decode reads before resolving it. */
+    int holds_described;
+    /** 1 when it holds, or reaches, a DEFINITION, a DESCRIPTION or a DESCRIBED_DEFINITION. */
+    int reaches_definitions;
 } wire_type;
 
 typedef struct wire_operation {
     const char *name;
     int crosses;
     int is_release;
+    /** 1 for a release of an answer that may hold a definition, which crosses carrying no part. */
+    int releases_a_held_answer;
+    /** 1 when the operation is named in `borrowing`. */
+    int borrows;
     /** The parameters after the context, so `parameters[i]` is what `arguments[i]` points at. */
     wire_field *parameters;
     size_t parameter_count;
@@ -66,15 +83,30 @@ typedef struct wire_operation {
 } wire_operation;
 
 struct weivel_standard_wire_contract {
+    /** The description as read within its size, every field the standard knows. */
+    weivel_standard_description own;
+    const weivel_standard_description *description;
     wire_type *types;
     size_t type_count;
     wire_operation *operations;
     size_t operation_count;
+    /** One ready contract per nested description, in the order of `own.definitions`. */
+    struct weivel_standard_wire_contract **nested;
+    size_t nested_count;
+    /** 1 when an operation that crosses reaches a DEFINITION, a DESCRIPTION or a DESCRIBED_DEFINITION. */
+    int reaches_definitions;
 };
 
 /** 1 when the part holds the parameter. */
 int weivel_standard_wire_part_holds(const wire_operation *operation, weivel_standard_wire_part part,
                                     const wire_field *parameter);
+
+/** The nested description whose `definition` is `name` among the description's own, or NULL. */
+const weivel_standard_description *weivel_standard_wire_nested_named(const weivel_standard_description *description,
+                                                                     const char *name);
+
+/** 1 for a kind that crosses as a definition: a DEFINITION or a DESCRIBED_DEFINITION. */
+int weivel_standard_wire_is_definition_kind(uint32_t kind);
 
 /** The C size of one element of an ARRAY, or of a scalar of `kind`; 0 for a kind no array holds. */
 size_t weivel_standard_wire_element_size(const struct weivel_standard_wire_contract *contract, uint32_t kind,

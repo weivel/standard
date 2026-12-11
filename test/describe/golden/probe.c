@@ -567,7 +567,9 @@ static const weivel_standard_description probe_description = {
     .blocking_count = 0,
     .definitions = NULL,
     .definition_count = 0,
-    .answered_by = probe_definition_of};
+    .answered_by = probe_definition_of,
+    .borrowing = NULL,
+    .borrowing_count = 0};
 
 WEIVEL_STANDARD_API const weivel_standard_description *probe_description_of(void);
 

@@ -37,14 +37,21 @@ The implementation of the library, one file per part and a few helpers they shar
 - [value_copy.c](../../../src/value_copy.c) - copying a value tree whole into one allocation, refusing one it cannot walk
 - [value_copy.h](../../../src/value_copy.h) - the copy's declaration and what it refuses
 - [wire_bytes.h](../../../src/wire_bytes.h) - little-endian reads and writes, the buffer's growth and the limits as a caller's sized struct reads
-- [wire_contract.c](../../../src/wire_contract.c) - making a description ready to cross: names resolved, and every operation that crosses checked to reach nothing that never does
+- [wire_canonical.c](../../../src/wire_canonical.c) - a description's canonical form, written for a DESCRIPTION crossing and hashed for the fingerprint
+- [wire_canonical.h](../../../src/wire_canonical.h) - the canonical form's sink and counts
+- [wire_contract.c](../../../src/wire_contract.c) - making a description ready to cross: names resolved, its nested descriptions made ready, the answers held for the definitions they carry marked, and a context any part reaches refused
 - [wire_contract.h](../../../src/wire_contract.h) - the resolved contract the encoder and the decoder walk
-- [wire_decode.c](../../../src/wire_decode.c) - the decoder: a first pass that checks and measures the bytes, then one that fills exactly what it measured
+- [wire_decode.c](../../../src/wire_decode.c) - the decoder: a first pass that checks and measures the bytes, one that fills exactly what it measured, then the definitions and held answers handed to the caller's handles
+- [wire_described.c](../../../src/wire_described.c) - a DESCRIPTION read from its canonical form and laid out here: each struct by the local one of its name or by this platform's C rules, then checked
+- [wire_described.h](../../../src/wire_described.h) - reading and laying out a received description
 - [wire_encode.c](../../../src/wire_encode.c) - the encoder: one part of a call, walked through the contract and bounded by the limits
 - [wire_endpoint.c](../../../src/wire_endpoint.c) - the transport's frames, the handshake proving the secret both ways without sending it, its deadline, the listener's limits and the counted references, over the platform's stream
 - [wire_endpoint_internal.h](../../../src/wire_endpoint_internal.h) - connecting while speaking a given version, for the tests
-- [wire_fingerprint.c](../../../src/wire_fingerprint.c) - a contract's fingerprint: the SHA-256 of its description's names, kinds and order, without offsets or sizes
+- [wire_fingerprint.c](../../../src/wire_fingerprint.c) - a contract's fingerprint: the SHA-256 of a label and its description's canonical form, `blocking` aside, and whether two descriptions are alike
 - [wire_frame.c](../../../src/wire_frame.c) - the frame's header, its length, the buffer and the limits
+- [wire_offered.c](../../../src/wire_offered.c) - which operations a definition offers, as a crossing marks them
+- [wire_reader.c](../../../src/wire_reader.c) - the decoder's reads of the bytes and takes of its block, shared by the part and the description readers
+- [wire_reader.h](../../../src/wire_reader.h) - the reader's state and its definitions waiting to be resolved
 - [wire_stream.h](../../../src/wire_stream.h) - the byte stream the transport runs over, its clock and its randomness, one implementation per platform
 - [wire_stream_posix.c](../../../src/wire_stream_posix.c) - the stream on POSIX: a Unix domain socket in a private directory, mode 0600, close-on-exec at birth, its peer's user checked, a dead listener's socket replaced
 - [wire_stream_windows.c](../../../src/wire_stream_windows.c) - the stream on Windows: a local named pipe whose instances are all made at listen and reused, no other process able to make one beside them, overlapped so reads and writes never wait on each other

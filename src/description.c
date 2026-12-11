@@ -2,6 +2,7 @@
 
 #include "weivel/value.h"
 
+#include "allocation.h"
 #include "report.h"
 #include "sized.h"
 
@@ -160,27 +161,33 @@ static int names_parameters(checking *state, const described_operation *operatio
                       parent, "parameters");
 }
 
-static int names_blocking(checking *state, const weivel_standard_description *description) {
-    field_path list = {state->root, "blocking", 0};
+/** A list of operation names, `blocking` or `borrowing`: set, each name set and listed once. */
+static int names_operations_once(checking *state, const char *const *names, size_t count, const char *key) {
+    field_path list = {state->root, key, 0};
     size_t at;
     size_t before;
-    if (!require_array(state, description->blocking, description->blocking_count, state->root, "blocking")) {
+    if (!require_array(state, names, count, state->root, key)) {
         return 0;
     }
-    for (at = 0; at < description->blocking_count; at++) {
+    for (at = 0; at < count; at++) {
         field_path item = {&list, NULL, at};
-        if (description->blocking[at] == NULL) {
+        if (names[at] == NULL) {
             return refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, &item,
                           "%s is NULL, and a description requires it", "set %s to the name of an operation");
         }
         for (before = 0; before < at; before++) {
-            if (strcmp(description->blocking[before], description->blocking[at]) == 0) {
+            if (strcmp(names[before], names[at]) == 0) {
                 return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &item, "%s repeats a name listed before it",
-                              "name each blocking operation once, so %s is listed once");
+                              "name each operation once, so %s is listed once");
             }
         }
     }
     return 1;
+}
+
+static int names_blocking(checking *state, const weivel_standard_description *description) {
+    return names_operations_once(state, description->blocking, description->blocking_count, "blocking") &&
+           names_operations_once(state, description->borrowing, description->borrowing_count, "borrowing");
 }
 
 /** A nested description read up to the size it declares, or 0, refused, when it is NULL or below its first shape. */
@@ -1038,6 +1045,165 @@ static int blocks_only_in_operations(checking *state, const weivel_standard_desc
     return 1;
 }
 
+static int holds_a_struct(uint32_t kind, uint32_t element) {
+    return kind == WEIVEL_STANDARD_DESCRIBED_STRUCT ||
+           ((kind == WEIVEL_STANDARD_DESCRIBED_POINTER || kind == WEIVEL_STANDARD_DESCRIBED_ARRAY) &&
+            element == WEIVEL_STANDARD_DESCRIBED_STRUCT);
+}
+
+static int is_definition_kind(uint32_t kind, int with_description) {
+    return kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION || kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION ||
+           (with_description && kind == WEIVEL_STANDARD_DESCRIBED_DESCRIPTION);
+}
+
+/** Marks on the stack for this many structs, so a check of a description of no more never allocates. */
+#define MARKED_ON_THE_STACK 4096u
+
+static int is_marked(const unsigned char *seen, size_t at) {
+    return (seen[at / 8] >> (at % 8)) & 1u;
+}
+
+static void mark(unsigned char *seen, size_t at) {
+    seen[at / 8] = (unsigned char)(seen[at / 8] | (1u << (at % 8)));
+}
+
+/**
+ * 1 when the struct at `type_at` holds, or reaches through structs it holds or points at, a definition kind (and a
+ * DESCRIPTION too, `with_description`). `seen` marks the structs walked, so a struct reaching itself ends the walk.
+ */
+static int reaches_a_definition(const weivel_standard_description *description, size_t type_at,
+                                int with_description, unsigned char *seen) {
+    const described_type *type = &description->types[type_at];
+    size_t at;
+    if (is_marked(seen, type_at)) {
+        return 0;
+    }
+    mark(seen, type_at);
+    for (at = 0; at < type->member_count; at++) {
+        const described_member *member = &type->members[at];
+        const described_type *held;
+        if (is_definition_kind(member->kind, with_description)) {
+            return 1;
+        }
+        held = holds_a_struct(member->kind, member->element) ? type_named(description, member->type) : NULL;
+        if (held != NULL &&
+            reaches_a_definition(description, (size_t)(held - description->types), with_description, seen)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Whether a parameter of a struct reaches a definition kind; -1 when memory for the walk ran out. */
+static int parameter_reaches_a_definition(const weivel_standard_description *description,
+                                          const described_parameter *parameter, int with_description) {
+    const described_type *type;
+    unsigned char *seen;
+    int reaches;
+    if (is_definition_kind(parameter->kind, with_description)) {
+        return 1;
+    }
+    type = holds_a_struct(parameter->kind, parameter->element) ? type_named(description, parameter->type) : NULL;
+    if (type == NULL) {
+        return 0;
+    }
+    if (description->type_count <= MARKED_ON_THE_STACK) {
+        unsigned char marks[MARKED_ON_THE_STACK / 8];
+        memset(marks, 0, sizeof marks);
+        return reaches_a_definition(description, (size_t)(type - description->types), with_description, marks);
+    }
+    seen = weivel_standard_memory_allocate_zeroed(description->type_count / 8 + 1, 1);
+    if (seen == NULL) {
+        return -1;
+    }
+    reaches = reaches_a_definition(description, (size_t)(type - description->types), with_description, seen);
+    weivel_standard_memory_release(seen);
+    return reaches;
+}
+
+static int refuse_memory(checking *state) {
+    state->status = WEIVEL_STATUS_OUT_OF_MEMORY;
+    return 0;
+}
+
+/** 1 when the operation takes a DEFINITION input, directly or in a struct an input points at. */
+static int lends_a_definition(const weivel_standard_description *description, const described_operation *operation,
+                              int *out_of_memory) {
+    size_t at;
+    for (at = 1; at < operation->parameter_count; at++) {
+        int reaches;
+        if (operation->parameters[at].role != WEIVEL_STANDARD_DESCRIBED_INPUT) {
+            continue;
+        }
+        reaches = parameter_reaches_a_definition(description, &operation->parameters[at], 0);
+        if (reaches < 0) {
+            *out_of_memory = 1;
+            return 0;
+        }
+        if (reaches) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** A borrowing name is an operation, never a release, that lends a definition for the call. */
+static int borrows_only_where_lent(checking *state, const weivel_standard_description *description) {
+    field_path list = {state->root, "borrowing", 0};
+    size_t at;
+    for (at = 0; at < description->borrowing_count; at++) {
+        field_path item = {&list, NULL, at};
+        const described_operation *operation = operation_named(description, description->borrowing[at]);
+        int out_of_memory = 0;
+        if (operation == NULL) {
+            return refuse_invalid(state, &item, "%s names an operation the description does not hold",
+                                  "name in %s an operation as the description's operations list it");
+        }
+        if (operation->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
+            return refuse_invalid(state, &item, "%s names a release, which is handed no definition",
+                                  "name in %s an operation answering a status, or take the release out of it");
+        }
+        if (!lends_a_definition(description, operation, &out_of_memory)) {
+            return out_of_memory ? refuse_memory(state)
+                                 : refuse_invalid(state, &item, "%s names an operation handed no definition",
+                                                  "name in %s an operation taking a DEFINITION input, directly or "
+                                                  "in a struct an input points at");
+        }
+    }
+    return 1;
+}
+
+/** A refusal is released as soon as it is read, so nothing it carries could keep a definition alive. */
+static int refuses_without_definitions(checking *state, const weivel_standard_description *description) {
+    field_path operations = {state->root, "operations", 0};
+    size_t operation;
+    size_t at;
+    for (operation = 0; operation < description->operation_count; operation++) {
+        const described_operation *described = &description->operations[operation];
+        field_path item = {&operations, NULL, operation};
+        field_path parameters = {&item, "parameters", 0};
+        for (at = 0; at < described->parameter_count; at++) {
+            field_path parameter = {&parameters, NULL, at};
+            field_path type = {&parameter, "type", 0};
+            int reaches;
+            if (described->parameters[at].role != WEIVEL_STANDARD_DESCRIBED_REFUSAL) {
+                continue;
+            }
+            reaches = parameter_reaches_a_definition(description, &described->parameters[at], 1);
+            if (reaches < 0) {
+                return refuse_memory(state);
+            }
+            if (reaches) {
+                return refuse_invalid(state, &type,
+                                      "%s names a refusal struct reaching a definition or a description, which "
+                                      "nothing could keep alive once the refusal is released",
+                                      "carry in the struct %s names texts and scalars, never a definition");
+            }
+        }
+    }
+    return 1;
+}
+
 static int check_described(checking *state, const weivel_standard_description *description);
 
 static int encloses(const checking *state, const weivel_standard_description *nested) {
@@ -1115,6 +1281,7 @@ static int check_described(checking *state, const weivel_standard_description *d
         }
     }
     return blocks_only_in_operations(state, description) && follows_the_convention(state, description, definition) &&
+           borrows_only_where_lent(state, description) && refuses_without_definitions(state, description) &&
            checks_every_nested(state, description);
 }
 
