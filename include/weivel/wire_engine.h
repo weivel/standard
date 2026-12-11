@@ -46,9 +46,12 @@
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
  * field, record kind, staged kind or outcome appended, and only by appending. Version 2 reshaped the MIRROR record to
- * one per provider; no binding of version 1 is served.
+ * one per provider; no binding of version 1 is served. Version 3 serves the staged calls (adopt, call, invoke, answer,
+ * release, description) and HOST and HOST_NATIVE providers, with their SERVE, ANSWERED, RELEASE and LET_GO records;
+ * a binding of version 2 is never handed one of them: its staged calls answer REFUSED, and a call into its HOST
+ * provider is refused for it as before.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 2u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 3u
 
 /** The bytes of a nonce each opening hands in. */
 #define WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES 32u
@@ -86,7 +89,10 @@ typedef struct weivel_standard_wire_engine_area {
     uint8_t *out;
     size_t out_capacity;
     size_t out_length;
-    /** How many staged bytes `in` holds; 0 for `in_capacity`. A staged part must fill exactly these. */
+    /**
+     * How many staged bytes `in` holds; 0 for `in_capacity`. A staged part must fill exactly these, and a length past
+     * `in_capacity` is MALFORMED.
+     */
     size_t in_length;
 } weivel_standard_wire_engine_area;
 
@@ -194,7 +200,12 @@ typedef enum weivel_standard_wire_engine_serving {
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE = 1,
     /** Each call reaches the binding as a SERVE record with staged inputs, answered with `answer`. */
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST = 2,
-    /** As HOST, the inputs laid out in C memory; not served by this version. */
+    /**
+     * As HOST, the call laid out in C memory: a SERVE record's native arguments are an array with one pointer per
+     * parameter after the context, each pointing at that parameter's value as libffi passes it, inputs decoded and
+     * every answer's pointer at an empty place the binding writes before `answer`. What it answered is released through
+     * RELEASE records, the token released being the answer's pointer; a handle once the other side releases it.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE = 3
 } weivel_standard_wire_engine_serving;
 
@@ -234,7 +245,10 @@ typedef struct weivel_standard_wire_engine_adoption {
     /** A weivel_standard_wire_engine_adopted. */
     uint32_t kind;
     uint64_t token;
-    /** A DEFINITION's description, checked, which must outlive the reference. */
+    /**
+     * A DEFINITION's description, checked, which must outlive the reference. The definition is lent like a C one, and
+     * each call into it from across reaches the binding as a SERVE record naming `token`.
+     */
     const weivel_standard_description *description;
     /** A DEFINITION's offered operations, `ceil(n / 8)` bytes; NULL for every one. */
     const uint8_t *offered;
@@ -245,11 +259,21 @@ typedef struct weivel_standard_wire_engine_adoption {
 
 /** The records a binding drains (spec 10.4). Kinds are never reused; 4 is no kind. */
 typedef enum weivel_standard_wire_engine_record_kind {
-    /** `u64` call, `u32` status, then the staged answers on OK, the refusal on REFUSED, nothing otherwise. */
+    /**
+     * `u64` call, `u32` status, then on OK a `u64` reference for each answer that crosses with a held id, in order (the
+     * held answer, which `release` releases across; 0 when the peer holds none), and the staged answers; the refusal on
+     * REFUSED; nothing otherwise.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED = 1,
-    /** `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. */
+    /**
+     * `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. The
+     * call is what `answer` names; the binding answers every SERVE it is handed, a connection's end included.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
-    /** `u64` token, `u32` operation, `u64` token released. */
+    /**
+     * `u64` token, `u32` operation, `u64` token released: run the provider's release `operation` on what it answered.
+     * For a HOST provider the token released is the adopted handle's token, for HOST_NATIVE the answer's pointer.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE = 3,
     /**
      * One provider another program lists, every capability of it this side holds a contract alike for: `u64`
@@ -399,11 +423,23 @@ typedef struct weivel_standard_wire_engine_functions {
                                                   weivel_standard_wire_engine_area *area, const void *definition,
                                                   const weivel_standard_description *description,
                                                   uint32_t operation, uint64_t *call);
-    /** Answers a SERVE record with its status and the answers or refusal staged in the area. */
+    /**
+     * Answers a SERVE record with its status and the answers or refusal staged in the area. The answers may name only
+     * handles the binding adopted. MALFORMED for a call no queued SERVE record named, and for an answer that does not
+     * stage, which leaves the call waiting for a correct answer.
+     */
     weivel_standard_wire_engine_outcome (*answer)(weivel_standard_wire_engine *engine,
                                                   weivel_standard_wire_engine_area *area, uint64_t call,
                                                   uint32_t status);
-    /** Ends the binding's holding of a reference it was handed. */
+    /**
+     * Ends the binding's holding of a reference it was handed: an adopted handle, a handle or a held answer the peer
+     * answered (released across as its release operation), a description, or a received definition (ending what calls
+     * into it answered). A description handed again on one connection is the same reference, released once per
+     * handing. ENDED for a reference whose handle was freed by a forget or an end, as for one already released.
+     *
+     * A connection holds at most 4096 references made for it and the program 65536; a part that would pass either
+     * bound does not stage.
+     */
     weivel_standard_wire_engine_outcome (*release)(weivel_standard_wire_engine *engine, uint64_t reference,
                                                    uint32_t *pending);
     /** The laid-out description of a received DESCRIPTION reference, valid while the reference is held. */

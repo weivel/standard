@@ -2,6 +2,7 @@
 #define WEIVEL_STANDARD_WIRE_READER_H
 
 #include "wire_contract.h"
+#include "wire_staged_codec.h"
 #include "wire_walk.h"
 
 #include <stddef.h>
@@ -37,12 +38,19 @@ typedef struct wire_reader {
      */
     size_t locating;
     char *located;
+    /** The staged form's references, when the bytes are staged rather than the wire's; NULL for the wire. */
+    const wire_staged *staged;
 } wire_reader;
 
 /** A definition read but not yet resolved, since its description may lie later in its struct. */
 typedef struct wire_deferred {
-    /** Its whose byte in the payload, which the id and the offered mask follow. */
+    /** Where it begins in the payload. */
     const uint8_t *at;
+    uint32_t whose;
+    uint64_t id;
+    /** The sender's: how many operations its description lists, and the offered mask, `ceil(n / 8)` bytes. */
+    uint32_t operations;
+    const uint8_t *mask;
     void *slot;
     /** What describes it: a DEFINITION's nested description, or NULL for a DESCRIBED_DEFINITION. */
     const weivel_standard_description *description;
@@ -82,6 +90,8 @@ int wire_read_count(wire_reader *reader, size_t smallest, size_t *count, const w
 /** Copies `length` bytes of well-formed UTF-8 holding no NUL into the block, NUL-terminated. */
 int wire_read_text_bytes(wire_reader *reader, size_t length, const char **text, const weivel_standard_field_path *path);
 
+int wire_read_staged_count(wire_reader *reader, size_t smallest, int *present, size_t *count,
+                           const weivel_standard_field_path *path);
 int wire_read_text(wire_reader *reader, const char **text, const weivel_standard_field_path *path);
 
 #endif
