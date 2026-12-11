@@ -432,8 +432,8 @@ static int drained_below_low_water(engine *engine, engine_connection *connection
     int resumed = 0;
     weivel_standard_lock_acquire(connection->lock);
     weivel_standard_lock_acquire(engine->queue);
-    if (connection->paused && connection->records < engine->bounds.records_high / 2 &&
-        connection->feed_frames < engine->bounds.feed_frames_high / 2) {
+    if (connection->paused && connection->records <= engine->bounds.records_high / 2 &&
+        connection->feed_frames <= engine->bounds.feed_frames_high / 2) {
         connection->paused = 0;
         resumed = 1;
     }

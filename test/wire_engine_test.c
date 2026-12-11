@@ -652,6 +652,247 @@ static void check_a_call_past_the_served_cap_is_refused(void) {
     flag_destroy(&blocked_released);
 }
 
+static void check_a_provider_added_while_connected_is_mirrored(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    uint64_t added = 0;
+    weivel_standard_wire_engine_provider second;
+    CHECK(stand_pair(&made, "probe", wire_probe_description(), &provider, &provider_id));
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1));
+    memset(&second, 0, sizeof second);
+    second.size = (uint32_t)sizeof second;
+    second.capability = "probe";
+    second.import_name = "second";
+    second.identity = "second.identity";
+    second.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    second.definition = &provider;
+    CHECK(made.exporter.api->provide(made.exporter.engine, made.exporter.export_id, &second, &added) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 2));
+    pair_free(&made);
+}
+
+static void check_a_withdrawal_past_its_deadline_ends_the_holder(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    CHECK(stand_pair(&made, "probe", wire_probe_description(), &provider, &provider_id));
+    made.importer.forgets = 0;
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1));
+    CHECK(made.exporter.api->withdraw(made.exporter.engine, provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, 1));
+    made.exporter.api->advance(made.exporter.engine, 29999, NULL);
+    CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE) == 0);
+    made.exporter.api->advance(made.exporter.engine, 30000, NULL);
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
+    CHECK(made.exporter.ended_why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE);
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, 1));
+    pair_free(&made);
+}
+
+/** Bytes one engine wrote, which the test hands the other itself, so nothing drains its records meanwhile. */
+typedef struct held_bytes {
+    uint8_t bytes[65536];
+    size_t length;
+} held_bytes;
+
+static size_t hold_bytes(void *context, const uint8_t *bytes, size_t length) {
+    held_bytes *held = context;
+    if (length > sizeof held->bytes - held->length) {
+        return 0;
+    }
+    memcpy(held->bytes + held->length, bytes, length);
+    held->length += length;
+    return length;
+}
+
+static int refuse_runs(void *context, uint64_t run, uint32_t blocking) {
+    (void)context;
+    (void)run;
+    (void)blocking;
+    return 0;
+}
+
+static weivel_standard_wire_engine *bare_engine(const weivel_standard_wire_engine_functions *api,
+                                                const weivel_standard_wire_engine_bounds *bounds) {
+    weivel_standard_wire_engine_options options;
+    weivel_standard_wire_engine *engine = NULL;
+    memset(&options, 0, sizeof options);
+    options.size = (uint32_t)sizeof options;
+    options.version = WEIVEL_STANDARD_WIRE_ENGINE_VERSION;
+    options.bounds = bounds;
+    options.submit = refuse_runs;
+    api->create(&options, &engine);
+    return engine;
+}
+
+static uint64_t open_bare(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
+                          uint32_t role, uint64_t export_id, uint8_t seed, held_bytes *written) {
+    weivel_standard_wire_engine_opening opening;
+    uint8_t nonce[32];
+    uint64_t connection = 0;
+    memset(nonce, seed, sizeof nonce);
+    memset(&opening, 0, sizeof opening);
+    opening.size = (uint32_t)sizeof opening;
+    opening.role = role;
+    opening.export_id = export_id;
+    opening.secret = PAIR_SECRET;
+    opening.secret_length = 32;
+    opening.nonce = nonce;
+    opening.try_write = hold_bytes;
+    opening.try_write_context = written;
+    api->open(engine, &opening, &connection);
+    return connection;
+}
+
+static weivel_standard_wire_engine_outcome hand_over(const weivel_standard_wire_engine_functions *api,
+                                                     weivel_standard_wire_engine *engine, uint64_t connection,
+                                                     held_bytes *written) {
+    weivel_standard_wire_engine_outcome outcome =
+        api->feed(engine, connection, written->bytes, written->length, NULL, NULL, NULL);
+    written->length = 0;
+    return outcome;
+}
+
+/** Drains every record, answering how many of `kind` came out. */
+static uint32_t drain_counting(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
+                               uint32_t kind) {
+    uint8_t out[16384];
+    weivel_standard_wire_engine_area area;
+    uint32_t count = 0;
+    uint32_t pending = 0;
+    uint32_t seen = 0;
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.out = out;
+    area.out_capacity = sizeof out;
+    while (api->records(engine, &area, &count, &pending) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        size_t at = 0;
+        while (at < area.out_length) {
+            uint32_t record_kind;
+            uint32_t length;
+            memcpy(&record_kind, out + at, 4);
+            memcpy(&length, out + at + 4, 4);
+            seen += record_kind == kind;
+            at += length;
+        }
+    }
+    return seen;
+}
+
+static void check_records_past_their_high_water_pause_and_resume(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine_bounds low;
+    weivel_standard_wire_engine *exporter;
+    weivel_standard_wire_engine *importer;
+    const char *capabilities[2] = {"probe", "probe2"};
+    weivel_standard_host_export planned;
+    weivel_standard_wire_engine_provider provider;
+    probe definition = probe_provider();
+    held_bytes *to_importer = calloc(1, sizeof *to_importer);
+    held_bytes *to_exporter = calloc(1, sizeof *to_exporter);
+    uint64_t export_id = 0;
+    uint64_t provider_id = 0;
+    uint64_t exporting;
+    uint64_t importing;
+    size_t at;
+    memset(&low, 0, sizeof low);
+    low.size = (uint32_t)sizeof low;
+    low.records_high = 1;
+    exporter = bare_engine(api, NULL);
+    importer = bare_engine(api, &low);
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capabilities;
+    planned.capability_count = 2;
+    for (at = 0; at < 2; at++) {
+        api->contract(exporter, capabilities[at], wire_probe_description(), NULL);
+        api->contract(importer, capabilities[at], wire_probe_description(), NULL);
+    }
+    api->export_capabilities(exporter, &planned, &export_id);
+    for (at = 0; at < 2; at++) {
+        memset(&provider, 0, sizeof provider);
+        provider.size = (uint32_t)sizeof provider;
+        provider.capability = capabilities[at];
+        provider.import_name = "fixture";
+        provider.identity = "fixture.identity";
+        provider.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+        provider.definition = &definition;
+        api->provide(exporter, export_id, &provider, &provider_id);
+    }
+    exporting = open_bare(api, exporter, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, export_id, 0x31, to_importer);
+    importing = open_bare(api, importer, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x32, to_exporter);
+    hand_over(api, exporter, exporting, to_exporter);
+    hand_over(api, importer, importing, to_importer);
+    hand_over(api, exporter, exporting, to_exporter);
+    CHECK(hand_over(api, importer, importing, to_importer) == WEIVEL_STANDARD_WIRE_ENGINE_PAUSE);
+    CHECK(drain_counting(api, importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME) == 1);
+    api->end(importer, importing, 0, NULL);
+    api->end(exporter, exporting, 0, NULL);
+    api->destroy(importer);
+    api->destroy(exporter);
+    free(to_importer);
+    free(to_exporter);
+}
+
+static void check_stand_ins_past_their_bound_refuse_the_part(void) {
+    pair made;
+    weivel_standard_wire_engine_bounds narrow;
+    takes_definition takes;
+    provided one;
+    listener first = local_listener();
+    listener second = local_listener();
+    const takes_definition *mirror;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.stand_ins = 1;
+    memset(&takes, 0, sizeof takes);
+    takes.size = (uint32_t)sizeof takes;
+    takes.subscribe = takes_subscribe;
+    takes.visit = takes_visit;
+    one.capability = "takes";
+    one.description = wire_takes_definition_description();
+    one.definition = &takes;
+    CHECK(pair_make_bounded(&made, &narrow, NULL) && stand_providers(&made, &one, 1));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->subscribe(mirror->context, 1, &first) == WEIVEL_STATUS_OK);
+        CHECK(mirror->subscribe(mirror->context, 1, &second) != WEIVEL_STATUS_OK);
+        CHECK(mirror->subscribe(mirror->context, 1, &first) == WEIVEL_STATUS_OK);
+    }
+    pair_free(&made);
+}
+
+static void check_entries_past_their_bound_refuse_the_call_locally(void) {
+    pair made;
+    weivel_standard_wire_engine_bounds narrow;
+    takes_definition takes;
+    provided one;
+    listener first = local_listener();
+    listener second = local_listener();
+    const takes_definition *mirror;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.entries = 1;
+    memset(&takes, 0, sizeof takes);
+    takes.size = (uint32_t)sizeof takes;
+    takes.subscribe = takes_subscribe;
+    takes.visit = takes_visit;
+    one.capability = "takes";
+    one.description = wire_takes_definition_description();
+    one.definition = &takes;
+    CHECK(pair_make_bounded(&made, NULL, &narrow) && stand_providers(&made, &one, 1));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->subscribe(mirror->context, 1, &first) == WEIVEL_STATUS_OK);
+        CHECK(mirror->subscribe(mirror->context, 1, &second) == WEIVEL_STATUS_REFUSED);
+    }
+    pair_free(&made);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -671,6 +912,11 @@ int main(void) {
     RUN(check_a_held_answer_releases_its_definition_across);
     RUN(check_a_drop_fails_the_call_waiting_on_it);
     RUN(check_a_call_past_the_served_cap_is_refused);
+    RUN(check_a_provider_added_while_connected_is_mirrored);
+    RUN(check_a_withdrawal_past_its_deadline_ends_the_holder);
+    RUN(check_records_past_their_high_water_pause_and_resume);
+    RUN(check_stand_ins_past_their_bound_refuse_the_part);
+    RUN(check_entries_past_their_bound_refuse_the_call_locally);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }
