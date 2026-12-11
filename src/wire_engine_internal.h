@@ -838,6 +838,8 @@ size_t engine_area_in_length(const weivel_standard_wire_engine_area *area);
 engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_area *area, uint64_t target,
                                   uint32_t operation, uint64_t *call);
 engine_outcome engine_release_received_handle(engine *engine, void *handle, const char *type);
+/** Frees the blocks a decode kept in answers' STORAGE members and trees, for answers no consumer will release. */
+void engine_free_decoded_answers(const engine_shape *shape, size_t operation, void **answers);
 /** Decodes a binding's staged inputs into a run's arguments. */
 engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel_standard_wire_engine_area *area);
 /** Queues the ANSWERED record of a binding's call, its answers or refusal staged from `arguments`. */

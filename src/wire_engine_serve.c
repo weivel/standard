@@ -728,6 +728,9 @@ static void send_served_answer(engine_run *run, uint32_t answered) {
     engine_send_answer(connection, &frame, run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
     if (is_host_run(run)) {
         release_host_answers(run, &crossing, answered, encoded);
+        if (!is_native(run)) {
+            engine_free_decoded_answers(run->shape, run->operation, run->answers);
+        }
     } else {
         release_answers(run, &crossing, answered, encoded);
     }
