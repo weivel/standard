@@ -81,23 +81,43 @@ static int remember_nonce(engine *engine, const uint8_t *nonce) {
     return 1;
 }
 
-/* Logs before a peer proved the secret: one per connection, sixteen a second for all. */
+/* Logs: before a peer proved the secret, one per connection and sixteen a second for all; after, sixteen a second each. */
 
 static int may_log_unproven(engine_connection *connection) {
     engine *engine = connection->engine;
     int may;
-    if (engine_state_of(connection) >= STATE_AWAITING_LIST) {
-        return 1;
-    }
     weivel_standard_lock_acquire(engine->registry);
     if (engine->now - engine->unproven_window >= 1000) {
         engine->unproven_window = engine->now;
         engine->unproven_logs = 0;
     }
-    may = engine->unproven_logs < ENGINE_LOGS_PER_SECOND_UNPROVEN;
+    may = engine->unproven_logs < ENGINE_LOGS_PER_SECOND_UNPROVEN && !connection->logged_unproven;
     engine->unproven_logs += (uint32_t)may;
+    connection->logged_unproven |= (uint32_t)may;
     weivel_standard_lock_release(engine->registry);
     return may;
+}
+
+static int may_log_proven(engine_connection *connection) {
+    int64_t now;
+    int may;
+    weivel_standard_lock_acquire(connection->engine->registry);
+    now = connection->engine->now;
+    weivel_standard_lock_release(connection->engine->registry);
+    weivel_standard_lock_acquire(connection->lock);
+    if (now - connection->log_window >= 1000) {
+        connection->log_window = now;
+        connection->logs_in_window = 0;
+    }
+    may = connection->logs_in_window < ENGINE_LOGS_PER_SECOND_UNPROVEN;
+    connection->logs_in_window += (uint32_t)may;
+    weivel_standard_lock_release(connection->lock);
+    return may;
+}
+
+int engine_may_log(engine_connection *connection) {
+    return engine_state_of(connection) >= STATE_AWAITING_LIST ? may_log_proven(connection)
+                                                               : may_log_unproven(connection);
 }
 
 /* The handshake. */
@@ -165,7 +185,7 @@ static void handshake_passed(engine_connection *connection) {
 }
 
 static engine_outcome refuse_handshake(engine_connection *connection, const char *detail) {
-    if (may_log_unproven(connection)) {
+    if (engine_may_log(connection)) {
         engine_log(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_WARNING, detail);
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
@@ -360,6 +380,7 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
         }
         connection->deadline = read.now + (int64_t)connection->deadline_milliseconds;
         connection->state = read.role == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED ? STATE_LISTENER_PROOF : STATE_CHALLENGE;
+        connection->references = 1;
         connection->next = engine->connections;
         engine->connections = connection;
     }
@@ -508,7 +529,7 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
     }
     connection = engine_find_connection(engine, id);
     if (connection == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+        return engine_no_connection(engine, id);
     }
     while (length > 0 && outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         size_t taken;
@@ -545,6 +566,7 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
                               "the other side sent bytes this wire refuses");
         outcome = WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
+    engine_connection_release(connection);
     if (pending != NULL) {
         *pending = engine_pending(engine);
     }
@@ -556,6 +578,60 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
 /** Wakes every call this side made that waits on the connection, as answered with the binding's error. */
 void engine_fail_waiting(engine_connection *connection);
 
+/** Lets go every stand-in of the connection, mirrors' included, as tombstones answering REFUSED until destroy. */
+static void detach_stand_ins(engine_connection *connection) {
+    engine *engine = connection->engine;
+    engine_stand_in *stand_in;
+    size_t at;
+    weivel_standard_lock_acquire(connection->lock);
+    stand_in = connection->stand_ins;
+    connection->stand_ins = NULL;
+    connection->stand_in_count = 0;
+    weivel_standard_lock_acquire(engine->counts);
+    for (; stand_in != NULL; stand_in = stand_in->next_on_connection) {
+        stand_in->held = 0;
+        stand_in->connection = NULL;
+    }
+    for (at = 0; at < connection->mirror_count; at++) {
+        engine_mirror *mirror = connection->mirrors[at];
+        if (mirror == NULL) {
+            continue;
+        }
+        mirror->connection = NULL;
+        if (mirror->stand_in != NULL) {
+            mirror->stand_in->held = 0;
+            mirror->stand_in->connection = NULL;
+        }
+    }
+    weivel_standard_lock_release(engine->counts);
+    weivel_standard_lock_release(connection->lock);
+}
+
+/** Takes an ended connection off the engine's list once nothing runs into it; its memory goes with its last holder. */
+static void retire_if_done(engine_connection *connection) {
+    engine *engine = connection->engine;
+    engine_connection **link;
+    int retires;
+    weivel_standard_lock_acquire(connection->lock);
+    retires = connection->state == STATE_ENDED && connection->end_finished && connection->runs_in_flight == 0 &&
+              !connection->retired;
+    connection->retired |= (uint32_t)retires;
+    weivel_standard_lock_release(connection->lock);
+    if (!retires) {
+        return;
+    }
+    weivel_standard_lock_acquire(engine->registry);
+    for (link = &engine->connections; *link != NULL; link = &(*link)->next) {
+        if (*link == connection) {
+            *link = connection->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(engine->registry);
+    detach_stand_ins(connection);
+    engine_connection_release(connection);
+}
+
 /** Releases what the connection held for the other side and closes it, once nothing runs into it any more. */
 static void finish_end(engine_connection *connection) {
     engine *engine = connection->engine;
@@ -564,6 +640,7 @@ static void finish_end(engine_connection *connection) {
     engine_finish_runs_of(connection);
     engine_record_ended(engine, connection, connection->why_ended, connection->detail_ended);
     engine_announce_deadline(engine);
+    retire_if_done(connection);
 }
 
 engine_outcome engine_end_connection(engine *engine, engine_connection *connection, uint32_t why,
@@ -605,6 +682,8 @@ void engine_run_returned(engine_connection *connection) {
     weivel_standard_lock_wake_waiters(connection->lock);
     if (finishes) {
         finish_end(connection);
+    } else {
+        retire_if_done(connection);
     }
 }
 
@@ -617,10 +696,11 @@ engine_outcome engine_end_call(weivel_standard_wire_engine *handle, uint64_t id,
     }
     connection = engine_find_connection(engine, id);
     if (connection == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+        return engine_no_connection(engine, id);
     }
     outcome = engine_end_connection(engine, connection, why == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST : why,
                                     "the host ended the connection or its transport closed");
+    engine_connection_release(connection);
     if (pending != NULL) {
         *pending = engine_pending(engine);
     }

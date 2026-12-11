@@ -223,11 +223,12 @@ engine_outcome engine_take_call(weivel_standard_wire_engine *handle, uint64_t id
     *length = 0;
     connection = engine_find_connection(engine, id);
     if (connection == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+        return engine_no_connection(engine, id);
     }
     weivel_standard_lock_acquire(connection->lock);
     if (connection->state == STATE_ENDED) {
         weivel_standard_lock_release(connection->lock);
+        engine_connection_release(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     while (connection->outgoing != NULL && copied < capacity) {
@@ -251,6 +252,7 @@ engine_outcome engine_take_call(weivel_standard_wire_engine *handle, uint64_t id
     if (drained_feed) {
         engine_resume_if_drained(engine, connection);
     }
+    engine_connection_release(connection);
     return copied == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -263,11 +265,12 @@ engine_outcome engine_writable_call(weivel_standard_wire_engine *handle, uint64_
     }
     connection = engine_find_connection(engine, id);
     if (connection == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+        return engine_no_connection(engine, id);
     }
     weivel_standard_lock_acquire(connection->lock);
     if (connection->state == STATE_ENDED) {
         weivel_standard_lock_release(connection->lock);
+        engine_connection_release(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     connection->handed_to_writer = 0;
@@ -279,5 +282,6 @@ engine_outcome engine_writable_call(weivel_standard_wire_engine *handle, uint64_
     if (writes) {
         write_by_combining(connection);
     }
+    engine_connection_release(connection);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }

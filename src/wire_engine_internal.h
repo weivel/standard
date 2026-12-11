@@ -215,11 +215,15 @@ struct engine_stand_in {
     uint32_t count;
     engine_holding *holdings;
     struct engine_stand_in *next_on_connection;
-    /** Answers with no release the stand-in keeps until it is let go. */
+    /** Answers with no release the stand-in keeps until it is retired. */
     void **kept;
     size_t kept_count;
     size_t kept_capacity;
     uint64_t kept_bytes;
+    /** 1 once its holdings reached 0 while a call into it was in flight: the last call out retires it. */
+    uint32_t retire_when_idle;
+    /** 1 while it lies in the engine's pool, its memory waiting to stand in again. */
+    uint32_t pooled;
     uint64_t token;
     /** For a mirror's stand-in: the mirror. */
     struct engine_mirror *mirror;
@@ -408,6 +412,8 @@ struct engine_connection {
     size_t listed_count;
     /** Import side: the mirrors, by index. */
     engine_mirror **mirrors;
+    /** Per index: 1 once the export withdrew it. A slot of `mirrors` is NULL once nothing stands for its index. */
+    uint8_t *mirror_withdrawn;
     size_t mirror_count;
     /** 1 once the export side began listing, after which a provider added is sent as a LIST_UPDATE. */
     uint32_t list_sent;
@@ -417,6 +423,14 @@ struct engine_connection {
     /** Runs and releases into what this side handed across, which an end waits out. */
     uint32_t runs_in_flight;
     uint32_t end_finished;
+    /** Guarded by the registry lock: 1 once the connection logged before its peer proved the secret. */
+    uint32_t logged_unproven;
+    int64_t log_window;
+    uint32_t logs_in_window;
+    /** 1 once taken off the engine's list, its stand-ins and mirrors no longer pointing at it. */
+    uint32_t retired;
+    /** Who holds the connection's memory: the engine's list while live, each lookup, record, run and call in flight. */
+    uint32_t references;
     uint32_t why_ended;
     char detail_ended[160];
 };
@@ -489,6 +503,7 @@ struct engine {
     size_t nonce_count;
     engine_connection *connections;
     engine_mirror *all_mirrors;
+    size_t mirror_count;
     int64_t now;
     int64_t announced_deadline;
     uint32_t deadline_announced;
@@ -506,6 +521,9 @@ struct engine {
     uint32_t import_served_nonblocking;
     engine_stand_in *kept_stand_ins;
     size_t kept_stand_in_count;
+    /** Stand-ins retired under their contract's rules, kept to stand in again for a definition of the same shape. */
+    engine_stand_in *pooled_stand_ins;
+    size_t pooled_stand_in_count;
 
     weivel_standard_lock *runs_lock;
     engine_run *runs;
@@ -529,16 +547,26 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
                                      const char *detail);
 void engine_log(engine *engine, uint32_t level, const char *text);
 void engine_announce_deadline(engine *engine);
+/** Finds a live connection and holds a reference on it, which the caller gives back with release. */
 engine_connection *engine_find_connection(engine *engine, uint64_t id);
+void engine_connection_retain(engine_connection *connection);
+/** What a call naming no live connection answers: ENDED for an id this engine gave, MALFORMED otherwise. */
+engine_outcome engine_no_connection(engine *engine, uint64_t id);
+void engine_connection_release(engine_connection *connection);
+/** Every live connection, or every one of `export` when it is not NULL, each held until the snapshot is released. */
+engine_connection **engine_snapshot_connections(engine *engine, engine_export *export, size_t *count);
+void engine_release_snapshot(engine_connection **snapshot, size_t count);
 uint32_t engine_pending(engine *engine);
 
 uint32_t engine_state_of(engine_connection *connection);
+/** 1 when a log line about the connection is within its rate. */
+int engine_may_log(engine_connection *connection);
 void engine_run_returned(engine_connection *connection);
 
 /* wire_engine_records.c */
 void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value);
 void engine_record_ended(engine *engine, engine_connection *connection, uint32_t why, const char *detail);
-void engine_record_mirror(engine *engine, const engine_mirror *mirror);
+void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror *mirror);
 void engine_record_deadline(engine *engine, uint32_t set, int64_t at);
 void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, uint64_t generation);
 
@@ -565,6 +593,13 @@ void engine_description_free(weivel_standard_description *description);
 engine_stand_in *engine_stand_in_make(engine *engine, engine_shape *shape, uint32_t backend,
                                       const uint8_t *offered);
 void engine_stand_in_let_go(engine_stand_in *stand_in);
+/**
+ * Retires a stand-in whose lifetime ended under its contract's rules, freeing what it kept and pooling its memory to
+ * stand in again; the caller has unlinked it from its connection and no call into it is in flight.
+ */
+void engine_stand_in_retire(engine_stand_in *stand_in);
+/** The stand-in's connection, held for the caller until it is released, or NULL once the connection is gone. */
+engine_connection *engine_stand_in_connection(engine_stand_in *stand_in);
 void engine_stand_ins_free(engine *engine);
 int engine_stand_in_owns(engine *engine, const void *definition, engine_stand_in **found);
 
@@ -638,7 +673,10 @@ void engine_resubmit_releases(engine *engine);
 /* wire_engine_calls.c */
 engine_outcome engine_read_answer(engine_connection *connection, const weivel_standard_wire_header *header,
                                   const uint8_t *payload, size_t length);
-weivel_status engine_stand_in_call(engine_stand_in *stand_in, size_t operation, void **arguments);
+weivel_status engine_stand_in_call(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                                   void **arguments);
+/** Retires a stand-in its last call out found emptied, once no call into it is in flight. */
+void engine_stand_in_retire_idle(engine_connection *connection, engine_stand_in *stand_in);
 void engine_fail_waiting(engine_connection *connection);
 
 /* Thread state. */

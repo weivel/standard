@@ -155,7 +155,7 @@ static void act_on_record(pair_side *side, const uint8_t *record) {
         side->api->mirrored(side->engine, wire_get_u64(record + 16), WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN && side->forgets) {
         side->api->forget(side->engine, wire_get_u64(record + 8));
-    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) {
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED && wire_get_u64(record + 8) == side->connection) {
         pipe_close(side->outgoing);
     }
 }

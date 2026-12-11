@@ -43,6 +43,7 @@ void engine_run_free(engine_run *run) {
     if (run->ended != NULL) {
         engine_entry_free(run->ended);
     }
+    engine_connection_release(run->connection);
     weivel_standard_memory_release(run);
 }
 
@@ -324,6 +325,7 @@ static engine_run *new_run(engine_connection *connection, const call_target *tar
     run->id = engine_next_id(connection->engine);
     run->kind = RUN_SERVE;
     run->connection = connection;
+    engine_connection_retain(connection);
     run->provider = target->provider;
     run->shape = target->shape;
     run->definition = target->definition;
@@ -481,6 +483,7 @@ static void submit_release_of(engine_connection *connection, engine_entry *entry
     run->kind = RUN_RELEASE;
     run->blocking = 1;
     run->connection = connection;
+    engine_connection_retain(connection);
     run->provider = entry->provider;
     run->shape = entry->shape;
     run->definition = entry->definition;

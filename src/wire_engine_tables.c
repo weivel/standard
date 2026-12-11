@@ -61,6 +61,26 @@ void engine_send_release(engine_connection *connection, uint64_t id, uint64_t ca
     engine_send(connection, &frame, 1);
 }
 
+/** Stand-ins gathered under a lock and acted on after it, as many as there are. */
+typedef struct stand_in_list {
+    engine_stand_in **items;
+    size_t count;
+    size_t capacity;
+} stand_in_list;
+
+static void list_add(stand_in_list *list, engine_stand_in *stand_in) {
+    if (list->count == list->capacity) {
+        size_t capacity = list->capacity == 0 ? 8 : list->capacity * 2;
+        engine_stand_in **grown = weivel_standard_memory_reallocate(list->items, capacity * sizeof *grown);
+        if (grown == NULL) {
+            return;
+        }
+        list->items = grown;
+        list->capacity = capacity;
+    }
+    list->items[list->count++] = stand_in;
+}
+
 /* Holdings. */
 
 static engine_holding *holding_of(engine_holding **holdings, uint64_t call, int make) {
@@ -172,10 +192,11 @@ static void unlink_stand_in(engine_connection *connection, engine_stand_in *stan
  * to, which is gone. The caller holds the lock.
  */
 static void collect_attached(engine_connection *connection, uint64_t target, owed_releases *owed,
-                             engine_stand_in **emptied, size_t *emptied_count, size_t emptied_capacity) {
+                             stand_in_list *emptied) {
     engine_stand_in *stand_in;
     for (stand_in = connection->stand_ins; stand_in != NULL; stand_in = stand_in->next_on_connection) {
         engine_holding **link = &stand_in->holdings;
+        int ended = 0;
         while (*link != NULL) {
             engine_holding *holding = *link;
             if (holding->attached_to == target && target != 0) {
@@ -183,78 +204,104 @@ static void collect_attached(engine_connection *connection, uint64_t target, owe
                 stand_in->count -= holding->count;
                 *link = holding->next;
                 weivel_standard_memory_release(holding);
+                ended = 1;
             } else {
                 link = &holding->next;
             }
         }
-        if (stand_in->count == 0 && *emptied_count < emptied_capacity) {
-            emptied[(*emptied_count)++] = stand_in;
+        if (ended && stand_in->count == 0) {
+            list_add(emptied, stand_in);
         }
     }
 }
 
-/** Frees stand-ins whose count reached 0 with no call in flight. The caller holds the lock. */
-static size_t retire_emptied(engine_connection *connection, engine_stand_in **emptied, size_t count,
-                             uint64_t *retired) {
+/**
+ * Unlinks the emptied stand-ins no call is in flight into, to be retired after the lock; one a call is still in has
+ * its retirement left to that call's return. The caller holds the connection's lock.
+ */
+static void unlink_emptied(engine_connection *connection, stand_in_list *emptied, stand_in_list *retiring) {
     size_t at;
-    size_t retired_count = 0;
-    for (at = 0; at < count; at++) {
-        engine_stand_in *stand_in = emptied[at];
+    for (at = 0; at < emptied->count; at++) {
+        engine_stand_in *stand_in = emptied->items[at];
         int idle;
         weivel_standard_lock_acquire(connection->engine->counts);
-        idle = stand_in->calls == 0 && stand_in->count == 0 && stand_in->held;
+        idle = stand_in->count == 0 && stand_in->held && stand_in->calls == 0;
         if (idle) {
             stand_in->held = 0;
+        } else if (stand_in->count == 0 && stand_in->held) {
+            stand_in->retire_when_idle = 1;
         }
         weivel_standard_lock_release(connection->engine->counts);
         if (idle) {
             unlink_stand_in(connection, stand_in);
-            retired[retired_count++] = stand_in->reference;
+            list_add(retiring, stand_in);
         }
     }
-    return retired_count;
+    weivel_standard_memory_release(emptied->items);
+    emptied->items = NULL;
+    emptied->count = 0;
+    emptied->capacity = 0;
+}
+
+/** Retires each stand-in unlinked, and releases across what was handed to it. Called with no lock held. */
+static void retire_unlinked(engine_connection *connection, stand_in_list *retiring) {
+    size_t at;
+    for (at = 0; at < retiring->count; at++) {
+        uint64_t reference = retiring->items[at]->reference;
+        engine_stand_in_retire(retiring->items[at]);
+        engine_release_attached(connection, reference);
+    }
+    weivel_standard_memory_release(retiring->items);
+    retiring->items = NULL;
+    retiring->count = 0;
 }
 
 void engine_release_attached(engine_connection *connection, uint64_t target) {
     owed_releases owed = {NULL, 0, 0};
-    engine_stand_in *emptied[256];
-    uint64_t retired[256];
-    size_t emptied_count = 0;
-    size_t retired_count;
-    size_t at;
+    stand_in_list emptied = {NULL, 0, 0};
+    stand_in_list retiring = {NULL, 0, 0};
     weivel_standard_lock_acquire(connection->lock);
-    collect_attached(connection, target, &owed, emptied, &emptied_count, 256);
-    retired_count = retire_emptied(connection, emptied, emptied_count, retired);
+    collect_attached(connection, target, &owed, &emptied);
+    unlink_emptied(connection, &emptied, &retiring);
     weivel_standard_lock_release(connection->lock);
     pay(connection, &owed);
-    for (at = 0; at < retired_count; at++) {
-        engine_release_attached(connection, retired[at]);
-    }
+    retire_unlinked(connection, &retiring);
 }
 
-/** Ends a stand-in's holdings; at 0 with no call in flight it is let go and what was handed to it is released. */
+void engine_stand_in_retire_idle(engine_connection *connection, engine_stand_in *stand_in) {
+    stand_in_list emptied = {NULL, 0, 0};
+    stand_in_list retiring = {NULL, 0, 0};
+    if (connection == NULL) {
+        return;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    list_add(&emptied, stand_in);
+    unlink_emptied(connection, &emptied, &retiring);
+    weivel_standard_lock_release(connection->lock);
+    retire_unlinked(connection, &retiring);
+}
+
+/** Ends a stand-in's holdings; at 0 with no call in flight it is retired and what was handed to it is released. */
 void engine_stand_in_subtract(engine_connection *connection, engine_stand_in *stand_in, uint64_t call,
                               uint32_t count, int send) {
-    engine_stand_in *emptied[1];
-    uint64_t retired[1];
-    size_t retired_count = 0;
+    stand_in_list emptied = {NULL, 0, 0};
+    stand_in_list retiring = {NULL, 0, 0};
+    uint64_t target = stand_in->target;
     weivel_standard_lock_acquire(connection->lock);
     if (subtract_holding(&stand_in->holdings, call, count) && stand_in->count >= count) {
         stand_in->count -= count;
         if (stand_in->count == 0) {
-            emptied[0] = stand_in;
-            retired_count = retire_emptied(connection, emptied, 1, retired);
+            list_add(&emptied, stand_in);
+            unlink_emptied(connection, &emptied, &retiring);
         }
     } else {
         send = 0;
     }
     weivel_standard_lock_release(connection->lock);
     if (send) {
-        engine_send_release(connection, stand_in->target, call, count);
+        engine_send_release(connection, target, call, count);
     }
-    if (retired_count > 0) {
-        engine_release_attached(connection, retired[0]);
-    }
+    retire_unlinked(connection, &retiring);
 }
 
 /**
@@ -327,11 +374,8 @@ void engine_attach_holdings(engine_connection *connection, uint64_t call, const 
 /** Sends the RELEASE for each holding of `call` the stand-ins hold, as the last handle the call answered went. */
 void engine_release_holdings_of_call(engine_connection *connection, uint64_t call) {
     owed_releases owed = {NULL, 0, 0};
-    engine_stand_in *emptied[256];
-    uint64_t retired[256];
-    size_t emptied_count = 0;
-    size_t retired_count;
-    size_t at;
+    stand_in_list emptied = {NULL, 0, 0};
+    stand_in_list retiring = {NULL, 0, 0};
     engine_stand_in *stand_in;
     weivel_standard_lock_acquire(connection->lock);
     for (stand_in = connection->stand_ins; stand_in != NULL; stand_in = stand_in->next_on_connection) {
@@ -341,17 +385,15 @@ void engine_release_holdings_of_call(engine_connection *connection, uint64_t cal
             owe(&owed, stand_in->target, call, count);
             subtract_holding(&stand_in->holdings, call, count);
             stand_in->count -= count;
-            if (stand_in->count == 0 && emptied_count < 256) {
-                emptied[emptied_count++] = stand_in;
+            if (stand_in->count == 0) {
+                list_add(&emptied, stand_in);
             }
         }
     }
-    retired_count = retire_emptied(connection, emptied, emptied_count, retired);
+    unlink_emptied(connection, &emptied, &retiring);
     weivel_standard_lock_release(connection->lock);
     pay(connection, &owed);
-    for (at = 0; at < retired_count; at++) {
-        engine_release_attached(connection, retired[at]);
-    }
+    retire_unlinked(connection, &retiring);
 }
 
 engine_outcome engine_read_release(engine_connection *connection, const uint8_t *payload, size_t length) {
@@ -549,11 +591,16 @@ static weivel_status name_definition(void *context, const weivel_standard_descri
     engine_shape *shape;
     engine_entry *entry;
     weivel_status status = WEIVEL_STATUS_OK;
-    if (engine_stand_in_owns(connection->engine, definition, &stand_in) && stand_in->connection == connection &&
-        stand_in->backend == BACKEND_DEFINITION) {
-        *whose = WEIVEL_STANDARD_WIRE_RECEIVERS;
-        *id = stand_in->target;
-        return WEIVEL_STATUS_OK;
+    if (engine_stand_in_owns(connection->engine, definition, &stand_in) && stand_in->backend == BACKEND_DEFINITION) {
+        engine_connection *owner = engine_stand_in_connection(stand_in);
+        int ours = owner == connection;
+        uint64_t target = stand_in->target;
+        engine_connection_release(owner);
+        if (ours) {
+            *whose = WEIVEL_STANDARD_WIRE_RECEIVERS;
+            *id = target;
+            return WEIVEL_STATUS_OK;
+        }
     }
     shape = shape_for(crossing, description);
     if (shape == NULL) {
@@ -625,7 +672,9 @@ static engine_stand_in *new_stand_in(engine_crossing *crossing, const weivel_sta
     if (stand_in == NULL) {
         return NULL;
     }
+    weivel_standard_lock_acquire(connection->engine->counts);
     stand_in->connection = connection;
+    weivel_standard_lock_release(connection->engine->counts);
     stand_in->target = id;
     stand_in->reference = engine_next_id(connection->engine);
     connection->received_descriptions += (size_t)copies;
@@ -806,10 +855,6 @@ void engine_tables_end(engine_connection *connection) {
         weivel_standard_memory_release(held->carried);
         weivel_standard_memory_release(held);
     }
-    while (connection->stand_ins != NULL) {
-        engine_stand_in *stand_in = connection->stand_ins;
-        connection->stand_ins = stand_in->next_on_connection;
-        engine_stand_in_let_go(stand_in);
-    }
+    connection->stand_ins = NULL;
     connection->stand_in_count = 0;
 }

@@ -374,8 +374,8 @@ static int send_waiting(engine_connection *connection, engine_waiting *waiting, 
     return 1;
 }
 
-static weivel_status call_across(engine_stand_in *stand_in, size_t operation, void **arguments) {
-    engine_connection *connection = stand_in->connection;
+static weivel_status call_across(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                                 void **arguments) {
     int blocking = engine_is_blocking(stand_in->shape, operation);
     uint64_t cause = engine_thread_cause() != 0 ? engine_thread_cause() : engine_fresh_cause(connection->engine);
     uint64_t call = 0;
@@ -466,8 +466,8 @@ static void await_lent_released(engine_connection *connection, const engine_rece
     weivel_standard_lock_release(connection->lock);
 }
 
-static void release_handle(engine_stand_in *stand_in, size_t operation, void *handle) {
-    engine_connection *connection = stand_in->connection;
+static void release_handle(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                           void *handle) {
     engine_received_handle **link;
     engine_received_handle *received = NULL;
     weivel_standard_lock_acquire(connection->lock);
@@ -488,8 +488,8 @@ static void release_handle(engine_stand_in *stand_in, size_t operation, void *ha
     weivel_standard_memory_release(received);
 }
 
-static void release_held(engine_stand_in *stand_in, size_t operation, void *answer) {
-    engine_connection *connection = stand_in->connection;
+static void release_held(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                         void *answer) {
     engine_received_held **link;
     engine_received_held *held = NULL;
     weivel_standard_lock_acquire(connection->lock);
@@ -510,11 +510,12 @@ static void release_held(engine_stand_in *stand_in, size_t operation, void *answ
     weivel_standard_memory_release(held);
 }
 
-static void release_through(engine_stand_in *stand_in, size_t operation, void **arguments) {
+static void release_through(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                            void **arguments) {
     const weivel_standard_described_operation *described = &stand_in->shape->description->operations[operation];
     const weivel_standard_described_parameter *parameter;
     void *released = NULL;
-    if (described->parameter_count != 2 || stand_in->connection == NULL) {
+    if (described->parameter_count != 2) {
         return;
     }
     parameter = &described->parameters[1];
@@ -523,22 +524,25 @@ static void release_through(engine_stand_in *stand_in, size_t operation, void **
         return;
     }
     if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_HANDLE) {
-        release_handle(stand_in, operation, released);
+        if (connection != NULL) {
+            release_handle(stand_in, connection, operation, released);
+        }
         return;
     }
-    if (weivel_standard_wire_operation_releases_a_held_answer(stand_in->shape->wire, operation)) {
-        release_held(stand_in, operation, released);
+    if (connection != NULL && weivel_standard_wire_operation_releases_a_held_answer(stand_in->shape->wire, operation)) {
+        release_held(stand_in, connection, operation, released);
     }
     free_storage_of(stand_in->shape, parameter, released);
 }
 
-weivel_status engine_stand_in_call(engine_stand_in *stand_in, size_t operation, void **arguments) {
+weivel_status engine_stand_in_call(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
+                                   void **arguments) {
     if (stand_in->shape->description->operations[operation].returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_NOTHING) {
-        release_through(stand_in, operation, arguments);
+        release_through(stand_in, connection, operation, arguments);
         return WEIVEL_STATUS_OK;
     }
-    if (stand_in->backend == BACKEND_HOST || stand_in->connection == NULL) {
+    if (stand_in->backend == BACKEND_HOST || connection == NULL) {
         return refuse_locally(stand_in, operation, arguments, ENDED_REFUSAL);
     }
-    return call_across(stand_in, operation, arguments);
+    return call_across(stand_in, connection, operation, arguments);
 }
