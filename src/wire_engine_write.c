@@ -67,10 +67,24 @@ int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer) {
     return 1;
 }
 
+/** Counts a frame out of its connection's queue, and its served call out of the caps when it answered one. */
+static void count_frame_out(engine_connection *connection, const engine_frame *frame) {
+    if (connection->queued_frames > 0) {
+        connection->queued_frames--;
+    }
+    if (frame->feed_made && connection->feed_frames > 0) {
+        connection->feed_frames--;
+    }
+    if (frame->served != SERVED_NONE) {
+        engine_count_served_out(connection, frame->served == SERVED_BLOCKING);
+    }
+}
+
 void engine_free_outgoing(engine_connection *connection) {
     while (connection->outgoing != NULL) {
         engine_frame *frame = connection->outgoing;
         connection->outgoing = frame->next;
+        count_frame_out(connection, frame);
         weivel_standard_memory_release(frame->bytes);
         weivel_standard_memory_release(frame);
     }
@@ -80,17 +94,14 @@ void engine_free_outgoing(engine_connection *connection) {
 /** Pops the head frame once written; the caller holds the connection's lock. Answers 1 when a feed-made one left. */
 static int pop_written(engine_connection *connection) {
     engine_frame *frame = connection->outgoing;
-    int feed_made = frame->feed_made != 0;
     connection->outgoing = frame->next;
     if (connection->outgoing == NULL) {
         connection->outgoing_tail = NULL;
     }
-    if (feed_made && connection->feed_frames > 0) {
-        connection->feed_frames--;
-    }
+    count_frame_out(connection, frame);
     weivel_standard_memory_release(frame->bytes);
     weivel_standard_memory_release(frame);
-    return feed_made;
+    return 1;
 }
 
 /**
@@ -142,10 +153,14 @@ static void write_by_combining(engine_connection *connection) {
     }
 }
 
-int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made) {
+static int queue_frame(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made,
+                       uint32_t served) {
     engine_frame *frame;
     if (connection->state == STATE_ENDED) {
         weivel_standard_memory_release(bytes);
+        if (served != SERVED_NONE) {
+            engine_count_served_out(connection, served == SERVED_BLOCKING);
+        }
         return 0;
     }
     frame = weivel_standard_memory_allocate_zeroed(1, sizeof *frame);
@@ -156,12 +171,14 @@ int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, siz
     frame->bytes = bytes;
     frame->length = length;
     frame->feed_made = feed_made;
+    frame->served = served;
     if (connection->outgoing_tail == NULL) {
         connection->outgoing = frame;
     } else {
         connection->outgoing_tail->next = frame;
     }
     connection->outgoing_tail = frame;
+    connection->queued_frames++;
     if (feed_made) {
         connection->feed_frames++;
     }
@@ -170,6 +187,10 @@ int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, siz
         return 1;
     }
     return 0;
+}
+
+int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made) {
+    return queue_frame(connection, bytes, length, feed_made, SERVED_NONE);
 }
 
 void engine_write_queued(engine_connection *connection) {
@@ -198,6 +219,24 @@ int engine_send_locked(engine_connection *connection, weivel_standard_wire_buffe
     frame->length = 0;
     frame->capacity = 0;
     return writes;
+}
+
+void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served) {
+    int writes;
+    if (!engine_frame_finish(connection->engine, frame)) {
+        weivel_standard_wire_buffer_release(frame);
+        engine_count_served_out(connection, served == SERVED_BLOCKING);
+        return;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    writes = queue_frame(connection, frame->bytes, frame->length, 0, served);
+    weivel_standard_lock_release(connection->lock);
+    frame->bytes = NULL;
+    frame->length = 0;
+    frame->capacity = 0;
+    if (writes) {
+        write_by_combining(connection);
+    }
 }
 
 void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made) {

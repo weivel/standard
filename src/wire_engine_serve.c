@@ -134,7 +134,7 @@ static int count_served_in(engine_connection *connection, int blocking, int nest
     return counted;
 }
 
-static void count_served_out(engine_connection *connection, int blocking) {
+void engine_count_served_out(engine_connection *connection, int blocking) {
     engine *engine = connection->engine;
     weivel_standard_lock_acquire(engine->counts);
     (*served_of(connection, blocking))--;
@@ -423,7 +423,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
         engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
         engine_refuse_call(connection, target.shape, header->operation, header->call, POOL_REFUSAL,
                            WEIVEL_STATUS_REFUSED, 1);
-        count_served_out(connection, (int)run->blocking);
+        engine_count_served_out(connection, (int)run->blocking);
         if (target.provider != NULL) {
             engine_provider_count(connection->engine, target.provider, -1);
         }
@@ -646,10 +646,9 @@ static void run_serve(engine_run *run) {
         engine_crossing_carry(&crossing);
     }
     settle_received(run, &crossing, sent);
-    engine_send(connection, &frame, 0);
+    engine_send_answer(connection, &frame, run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
     release_answers(run, &crossing, answered, encoded);
     engine_crossing_free(&crossing);
-    count_served_out(connection, (int)run->blocking);
 }
 
 /** The last handle a lending call answered went: its lent definitions are released across. */

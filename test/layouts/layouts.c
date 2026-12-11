@@ -338,6 +338,8 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_engine_bounds, records_bound);
     FIELD(weivel_standard_wire_engine_bounds, kept_stand_ins);
     FIELD(weivel_standard_wire_engine_bounds, kept_answer_bytes);
+    FIELD(weivel_standard_wire_engine_bounds, frames_high);
+    FIELD(weivel_standard_wire_engine_bounds, frames_bound);
     SIZE(weivel_standard_wire_engine_bounds);
     FIELD(weivel_standard_wire_engine_options, size);
     FIELD(weivel_standard_wire_engine_options, version);

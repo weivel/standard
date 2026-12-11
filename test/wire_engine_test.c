@@ -1299,6 +1299,141 @@ static void check_a_release_inside_another_definitions_call_still_waits(void) {
     pair_free(&made);
 }
 
+/* A peer that calls and never reads. */
+
+typedef struct queued_runs {
+    uint64_t runs[4096];
+    size_t count;
+} queued_runs;
+
+static int queue_run(void *context, uint64_t run, uint32_t blocking) {
+    queued_runs *queued = context;
+    (void)blocking;
+    if (queued->count == 4096) {
+        return 0;
+    }
+    queued->runs[queued->count++] = run;
+    return 1;
+}
+
+static size_t refuse_bytes(void *context, const uint8_t *bytes, size_t length) {
+    (void)context;
+    (void)bytes;
+    (void)length;
+    return 0;
+}
+
+static size_t outgoing_of(engine_connection *connection) {
+    engine_frame *frame;
+    size_t count = 0;
+    weivel_standard_lock_acquire(connection->lock);
+    for (frame = connection->outgoing; frame != NULL; frame = frame->next) {
+        count++;
+    }
+    weivel_standard_lock_release(connection->lock);
+    return count;
+}
+
+/** A CALL of the probe's `scalars` on list entry 0, its call id `call`. */
+static void put_scalars_call(held_bytes *into, uint64_t call) {
+    weivel_standard_wire_contract *contract = NULL;
+    weivel_standard_wire_buffer part;
+    uint32_t flags = 7;
+    uint64_t big = 9;
+    int64_t delta = -3;
+    double ratio = 0.5;
+    size_t amount = 4;
+    void *arguments[10] = {&flags, &big, &delta, &ratio, &amount, NULL, NULL, NULL, NULL, NULL};
+    uint8_t header[36];
+    uint32_t kind = WEIVEL_STANDARD_WIRE_CALL;
+    uint32_t operation = 3;
+    uint64_t cause = 77;
+    uint32_t length;
+    memset(&part, 0, sizeof part);
+    part.size = (uint32_t)sizeof part;
+    weivel_standard_wire_contract_make(wire_probe_description(), &contract, NULL);
+    weivel_standard_wire_encode(contract, 3, WEIVEL_STANDARD_WIRE_INPUTS, arguments, NULL, NULL, &part, NULL);
+    length = (uint32_t)(32 + part.length);
+    memset(header, 0, sizeof header);
+    memcpy(header, &length, 4);
+    memcpy(header + 4, &kind, 4);
+    memcpy(header + 8, &call, 8);
+    memcpy(header + 16, &operation, 4);
+    memcpy(header + 28, &cause, 8);
+    hold_bytes(into, header, sizeof header);
+    hold_bytes(into, part.bytes, part.length);
+    weivel_standard_wire_buffer_release(&part);
+    weivel_standard_wire_contract_release(contract);
+}
+
+static void check_answers_to_a_peer_that_never_reads_are_bounded(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine_options options;
+    weivel_standard_wire_engine *exporter = NULL;
+    weivel_standard_wire_engine *importer = bare_engine(api, NULL);
+    queued_runs *queued = calloc(1, sizeof *queued);
+    held_bytes *to_importer = calloc(1, sizeof *to_importer);
+    held_bytes *to_exporter = calloc(1, sizeof *to_exporter);
+    const char *capabilities[1] = {"probe"};
+    weivel_standard_host_export planned;
+    weivel_standard_wire_engine_provider described;
+    probe provider = probe_provider();
+    uint64_t export_id = 0;
+    uint64_t provider_id = 0;
+    uint64_t exporting;
+    uint64_t importing;
+    uint64_t call;
+    size_t most = 0;
+    weivel_standard_wire_engine_outcome outcome = WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    engine_connection *connection;
+    memset(&options, 0, sizeof options);
+    options.size = (uint32_t)sizeof options;
+    options.version = WEIVEL_STANDARD_WIRE_ENGINE_VERSION;
+    options.submit = queue_run;
+    options.submit_context = queued;
+    api->create(&options, &exporter);
+    api->contract(exporter, "probe", wire_probe_description(), NULL);
+    api->contract(importer, "probe", wire_probe_description(), NULL);
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capabilities;
+    planned.capability_count = 1;
+    api->export_capabilities(exporter, &planned, &export_id);
+    memset(&described, 0, sizeof described);
+    described.size = (uint32_t)sizeof described;
+    described.capability = "probe";
+    described.import_name = "fixture";
+    described.identity = "fixture.identity";
+    described.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    described.definition = &provider;
+    api->provide(exporter, export_id, &described, &provider_id);
+    open_bare_pair(api, exporter, importer, export_id, &exporting, &importing, to_importer, to_exporter);
+    connection = engine_find_connection(ENGINE_OF(exporter), exporting);
+    connection->try_write = refuse_bytes;
+    for (call = 1; call <= 20000 && outcome != WEIVEL_STANDARD_WIRE_ENGINE_ENDED; call++) {
+        size_t at;
+        size_t outgoing;
+        put_scalars_call(to_exporter, call);
+        outcome = hand_over(api, exporter, exporting, to_exporter);
+        for (at = 0; at < queued->count; at++) {
+            api->run(exporter, queued->runs[at], NULL, NULL);
+        }
+        queued->count = 0;
+        outgoing = outgoing_of(connection);
+        most = outgoing > most ? outgoing : most;
+    }
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(most <= 257);
+    engine_connection_release(connection);
+    api->end(importer, importing, 0, NULL);
+    api->end(exporter, exporting, 0, NULL);
+    api->destroy(importer);
+    api->destroy(exporter);
+    free(queued);
+    free(to_importer);
+    free(to_exporter);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -1329,6 +1464,7 @@ int main(void) {
     RUN(check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns);
     RUN(check_a_release_ends_the_holding_of_the_side_that_numbered_its_call);
     RUN(check_a_release_inside_another_definitions_call_still_waits);
+    RUN(check_answers_to_a_peer_that_never_reads_are_bounded);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }

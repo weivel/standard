@@ -86,6 +86,8 @@ static engine_bounds read_bounds(const weivel_standard_wire_engine_bounds *given
     bounds.records_bound = take_or(read.records_bound, 1024);
     bounds.kept_stand_ins = take_or(read.kept_stand_ins, 16384);
     bounds.kept_answer_bytes = read.kept_answer_bytes == 0 ? 16u * 1024u * 1024u : read.kept_answer_bytes;
+    bounds.frames_high = take_or(read.frames_high, 160);
+    bounds.frames_bound = take_or(read.frames_bound, 256);
     return bounds;
 }
 
@@ -486,7 +488,8 @@ static int drained_below_low_water(engine *engine, engine_connection *connection
     weivel_standard_lock_acquire(connection->lock);
     weivel_standard_lock_acquire(engine->queue);
     if (connection->paused && connection->records <= engine->bounds.records_high / 2 &&
-        connection->feed_frames <= engine->bounds.feed_frames_high / 2) {
+        connection->feed_frames <= engine->bounds.feed_frames_high / 2 &&
+        connection->queued_frames <= engine->bounds.frames_high / 2) {
         connection->paused = 0;
         resumed = 1;
     }

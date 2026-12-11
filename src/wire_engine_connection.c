@@ -489,21 +489,25 @@ static engine_outcome backpressure(engine_connection *connection) {
     engine *engine = connection->engine;
     uint32_t records;
     uint32_t frames;
+    uint32_t queued;
+    int high;
     weivel_standard_lock_acquire(connection->lock);
     weivel_standard_lock_acquire(engine->queue);
     records = connection->records;
     frames = connection->feed_frames;
-    if (records > engine->bounds.records_high || frames > engine->bounds.feed_frames_high) {
+    queued = connection->queued_frames;
+    high = records > engine->bounds.records_high || frames > engine->bounds.feed_frames_high ||
+           queued > engine->bounds.frames_high;
+    if (high) {
         connection->paused = 1;
     }
     weivel_standard_lock_release(engine->queue);
     weivel_standard_lock_release(connection->lock);
-    if (records > engine->bounds.records_bound || frames > engine->bounds.feed_frames_bound) {
+    if (records > engine->bounds.records_bound || frames > engine->bounds.feed_frames_bound ||
+        queued > engine->bounds.frames_bound) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    return records > engine->bounds.records_high || frames > engine->bounds.feed_frames_high
-               ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE
-               : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    return high ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
 static uint32_t why_of_feed(engine_connection *connection, engine_outcome outcome) {

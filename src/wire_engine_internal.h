@@ -44,6 +44,8 @@ typedef struct engine_bounds {
     uint32_t records_bound;
     uint32_t kept_stand_ins;
     uint64_t kept_answer_bytes;
+    uint32_t frames_high;
+    uint32_t frames_bound;
 } engine_bounds;
 
 /** One operation's C call shape, prepared once per description. */
@@ -364,7 +366,16 @@ typedef struct engine_frame {
     size_t length;
     size_t written;
     uint32_t feed_made;
+    /** An answer to a served call, which counts the call out once written: one of engine_served_kind. */
+    uint32_t served;
 } engine_frame;
+
+/** What an answer frame's call counted against while it was served. */
+typedef enum engine_served_kind {
+    SERVED_NONE = 0,
+    SERVED_NONBLOCKING = 1,
+    SERVED_BLOCKING = 2
+} engine_served_kind;
 
 typedef enum connection_state {
     STATE_CHALLENGE = 1,
@@ -402,6 +413,8 @@ struct engine_connection {
     uint32_t writing;
     uint32_t handed_to_writer;
     uint32_t feed_frames;
+    /** Every frame queued, whoever made it. */
+    uint32_t queued_frames;
     /** Guarded by the record queue's lock, as `paused` is too. */
     uint32_t records;
     uint32_t paused;
@@ -624,6 +637,9 @@ int engine_frame_begin(weivel_standard_wire_buffer *buffer, uint32_t kind, uint6
                        uint32_t status);
 int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer);
 void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
+/** Sends a served call's answer, which counts the call out of the served caps once it is written. */
+void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served);
+void engine_count_served_out(engine_connection *connection, int blocking);
 void engine_put_u32(weivel_standard_wire_buffer *buffer, uint32_t value);
 void engine_put_u64(weivel_standard_wire_buffer *buffer, uint64_t value);
 void engine_put_text(weivel_standard_wire_buffer *buffer, const char *text);

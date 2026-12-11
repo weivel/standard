@@ -118,6 +118,12 @@ typedef struct weivel_standard_wire_engine_bounds {
     uint32_t kept_stand_ins;
     /** Bytes of answers with no release a mirror keeps; default 16 MiB. */
     uint64_t kept_answer_bytes;
+    /**
+     * Every frame in a connection's outgoing queue, whoever made it: high water 160, bound 256. A served call's answer
+     * holds its place among the served calls until it is written, so a peer that never reads stops being served.
+     */
+    uint32_t frames_high;
+    uint32_t frames_bound;
 } weivel_standard_wire_engine_bounds;
 
 /** Called when the record queue goes from empty to holding one. Never blocks, never calls the engine back. */
