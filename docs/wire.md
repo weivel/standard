@@ -99,8 +99,8 @@ and its identity, three texts none of which may be empty, the `WEIVEL_STANDARD_W
 fingerprint of the capability's contract, and the operations the provider offers, as a definition crossing carries
 them: a `u32` count of the contract's operations and the bitmask, so a mirror offers what its provider offers. Bytes after the last entry are not read. The handshake carries no
 fingerprint, since an import knows no contract before it has read the list. An import refuses a list of another
-version whole, stops at the first entry it cannot read, and imports no entry whose contract the libraries it loaded
-publish with another fingerprint, or not at all. It waits for the list at most the handshake's deadline, five seconds,
+version whole, ends the connection at an entry it cannot read, as it does for a list update, and imports no entry
+whose contract the libraries it loaded publish with another fingerprint, or not at all. It waits for the list at most the handshake's deadline, five seconds,
 and a connection that has not listed by then is refused.
 
 **A call.** Kind CALL, a call id the caller chooses, never 0 and never reused on that connection (a side's call ids
@@ -183,21 +183,37 @@ is all zero or equal to one of its last 64 openings', takes no frame longer than
 proved the secret, and logs at most one refusal per such connection and sixteen a second for all of them.
 
 The C defaults of every bound are in `weivel_standard_wire_engine_bounds`: 4096 entries and 4096 stand-ins per
-connection, 65536 kept answers, 256 received descriptions per connection, 16 blocking and 64 non-blocking calls
-served per connection and 64 and 256 per export or import, feed-made frames high water 48 and bound 64, records high
-water 768 and bound 1024, 16384 stand-ins kept until destroy, and a withdrawn provider's importers ended after 30
-seconds. What this version does not serve yet: a HOST_NATIVE provider, and the staged calls (`adopt`, `call`,
-`invoke`, `answer`, `release`, `description`), which answer REFUSED; an operation that answers a held answer beside
-another answer reaching a definition is refused when its contract is handed in, since the codec's handles cannot tell
-which of the two a definition belongs to.
+connection, 65536 kept answers and 16 MiB of them per stand-in, 256 received descriptions per connection and 1024 per
+program, 16 blocking and 64 non-blocking calls served per connection and 64 and 256 per export or import, feed-made
+frames high water 48 and bound 64, every queued frame high water 160 and bound 256, records high water 768 and bound
+1024, 16384 stand-ins kept until destroy, 1024 mirrors per connection and 16384 per program, sixteen log records a
+second per connection, and a withdrawn provider's importers ended after 30 seconds. A served call keeps its place
+among the served calls until its answer is written, so a peer that stops reading stops being served.
+
+What ended is let go. A connection leaves the engine's list once its end completed and its last call returned, and
+its memory goes with its last holder. A stand-in whose holdings reach 0 under its contract's rules (a borrowed
+definition once its call answers, any definition once the last holding is released) is retired, at once or when the
+last call into it returns, and its memory stands in again for a definition of the same shape: the contract forbids
+calling it after. Only a stand-in a connection's end or a withdrawal revoked stays, answering REFUSED until destroy,
+since its holder may still hold the pointer until it hears revoked; those are bounded per program, which also bounds
+what spec 9.7 asks per export. A mirror is freed once forgotten, and a received description once no stand-in uses it.
+One copy per distinct answer kept (rev 26) is not built: a later equal answer would need what the first decode wrote
+into its answers handed to the consumer member by member, which costs what the decode saves; the bounds hold an
+operation polled again and again instead. A refused answer part ends its connection, since the answering side counted
+what the part handed across and no frame says it was refused.
+
+What this version does not serve yet: a HOST_NATIVE provider, and the staged calls (`adopt`, `call`, `invoke`,
+`answer`, `release`, `description`), which answer REFUSED; an operation that answers a held answer beside another
+answer reaching a definition is refused when its contract is handed in, since the codec's handles cannot tell which
+of the two a definition belongs to.
 
 `include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
 transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the
 host's callbacks for the records a C host acts on, a timer thread advancing the engine's time, and the pool every call
 the engine makes runs on, each pool thread with a 1 MiB stack. The default transport has no write that cannot block,
 so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
-at the cost of a thread wake per write that a non-blocking write would save. The threads of a connection that ended
-are joined when the driver is destroyed. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
+at the cost of a thread wake per write that a non-blocking write would save. A connection that ended is closed at once,
+giving its place in the listener's census back, and its threads joined. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path, built with `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
 
 ## The transport
