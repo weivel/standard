@@ -329,16 +329,36 @@ static int read_array(wire_reader *reader, const wire_field *field, void *slot, 
     return 1;
 }
 
+/** A TEXTS' or BYTES' presence and count, in whichever form the reader reads. */
+static int read_present_count(wire_reader *reader, size_t smallest, int *present, size_t *count,
+                              const weivel_standard_field_path *path) {
+    *count = 0;
+    if (reader->staged != NULL) {
+        return wire_read_staged_count(reader, smallest, present, count, path);
+    }
+    return wire_read_presence(reader, present, path) && (!*present || wire_read_count(reader, smallest, count, path));
+}
+
+/**
+ * Memory for `count` items of `stride` bytes, at least one byte when present, so a present empty TEXTS or BYTES
+ * arrives as a pointer that is not NULL, as a consumer in one process can hand one.
+ */
+static int take_present(wire_reader *reader, int present, size_t count, size_t stride, void **taken,
+                        const weivel_standard_field_path *path) {
+    *taken = NULL;
+    if (!present) {
+        return 1;
+    }
+    return count == 0 ? wire_take(reader, 1, taken, path) : wire_take_array(reader, count, stride, taken, path);
+}
+
 static int read_texts(wire_reader *reader, void *slot, size_t *count, const weivel_standard_field_path *path) {
     const char **texts;
     void *taken = NULL;
     size_t at;
-    int present = 1;
-    if (reader->staged != NULL ? !wire_read_staged_count(reader, 1, &present, count, path)
-                               : !wire_read_count(reader, 1, count, path)) {
-        return 0;
-    }
-    if (!wire_take_array(reader, *count, sizeof *texts, &taken, path)) {
+    int present = 0;
+    if (!read_present_count(reader, 1, &present, count, path) ||
+        !take_present(reader, present, *count, sizeof *texts, &taken, path)) {
         return 0;
     }
     texts = taken;
@@ -353,8 +373,7 @@ static int read_texts(wire_reader *reader, void *slot, size_t *count, const weiv
         }
     }
     if (slot != NULL) {
-        void *pointer = *count == 0 ? NULL : (void *)texts;
-        memcpy(slot, &pointer, sizeof pointer);
+        memcpy(slot, &taken, sizeof taken);
     }
     return 1;
 }
@@ -362,11 +381,9 @@ static int read_texts(wire_reader *reader, void *slot, size_t *count, const weiv
 static int read_raw_bytes(wire_reader *reader, void *slot, size_t *count, const weivel_standard_field_path *path) {
     const uint8_t *at = NULL;
     void *taken = NULL;
-    int present = 1;
-    if (!wire_count_nodes(reader, 1, path) ||
-        (reader->staged != NULL ? !wire_read_staged_count(reader, 1, &present, count, path)
-                                : !wire_read_count(reader, 1, count, path)) ||
-        !wire_read_bytes(reader, *count, &at, path) || (*count > 0 && !wire_take(reader, *count, &taken, path))) {
+    int present = 0;
+    if (!wire_count_nodes(reader, 1, path) || !read_present_count(reader, 1, &present, count, path) ||
+        !wire_read_bytes(reader, *count, &at, path) || !take_present(reader, present, *count, 1, &taken, path)) {
         return 0;
     }
     if (taken != NULL) {

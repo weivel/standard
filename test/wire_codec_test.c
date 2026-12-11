@@ -224,6 +224,41 @@ static void texts_and_bytes_cross_as_inputs(void) {
     weivel_standard_wire_buffer_release(&buffer);
 }
 
+/** Crosses `keys` and `bytes` as PROBE_FIND's inputs and reads back whether each arrived as NULL. */
+static void cross_texts_and_bytes(const char *const *keys, const uint8_t *bytes, int *keys_null, int *bytes_null) {
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    const char *key = "k";
+    size_t key_count = 0;
+    size_t length = 0;
+    const char *key_in = NULL;
+    const char *const *keys_in = NULL;
+    size_t key_count_in = 1;
+    const uint8_t *bytes_in = NULL;
+    size_t length_in = 1;
+    void *unused = NULL;
+    void *sent[] = {&key, &keys, &key_count, &bytes, &length, &unused, &unused};
+    void *arrived[] = {&key_in, &keys_in, &key_count_in, &bytes_in, &length_in, &unused, &unused};
+    void *storages[PROBE_PARAMETERS] = {0};
+    CHECK(encode(PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, sent, NULL, &buffer) == WEIVEL_STATUS_OK);
+    CHECK(decode(PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, &buffer, arrived, NULL, storages) == WEIVEL_STATUS_OK);
+    CHECK(key_count_in == 0 && length_in == 0);
+    *keys_null = keys_in == NULL;
+    *bytes_null = bytes_in == NULL;
+    release_storages(storages);
+    weivel_standard_wire_buffer_release(&buffer);
+}
+
+static void texts_and_bytes_keep_null_apart_from_empty(void) {
+    static const char *const no_keys[] = {NULL};
+    static const uint8_t no_bytes[] = {0};
+    int keys_null = 0;
+    int bytes_null = 0;
+    cross_texts_and_bytes(NULL, no_bytes, &keys_null, &bytes_null);
+    CHECK(keys_null && !bytes_null);
+    cross_texts_and_bytes(no_keys, NULL, &keys_null, &bytes_null);
+    CHECK(!keys_null && bytes_null);
+}
+
 static void every_scalar_crosses_bit_for_bit(void) {
     weivel_standard_wire_buffer buffer = empty_buffer();
     uint32_t flags = 0xA5A5A5A5u;
@@ -1020,7 +1055,7 @@ static void a_frame_carries_its_header_and_length(void) {
     }
     {
         unsigned version = WEIVEL_STANDARD_WIRE_VERSION;
-        CHECK(version == 2);
+        CHECK(version == 3);
     }
     weivel_standard_wire_buffer_release(&buffer);
     weivel_standard_wire_buffer_release(&buffer);
@@ -1034,6 +1069,7 @@ int main(void) {
     an_answer_below_its_first_shape_is_refused();
     a_tree_and_a_text_answer_land_with_their_storage();
     texts_and_bytes_cross_as_inputs();
+    texts_and_bytes_keep_null_apart_from_empty();
     every_scalar_crosses_bit_for_bit();
     a_handle_crosses_as_the_id_each_side_maps();
     a_handle_and_an_array_of_structs_cross_as_inputs();

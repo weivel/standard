@@ -445,10 +445,11 @@ static int write_texts(wire_writer *writer, const void *slot, size_t count, cons
     if (count > 0 && texts == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "texts are NULL beside a count above zero");
     }
-    if (writer->staged != NULL && texts == NULL) {
-        return write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path);
+    if (texts == NULL) {
+        return writer->staged != NULL ? write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path)
+                                      : write_u8(writer, 0, path);
     }
-    if (!write_count(writer, count, path)) {
+    if ((writer->staged == NULL && !write_u8(writer, 1, path)) || !write_count(writer, count, path)) {
         return 0;
     }
     for (at = 0; at < count; at++) {
@@ -467,11 +468,13 @@ static int write_raw_bytes(wire_writer *writer, const void *slot, size_t count,
     if (count > 0 && bytes == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "bytes are NULL beside a count above zero");
     }
-    if (writer->staged != NULL && bytes == NULL) {
-        return count_nodes(writer, 1, path) && write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path);
+    if (bytes == NULL) {
+        return count_nodes(writer, 1, path) && (writer->staged != NULL
+                                                    ? write_u32(writer, WEIVEL_STANDARD_WIRE_STAGED_NULL, path)
+                                                    : write_u8(writer, 0, path));
     }
-    return count_nodes(writer, 1, path) && write_count(writer, count, path) &&
-           write_bytes(writer, bytes, count, path);
+    return count_nodes(writer, 1, path) && (writer->staged != NULL || write_u8(writer, 1, path)) &&
+           write_count(writer, count, path) && write_bytes(writer, bytes, count, path);
 }
 
 /** A struct reached through a pointer, read within the `size` it declares when it begins with one. */

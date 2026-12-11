@@ -15,9 +15,11 @@
  *   payload, so a frame's header is WEIVEL_STANDARD_WIRE_HEADER_SIZE bytes.
  * - U32 is 4 bytes, U64, I64 and F64 (its IEEE 754 bits) 8, and a SIZE 8, as a `u64`.
  * - A TEXT is one byte, 0 for NULL and 1 for a text, then for a text a `u32` byte length and its bytes, well-formed
- *   UTF-8 holding no NUL. TEXTS is a `u32` count then that many TEXTs. BYTES is a `u32` length then the bytes.
+ *   UTF-8 holding no NUL. TEXTS is one byte, 0 for NULL and 1 for texts, then for texts a `u32` count and that many
+ *   TEXTs. BYTES is one byte, 0 for NULL and 1 for bytes, then for bytes a `u32` length and the bytes. So NULL and
+ *   empty differ as they do in one process: an empty TEXTS or BYTES arrives as a pointer that is not NULL.
  * - A POINTER is one byte, 0 for NULL and 1 for one, then its element. An ARRAY is a `u32` count then its elements.
- *   A NULL TEXTS, BYTES or ARRAY crosses as a count of 0 and arrives as NULL. A SIZE member or parameter another one
+ *   A NULL ARRAY crosses as a count of 0 and arrives as NULL. A SIZE member or parameter another one
  *   names as its `count` does not cross: the count before the elements is it, and the reader writes it there.
  * - A STRUCT is its members in the description's order. A struct's leading `size` (a U32 member named `size` at
  *   offset 0) does not cross, since it is layout: the reader sets its own `sizeof` in a struct it makes and keeps the
@@ -67,7 +69,7 @@
 #include "weivel/standard_api.h"
 
 /** The wire's version. Two processes speaking different versions refuse each other at the first frame. */
-#define WEIVEL_STANDARD_WIRE_VERSION 2u
+#define WEIVEL_STANDARD_WIRE_VERSION 3u
 
 /** The bytes of a frame before its payload: length, kind, call id, operation index and status. */
 #define WEIVEL_STANDARD_WIRE_HEADER_SIZE 24u
