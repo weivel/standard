@@ -564,6 +564,9 @@ typedef struct engine_run {
     struct engine *invoker;
     /** A call served HOST: 1 once its SERVE record is queued, before which `answer` refuses its id. */
     uint32_t answerable;
+    /** A call served HOST: the references its SERVE record handed, undone when the binding refuses it unread. */
+    uint64_t *handed;
+    size_t handed_count;
 } engine_run;
 
 /** A queued record. */
@@ -924,7 +927,8 @@ engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_ar
                                   uint32_t status);
 /**
  * Answers a SERVE record REFUSED with the engine's own refusal naming `detail`, for a binding that will not make the
- * call: the standard's driver, which holds no contract's refusal layout. MALFORMED for a call no queued SERVE named.
+ * call: the standard's driver, which holds no contract's refusal layout. The references the record handed are undone,
+ * since the binding never read them. MALFORMED for a call no queued SERVE named.
  */
 engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t call, const char *detail);
 engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_area *area, const void *definition,
