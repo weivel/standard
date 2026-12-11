@@ -8,6 +8,9 @@
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_options, seed) + sizeof(uint64_t))
 
+/** The oldest binding version served: version 2 reshaped the MIRROR record per provider, and nothing older is kept. */
+#define OLDEST_VERSION 2u
+
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
 static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;
 static WEIVEL_STANDARD_THREAD_LOCAL engine_connection *thread_run_connection;
@@ -121,7 +124,7 @@ static engine_outcome engine_create(const weivel_standard_wire_engine_options *o
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     weivel_standard_sized_read(&read, sizeof read, options);
-    if (read.version == 0 || read.version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION || read.submit == NULL) {
+    if (read.version < OLDEST_VERSION || read.version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION || read.submit == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     made = weivel_standard_memory_allocate_zeroed(1, sizeof *made);
@@ -194,9 +197,20 @@ static void free_registry(engine *engine) {
         weivel_standard_memory_release(mirror->offered);
         weivel_standard_memory_release(mirror);
     }
+    while (engine->mirror_groups != NULL) {
+        engine_mirror_group *group = engine->mirror_groups;
+        engine->mirror_groups = group->next;
+        weivel_standard_memory_release(group->members);
+        weivel_standard_memory_release(group);
+    }
     while (engine->providers != NULL) {
         engine_provider *provider = engine->providers;
+        engine_provider_group *group = provider->group;
         engine->providers = provider->next;
+        if (provider == group->members[group->member_count - 1]) {
+            weivel_standard_memory_release(group->members);
+            weivel_standard_memory_release(group);
+        }
         weivel_standard_memory_release(provider->import_name);
         weivel_standard_memory_release(provider->identity);
         weivel_standard_memory_release(provider->offered);
@@ -625,7 +639,7 @@ static const weivel_standard_wire_engine_functions FUNCTIONS = {
 };
 
 const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version) {
-    if (version == 0 || version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
+    if (version < OLDEST_VERSION || version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
         return NULL;
     }
     return &FUNCTIONS;

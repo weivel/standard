@@ -16,21 +16,45 @@ typedef struct host {
     uint64_t mirror;
     uint64_t withdrawn;
     uint64_t idle;
+    /** The connection an export accepted, the export it serves, and an import's providers listed plus 1. */
+    uint64_t accepted;
+    uint64_t accepted_export;
+    uint64_t listed;
     int ended;
 } host;
 
-static void on_mirror(void *context, uint64_t connection, uint64_t mirror, uint32_t verdict, const char *capability,
-                      const char *import_name, const char *identity) {
+static void on_connected(void *context, uint64_t connection, uint64_t export_id) {
+    host *seen = context;
+    if (export_id == 0) {
+        return;
+    }
+    weivel_standard_lock_acquire(seen->lock);
+    seen->accepted = connection;
+    seen->accepted_export = export_id;
+    weivel_standard_lock_release(seen->lock);
+}
+
+static void on_listed(void *context, uint64_t connection, uint32_t providers) {
     host *seen = context;
     (void)connection;
-    if (verdict != WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK || strcmp(capability, "probe") != 0 ||
-        strcmp(import_name, "fixture") != 0 || strcmp(identity, "fixture.identity") != 0) {
+    weivel_standard_lock_acquire(seen->lock);
+    seen->listed = (uint64_t)providers + 1;
+    weivel_standard_lock_release(seen->lock);
+}
+
+/** A host standing the fixture's probe: `mirror` keeps the entry its stand-in is asked for. */
+static void on_mirror(void *context, uint64_t connection, uint64_t mirror, const char *import_name,
+                      const char *identity, size_t count, const weivel_standard_wire_driver_capability *capabilities) {
+    host *seen = context;
+    (void)connection;
+    if (count != 1 || strcmp(capabilities[0].capability, "probe") != 0 || strcmp(import_name, "fixture") != 0 ||
+        strcmp(identity, "fixture.identity") != 0) {
         return;
     }
     weivel_standard_wire_driver_api()->mirrored(weivel_standard_wire_driver_engine(seen->driver), mirror,
                                                 WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE);
     weivel_standard_lock_acquire(seen->lock);
-    seen->mirror = mirror;
+    seen->mirror = capabilities[0].entry;
     weivel_standard_lock_release(seen->lock);
 }
 
@@ -90,6 +114,8 @@ static int make_host(host *made) {
     callbacks.withdrawn = on_withdrawn;
     callbacks.provider_idle = on_idle;
     callbacks.ended = on_ended;
+    callbacks.listed = on_listed;
+    callbacks.connected = on_connected;
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
     options.callbacks = &callbacks;
@@ -189,6 +215,48 @@ static void check_a_call_crosses_two_drivers_over_the_transport(void) {
     CHECK(await_seen(&importer, &importer.withdrawn));
     CHECK(await_seen(&exporter, &exporter.idle));
     CHECK(read_seen(&exporter, &exporter.idle) == provider_id);
+    free_host(&importer);
+    free_host(&exporter);
+}
+
+/**
+ * An export is told each connection it accepted, with the export it serves, and ends it at once: the importer's
+ * connection ends, and the withdrawn provider is idle without waiting for its importer.
+ */
+static void check_an_export_ends_a_connection_it_accepted(void) {
+    host exporter;
+    host importer;
+    probe provider;
+    char endpoint[512];
+    uint64_t provider_id;
+    uint64_t connection = 0;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.scalars = scalars;
+    provider.release_reflection = (void (*)(void *, probe_reflection *))release_nothing;
+    provider.release_tree = (void (*)(void *, weivel_standard_value_tree *))release_nothing;
+    provider.release_outline = (void (*)(void *, probe_outline *))release_nothing;
+    provider.release_cursor = (void (*)(void *, probe_cursor *))release_nothing;
+    provider.release_refusal = (void (*)(void *, weivel_standard_service_refusal *))release_nothing;
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provider_id = provide_probe(&exporter, &provider, endpoint);
+    CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(importer.driver), "probe",
+                                                      wire_probe_description(),
+                                                      NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.listed));
+    CHECK(read_seen(&importer, &importer.listed) == 2);
+    CHECK(await_seen(&exporter, &exporter.accepted));
+    CHECK(read_seen(&exporter, &exporter.accepted_export) != 0);
+    CHECK(weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted)) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.withdrawn));
+    CHECK(weivel_standard_wire_driver_api()->withdraw(weivel_standard_wire_driver_engine(exporter.driver),
+                                                      provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&exporter, &exporter.idle));
     free_host(&importer);
     free_host(&exporter);
 }
@@ -314,6 +382,7 @@ int main(void) {
         return 1;
     }
     check_a_call_crosses_two_drivers_over_the_transport();
+    check_an_export_ends_a_connection_it_accepted();
     check_a_wrong_secret_never_lists();
     check_connections_past_the_listeners_census_are_served();
     check_failed_handshakes_give_their_place_back();

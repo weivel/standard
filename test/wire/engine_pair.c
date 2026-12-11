@@ -120,21 +120,43 @@ static void wake(void *context) {
     weivel_standard_lock_release(side->lock);
 }
 
+/** Skips a record's text; answers where it ends. */
+static const uint8_t *past_text(const uint8_t *at) {
+    return at + 4 + wire_get_u32(at);
+}
+
+/** Keeps every entry a MIRROR record names, with its capability and the mirror it belongs to. Under the side's lock. */
+static void keep_entries(pair_side *side, const uint8_t *record) {
+    const uint8_t *at = past_text(past_text(record + 24));
+    uint32_t count = wire_get_u32(at);
+    uint32_t entry;
+    at += 4;
+    side->mirror_group_count++;
+    side->first_of_last_mirror = side->mirror_count;
+    for (entry = 0; entry < count && side->mirror_count < PAIR_MOST_MIRRORS; entry++) {
+        uint32_t length = wire_get_u32(at + 8);
+        uint32_t operations;
+        size_t kept = length < sizeof side->mirror_capabilities[0] ? length : sizeof side->mirror_capabilities[0] - 1;
+        memcpy(side->mirror_capabilities[side->mirror_count], at + 12, kept);
+        side->mirror_capabilities[side->mirror_count][kept] = 0;
+        side->mirrors[side->mirror_count] = wire_get_u64(at);
+        side->mirror_groups[side->mirror_count++] = wire_get_u64(record + 16);
+        at += 12 + length;
+        operations = wire_get_u32(at);
+        at += 4 + (operations + 7u) / 8u;
+    }
+}
+
 static void act_on_record(pair_side *side, const uint8_t *record) {
     uint32_t kind = wire_get_u32(record);
     weivel_standard_lock_acquire(side->lock);
     if (kind < 16) {
         side->record_counts[kind]++;
     }
-    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR && side->mirror_count < PAIR_MOST_MIRRORS &&
-        wire_get_u32(record + 24) == WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK) {
-        uint32_t length = wire_get_u32(record + 28);
-        if (length >= sizeof side->mirror_capabilities[0]) {
-            length = sizeof side->mirror_capabilities[0] - 1;
-        }
-        memcpy(side->mirror_capabilities[side->mirror_count], record + 32, length);
-        side->mirror_capabilities[side->mirror_count][length] = 0;
-        side->mirrors[side->mirror_count++] = wire_get_u64(record + 16);
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) {
+        keep_entries(side, record);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED) {
+        side->listed_providers = wire_get_u32(record + 16);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN && side->withdrawn_count < PAIR_MOST_MIRRORS) {
         side->withdrawn[side->withdrawn_count++] = wire_get_u64(record + 8);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE) {
@@ -150,9 +172,14 @@ static void act_on_record(pair_side *side, const uint8_t *record) {
         side->last_log[length] = 0;
     }
     weivel_standard_lock_release(side->lock);
-    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR &&
-        wire_get_u32(record + 24) == WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK) {
-        side->api->mirrored(side->engine, wire_get_u64(record + 16), WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE);
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) {
+        size_t entry;
+        for (entry = side->first_of_last_mirror; side->mirror_outcome != 0 && entry < side->mirror_count; entry++) {
+            side->api->stand_in(side->engine, side->mirrors[entry], &side->stand_ins[entry]);
+        }
+        side->api->mirrored(side->engine, wire_get_u64(record + 16), side->mirror_outcome == 0
+                                                                         ? WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE
+                                                                         : side->mirror_outcome);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN && side->forgets) {
         side->api->forget(side->engine, wire_get_u64(record + 8));
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED && wire_get_u64(record + 8) == side->connection) {
