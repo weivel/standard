@@ -541,8 +541,8 @@ static void open_natively(host *seen, uint64_t call, void *native) {
 }
 
 /**
- * Serves `scalars` and a native `open`. A call of GATED_FLAGS waits for the gate, then reads its inputs again, so a
- * copy the driver freed or shared with a later record reads wrong.
+ * Serves `scalars` and a native `open`. A call of GATED_FLAGS waits for the gate, which every test opens however its
+ * checks went, then reads its inputs again, so a copy the driver freed or shared with a later record reads wrong.
  */
 static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking,
                      void *native, const uint8_t *inputs, size_t inputs_length) {
@@ -563,7 +563,9 @@ static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t oper
     flags = served_flags(native, inputs, inputs_length);
     if (flags == GATED_FLAGS) {
         flag_set(&seen->entered);
-        wait_for(&seen->gate);
+        while (!flag_read(&seen->gate)) {
+            sleep_milliseconds(1);
+        }
         set_seen(seen, &seen->late_flags, (uint64_t)served_flags(native, inputs, inputs_length) + 1);
     }
     outcome = answer_scalars(seen, call, native, inputs);
@@ -751,6 +753,41 @@ static int open_is_refused_naming(const probe *mirror, const char *named) {
     return refused;
 }
 
+typedef struct refused_open {
+    const probe *mirror;
+    const char *named;
+    int refused;
+    guarded_flag done;
+} refused_open;
+
+static void make_refused_open(void *argument) {
+    refused_open *call = argument;
+    call->refused = open_is_refused_naming(call->mirror, call->named);
+    flag_set(&call->done);
+}
+
+/**
+ * Opens a walk on a thread of its own, answering whether it was refused naming `named`; a call never answered ends
+ * the connection, so the test fails rather than hangs.
+ */
+static int open_on_a_thread_is_refused_naming(served_pair *made, const char *named) {
+    refused_open call;
+    started_thread thread;
+    int answered;
+    memset(&call, 0, sizeof call);
+    call.mirror = made->mirror;
+    call.named = named;
+    flag_initialise(&call.done);
+    CHECK(thread_start(&thread, make_refused_open, &call));
+    answered = wait_for(&call.done);
+    if (!answered) {
+        weivel_standard_wire_driver_end(made->importer.driver, made->connection);
+    }
+    thread_join(&thread);
+    flag_destroy(&call.done);
+    return answered && call.refused;
+}
+
 /** With no `serve` the driver answers every SERVE REFUSED itself, the refusal naming why, so no caller waits. */
 static void check_no_serve_answers_refused(void) {
     served_pair made;
@@ -763,7 +800,7 @@ static void check_no_serve_answers_refused(void) {
         }
         join_scalars_call(&call);
         CHECK(call.status == WEIVEL_STATUS_REFUSED);
-        CHECK(open_is_refused_naming(made.mirror, "no serve"));
+        CHECK(open_on_a_thread_is_refused_naming(&made, "no serve"));
     }
     free_served_pair(&made);
 }
@@ -775,7 +812,7 @@ static void check_a_serve_past_the_ceiling_is_refused(void) {
     if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 1, 1)) {
         CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
         CHECK(wait_for(&made.exporter.entered));
-        CHECK(open_is_refused_naming(made.mirror, "threads are all in use"));
+        CHECK(open_on_a_thread_is_refused_naming(&made, "threads are all in use"));
         flag_set(&made.exporter.gate);
         join_scalars_call(&gated);
         CHECK(answered_whole(&gated));
