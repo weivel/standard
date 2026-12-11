@@ -46,6 +46,7 @@ typedef struct engine_bounds {
     uint64_t kept_answer_bytes;
     uint32_t frames_high;
     uint32_t frames_bound;
+    uint32_t program_descriptions;
 } engine_bounds;
 
 /** One operation's C call shape, prepared once per description. */
@@ -72,7 +73,15 @@ typedef struct engine_shape {
     size_t context_offset;
     engine_signature *signatures;
     size_t operation_count;
+    /** Stand-ins made of it and not yet freed, pooled ones aside; guarded by the counts lock. */
+    uint32_t users;
 } engine_shape;
+
+/** A received description a connection's stand-ins use, and how many of them do. */
+typedef struct engine_description_use {
+    engine_shape *shape;
+    uint32_t stand_ins;
+} engine_description_use;
 
 /** A contract handed in for a capability. */
 typedef struct engine_contract {
@@ -238,6 +247,8 @@ struct engine_stand_in {
     uint32_t retire_when_idle;
     /** 1 while it lies in the engine's pool, its memory waiting to stand in again. */
     uint32_t pooled;
+    /** 1 while it counts among its shape's users, as every stand-in but a pooled one does. */
+    uint32_t counted_in_shape;
     uint64_t token;
     /** For a mirror's stand-in: the mirror. */
     struct engine_mirror *mirror;
@@ -442,7 +453,9 @@ struct engine_connection {
     size_t mirror_count;
     /** 1 once the export side began listing, after which a provider added is sent as a LIST_UPDATE. */
     uint32_t list_sent;
-    size_t received_descriptions;
+    /** The distinct received descriptions its stand-ins use. */
+    engine_description_use *descriptions;
+    size_t description_count;
     engine_received_handle *received_handles;
     engine_received_held *received_held;
     /** Runs and releases into what this side handed across, which an end waits out. */
@@ -524,6 +537,7 @@ struct engine {
     engine_export *exports;
     engine_provider *providers;
     engine_shape *shapes;
+    size_t received_shape_count;
     uint8_t nonces[ENGINE_NONCE_HISTORY][WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES];
     size_t nonce_count;
     engine_connection *connections;
@@ -599,6 +613,8 @@ void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, ui
 engine_shape *engine_shape_of(engine *engine, const weivel_standard_description *description,
                               const weivel_standard_wire_contract *wire, int copy_description);
 engine_shape *engine_nested_shape(engine *engine, engine_shape *parent, const weivel_standard_description *nested);
+/** The kept shape of a received description equal to `description`, or NULL; it makes none. */
+engine_shape *engine_received_shape_find(engine *engine, const weivel_standard_description *description);
 void engine_shapes_free(engine *engine);
 const void *engine_function_of(const engine_shape *shape, const void *definition, size_t operation);
 void *engine_context_of(const engine_shape *shape, const void *definition);
@@ -626,6 +642,8 @@ void engine_stand_in_retire(engine_stand_in *stand_in);
 /** The stand-in's connection, held for the caller until it is released, or NULL once the connection is gone. */
 engine_connection *engine_stand_in_connection(engine_stand_in *stand_in);
 void engine_stand_ins_free(engine *engine);
+/** Frees the pooled stand-ins made of `shape`, which is about to be freed. */
+void engine_stand_ins_free_pooled(engine *engine, const engine_shape *shape);
 int engine_stand_in_owns(engine *engine, const void *definition, engine_stand_in **found);
 
 /* wire_engine_write.c */

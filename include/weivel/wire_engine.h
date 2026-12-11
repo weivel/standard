@@ -124,6 +124,8 @@ typedef struct weivel_standard_wire_engine_bounds {
      */
     uint32_t frames_high;
     uint32_t frames_bound;
+    /** Distinct received descriptions the program keeps; default 1024. */
+    uint32_t program_descriptions;
 } weivel_standard_wire_engine_bounds;
 
 /** Called when the record queue goes from empty to holding one. Never blocks, never calls the engine back. */

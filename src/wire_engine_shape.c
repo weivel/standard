@@ -156,6 +156,43 @@ static engine_shape *received_shape(const weivel_standard_description *descripti
     return shape;
 }
 
+engine_shape *engine_received_shape_find(engine *engine, const weivel_standard_description *description) {
+    engine_shape *shape;
+    weivel_standard_lock_acquire(engine->registry);
+    shape = known_shape(engine, description);
+    if (shape == NULL) {
+        shape = equal_received_shape(engine, description);
+    }
+    weivel_standard_lock_release(engine->registry);
+    return shape;
+}
+
+/**
+ * Frees a received shape no kept stand-in uses, with the pooled stand-ins made of it, so a new received description
+ * finds room; answers 0 when every one is in use. The caller holds the registry lock.
+ */
+static int evict_unused_received_shape(engine *engine) {
+    engine_shape **link;
+    for (link = &engine->shapes; *link != NULL; link = &(*link)->next) {
+        engine_shape *shape = *link;
+        uint32_t users;
+        if (shape->owned_description == NULL) {
+            continue;
+        }
+        weivel_standard_lock_acquire(engine->counts);
+        users = shape->users;
+        weivel_standard_lock_release(engine->counts);
+        if (users == 0) {
+            *link = shape->next;
+            engine_stand_ins_free_pooled(engine, shape);
+            free_shape(shape);
+            engine->received_shape_count--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 engine_shape *engine_shape_of(engine *engine, const weivel_standard_description *description,
                               const weivel_standard_wire_contract *wire, int copy_description) {
     engine_shape *shape;
@@ -164,11 +201,17 @@ engine_shape *engine_shape_of(engine *engine, const weivel_standard_description 
     if (shape == NULL && copy_description) {
         shape = equal_received_shape(engine, description);
     }
+    if (shape == NULL && copy_description && engine->received_shape_count >= engine->bounds.program_descriptions &&
+        !evict_unused_received_shape(engine)) {
+        weivel_standard_lock_release(engine->registry);
+        return NULL;
+    }
     if (shape == NULL) {
         shape = copy_description ? received_shape(description) : make_shape(description, wire);
         if (shape != NULL) {
             shape->next = engine->shapes;
             engine->shapes = shape;
+            engine->received_shape_count += (size_t)copy_description;
         }
     }
     weivel_standard_lock_release(engine->registry);
