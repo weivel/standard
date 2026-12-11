@@ -188,6 +188,10 @@ target_compile_definitions(weivel_standard_libffi PUBLIC FFI_STATIC_BUILD PRIVAT
 set_target_properties(weivel_standard_libffi PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     C_VISIBILITY_PRESET hidden)
+# A 32-bit build on a 64-bit host passes -m32 in its C flags alone; the assembler must hear it too.
+if(NOT MSVC AND LIBFFI_TARGET STREQUAL "X86" AND NOT CMAKE_ASM_FLAGS MATCHES "-m32")
+    target_compile_options(weivel_standard_libffi PRIVATE $<$<COMPILE_LANGUAGE:ASM>:-m32>)
+endif()
 if(MSVC)
     target_compile_options(weivel_standard_libffi PRIVATE $<$<COMPILE_LANGUAGE:C>:/W3 /wd4267 /wd4244>)
 else()
