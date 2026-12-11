@@ -54,6 +54,25 @@ static void free_storage_of(const engine_shape *shape, const weivel_standard_des
     }
 }
 
+void engine_free_decoded_answers(const engine_shape *shape, size_t operation, void **answers) {
+    const weivel_standard_described_operation *described = &shape->description->operations[operation];
+    size_t at;
+    for (at = 0; answers != NULL && at + 1 < described->parameter_count; at++) {
+        const weivel_standard_described_parameter *parameter = &described->parameters[at + 1];
+        if (answers[at] == NULL || (parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_ANSWER &&
+                                    parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_REFUSAL)) {
+            continue;
+        }
+        if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_VALUE) {
+            weivel_standard_value_tree *tree = answers[at];
+            weivel_standard_wire_storage_release(tree->storage);
+            tree->storage = NULL;
+        } else {
+            free_storage_of(shape, parameter, answers[at]);
+        }
+    }
+}
+
 /* Waiting. */
 
 static void wake(engine_waiting *waiting, uint32_t status, uint32_t broken) {
@@ -677,6 +696,7 @@ static void settle_staged(engine_connection *connection, engine_waiting *waiting
     engine_record_answered(connection->engine, waiting->record_call, waiting->shape, waiting->operation, arguments,
                            status);
     release_blocks(waiting);
+    engine_free_decoded_answers(waiting->shape, waiting->operation, waiting->container->answers);
     engine_run_free(waiting->container);
     count_call_out(connection, (int)waiting->blocking);
     free_waiting(waiting);
