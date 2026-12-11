@@ -246,6 +246,7 @@ static int stand_providers(pair *made, provided *providers, size_t count) {
     weivel_standard_host_export planned;
     size_t at;
     made->importer.forgets = 1;
+    capabilities[0] = NULL;
     for (at = 0; at < count; at++) {
         capabilities[at] = providers[at].capability;
         CHECK(made->exporter.api->contract(made->exporter.engine, providers[at].capability,
@@ -258,17 +259,26 @@ static int stand_providers(pair *made, provided *providers, size_t count) {
     planned.capability_count = count;
     CHECK(made->exporter.api->export_capabilities(made->exporter.engine, &planned, &made->exporter.export_id) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    for (at = 0; at < count; at++) {
+    if (count > 0) {
         weivel_standard_wire_engine_provider provider;
+        const void *definitions[4];
+        uint64_t id = 0;
+        for (at = 0; at < count; at++) {
+            definitions[at] = providers[at].definition;
+        }
         memset(&provider, 0, sizeof provider);
         provider.size = (uint32_t)sizeof provider;
-        provider.capability = providers[at].capability;
         provider.import_name = "fixture";
         provider.identity = "fixture.identity";
         provider.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
-        provider.definition = providers[at].definition;
-        CHECK(made->exporter.api->provide(made->exporter.engine, made->exporter.export_id, &provider,
-                                          &providers[at].id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        provider.capabilities = capabilities;
+        provider.definitions = definitions;
+        provider.capability_count = count;
+        CHECK(made->exporter.api->provide(made->exporter.engine, made->exporter.export_id, &provider, &id) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        for (at = 0; at < count; at++) {
+            providers[at].id = id;
+        }
     }
     return pair_open(made, PAIR_SECRET, PAIR_SECRET);
 }
@@ -422,6 +432,112 @@ static void check_a_withdrawn_provider_goes_idle_once_released(void) {
     pair_free(&made);
 }
 
+/** A side's field, read under its lock. */
+static size_t side_count(pair_side *side, const size_t *field) {
+    size_t value;
+    weivel_standard_lock_acquire(side->lock);
+    value = *field;
+    weivel_standard_lock_release(side->lock);
+    return value;
+}
+
+/**
+ * A provider of two capabilities stands one mirror carrying both, its list is told read with one provider, and a call
+ * through the second capability's stand-in crosses.
+ */
+static void check_a_provider_of_two_capabilities_stands_one_mirror(void) {
+    pair made;
+    probe provider = probe_provider();
+    provided both[2];
+    const probe *again;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    both[0].capability = "probe";
+    both[0].description = wire_probe_description();
+    both[0].definition = &provider;
+    both[0].id = 0;
+    both[1] = both[0];
+    both[1].capability = "probe.again";
+    CHECK(pair_make(&made, NULL) && stand_providers(&made, both, 2));
+    again = mirror_named(&made, "probe.again", 1);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED, 1));
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) == 1);
+    CHECK(side_count(&made.importer, &made.importer.mirror_group_count) == 1);
+    CHECK(side_count(&made.importer, &made.importer.mirror_count) == 2);
+    CHECK(made.importer.listed_providers == 1);
+    CHECK(again != NULL);
+    if (again != NULL) {
+        CHECK(again->scalars(again->context, 1, 4, 7, 9.0, 2, &inverted, &doubled, &negated, &half, &grown) ==
+              WEIVEL_STATUS_OK);
+        CHECK(doubled == 8);
+    }
+    pair_free(&made);
+}
+
+/** An empty list is told read with no provider, so a host waits for that record and never for a time. */
+static void check_an_empty_list_is_listed(void) {
+    pair made;
+    CHECK(pair_make(&made, NULL) && stand_providers(&made, NULL, 0));
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED, 1));
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) == 0);
+    CHECK(made.importer.listed_providers == 0);
+    pair_free(&made);
+}
+
+/** A mirror reported refused is forgotten: a call through its stand-in answers REFUSED at once and never crosses. */
+static void check_a_refused_mirror_is_never_called(void) {
+    pair made;
+    probe provider = probe_provider();
+    provided one;
+    const probe *refused;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    one.capability = "probe";
+    one.description = wire_probe_description();
+    one.definition = &provider;
+    one.id = 0;
+    CHECK(pair_make(&made, NULL));
+    made.importer.mirror_outcome = WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED;
+    CHECK(stand_providers(&made, &one, 1));
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED, 1));
+    weivel_standard_lock_acquire(made.importer.lock);
+    refused = made.importer.stand_ins[0];
+    weivel_standard_lock_release(made.importer.lock);
+    CHECK(refused != NULL);
+    if (refused != NULL) {
+        CHECK(refused->scalars(refused->context, 1, 4, 7, 9.0, 2, &inverted, &doubled, &negated, &half, &grown) ==
+              WEIVEL_STATUS_REFUSED);
+        CHECK(doubled == 0);
+    }
+    pair_free(&made);
+}
+
+/** An export takes one provider per import name and identity, so an importer stands one mirror for it. */
+static void check_a_second_provider_of_one_name_is_refused(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    uint64_t second = 0;
+    weivel_standard_wire_engine_provider again;
+    CHECK(stand_pair(&made, "probe", wire_probe_description(), &provider, &provider_id));
+    memset(&again, 0, sizeof again);
+    again.size = (uint32_t)sizeof again;
+    again.capability = "probe";
+    again.import_name = "fixture";
+    again.identity = "fixture.identity";
+    again.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    again.definition = &provider;
+    CHECK(made.exporter.api->provide(made.exporter.engine, made.exporter.export_id, &again, &second) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+    pair_free(&made);
+}
+
 static void check_a_wrong_secret_is_refused(void) {
     pair made;
     probe provider = probe_provider();
@@ -536,8 +652,8 @@ static void check_an_answered_definition_is_called_and_handed_back(void) {
     exported_heard = 0;
     subscribed = NULL;
     CHECK(pair_make(&made, NULL) && stand_providers(&made, providers, 2));
-    taking = mirror_named(&made, "takes", 2);
-    answering = mirror_named(&made, "answers", 2);
+    taking = mirror_named(&made, "takes", 1);
+    answering = mirror_named(&made, "answers", 1);
     CHECK(taking != NULL && answering != NULL);
     if (taking != NULL && answering != NULL) {
         CHECK(answering->lend(answering->context, &lent) == WEIVEL_STATUS_OK && lent != NULL);
@@ -1628,6 +1744,10 @@ int main(void) {
     RUN(check_scalars_texts_and_handles_cross);
     RUN(check_a_listener_is_called_back_across);
     RUN(check_a_withdrawn_provider_goes_idle_once_released);
+    RUN(check_a_provider_of_two_capabilities_stands_one_mirror);
+    RUN(check_an_empty_list_is_listed);
+    RUN(check_a_refused_mirror_is_never_called);
+    RUN(check_a_second_provider_of_one_name_is_refused);
     RUN(check_a_wrong_secret_is_refused);
     RUN(check_nonces_are_refused_when_zero_or_repeated);
     RUN(check_an_answered_definition_is_called_and_handed_back);

@@ -41,17 +41,30 @@ void engine_record_ended(engine *engine, engine_connection *connection, uint32_t
     finish(engine, &maker, NULL);
 }
 
-void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror *mirror) {
+void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group) {
     record_maker maker;
+    size_t at;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR);
     engine_put_u64(&maker.buffer, connection->id);
-    engine_put_u64(&maker.buffer, mirror->id);
-    engine_put_u32(&maker.buffer, mirror->verdict);
-    engine_put_text(&maker.buffer, mirror->capability);
-    engine_put_text(&maker.buffer, mirror->import_name);
-    engine_put_text(&maker.buffer, mirror->identity);
-    engine_put_u32(&maker.buffer, mirror->operation_count);
-    engine_put_bytes(&maker.buffer, mirror->offered, (mirror->operation_count + 7u) / 8u);
+    engine_put_u64(&maker.buffer, group->id);
+    engine_put_text(&maker.buffer, group->members[0]->import_name);
+    engine_put_text(&maker.buffer, group->members[0]->identity);
+    engine_put_u32(&maker.buffer, (uint32_t)group->member_count);
+    for (at = 0; at < group->member_count; at++) {
+        const engine_mirror *entry = group->members[at];
+        engine_put_u64(&maker.buffer, entry->id);
+        engine_put_text(&maker.buffer, entry->capability);
+        engine_put_u32(&maker.buffer, entry->operation_count);
+        engine_put_bytes(&maker.buffer, entry->offered, (entry->operation_count + 7u) / 8u);
+    }
+    finish(engine, &maker, connection);
+}
+
+void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers) {
+    record_maker maker;
+    begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED);
+    engine_put_u64(&maker.buffer, connection->id);
+    engine_put_u32(&maker.buffer, providers);
     finish(engine, &maker, connection);
 }
 

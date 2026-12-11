@@ -45,9 +45,10 @@
 
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
- * field, record kind, staged kind or outcome appended, and only by appending.
+ * field, record kind, staged kind or outcome appended, and only by appending. Version 2 reshaped the MIRROR record to
+ * one per provider; no binding of version 1 is served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 1u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 2u
 
 /** The bytes of a nonce each opening hands in. */
 #define WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES 32u
@@ -197,7 +198,12 @@ typedef enum weivel_standard_wire_engine_serving {
     WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE = 3
 } weivel_standard_wire_engine_serving;
 
-/** One implementation an export serves. First shape ends at `token`. */
+/**
+ * One provider an export serves: a plugin's implementation of every capability of the export it provides, listed
+ * together and withdrawn together, so an importer stands one mirror for it. First shape ends at `token`, which names one
+ * capability in `capability` and `definition`; `capability_count` above 0 names `capabilities` and `definitions` in
+ * their place. An export takes one provider per import name and identity until it is withdrawn.
+ */
 typedef struct weivel_standard_wire_engine_provider {
     uint32_t size;
     const char *capability;
@@ -209,6 +215,11 @@ typedef struct weivel_standard_wire_engine_provider {
     const void *definition;
     /** HOST: the binding's name for the provider, carried by its SERVE records. */
     uint64_t token;
+    /** The capabilities, each once, every one of them the export's; read when `capability_count` is above 0. */
+    const char *const *capabilities;
+    /** ENGINE: the C definition of each capability, in `capabilities`' order; each must stay valid until PROVIDER_IDLE. */
+    const void *const *definitions;
+    size_t capability_count;
 } weivel_standard_wire_engine_provider;
 
 /** What adopt turns into a reference. */
@@ -240,7 +251,11 @@ typedef enum weivel_standard_wire_engine_record_kind {
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
     /** `u64` token, `u32` operation, `u64` token released. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE = 3,
-    /** `u64` connection, `u64` mirror, `u32` verdict, the capability, import name and identity, then `u32` n and the mask. */
+    /**
+     * One provider another program lists, every capability of it this side holds a contract alike for: `u64`
+     * connection, `u64` mirror, the import name and identity, `u32` count, then per capability `u64` entry (the
+     * reference stand_in takes), the capability, `u32` n and the mask.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR = 5,
     /** `u64` mirror. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN = 6,
@@ -259,10 +274,15 @@ typedef enum weivel_standard_wire_engine_record_kind {
     /** `u64` connection. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED = 13,
     /** `u64` connection. */
-    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME = 14
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME = 14,
+    /**
+     * `u64` connection, `u32` providers: the connection's list was read whole, after the MIRROR record of each of
+     * those providers; queued for an empty list too, so a host waits for this and never for a time.
+     */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED = 15
 } weivel_standard_wire_engine_record_kind;
 
-/** A MIRROR's verdict. */
+/** How an entry's contract compares with this side's; only an entry of OK reaches a MIRROR record, the rest are logged. */
 typedef enum weivel_standard_wire_engine_verdict {
     WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK = 0,
     /** No contract was handed in for the capability. */
@@ -274,6 +294,7 @@ typedef enum weivel_standard_wire_engine_verdict {
 /** What the host made of a MIRROR record. */
 typedef enum weivel_standard_wire_engine_mirror_outcome {
     WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE = 1,
+    /** The mirror is forgotten at once: its stand-ins answer REFUSED without crossing, and it is never reported again. */
     WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED = 2
 } weivel_standard_wire_engine_mirror_outcome;
 
@@ -406,8 +427,8 @@ typedef struct weivel_standard_wire_engine_functions {
 } weivel_standard_wire_engine_functions;
 
 /**
- * The engine's calls, for a binding built against `version`: NULL for a version above the library's, so one standard
- * serves the process and nothing resolves it by path a second time.
+ * The engine's calls, for a binding built against `version`: NULL for a version above the library's or below 2, so
+ * one standard serves the process and nothing resolves it by path a second time.
  */
 WEIVEL_STANDARD_API const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version);
 

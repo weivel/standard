@@ -193,31 +193,45 @@ static void log_for(engine_connection *connection, const char *text) {
     }
 }
 
-static void announce_mirror(engine_connection *connection, engine_mirror *mirror) {
+/** Logs an entry this side cannot mirror, which keeps only its index. */
+static void log_unmirrored(engine_connection *connection, const engine_mirror *mirror) {
     char text[256];
-    if (mirror->verdict != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK) {
-        snprintf(text, sizeof text, "the export's %s is not imported: %s", mirror->capability,
-                 mirror->verdict == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_UNKNOWN
-                     ? "no library loaded here publishes its contract"
-                     : "the contract a library here publishes differs from the export's");
-        log_for(connection, text);
-    }
-    engine_record_mirror(connection->engine, connection, mirror);
-    if (mirror->verdict != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK) {
-        free_mirror(mirror);
-    }
+    snprintf(text, sizeof text, "the export's %s is not imported: %s", mirror->capability,
+             mirror->verdict == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_UNKNOWN
+                 ? "no library loaded here publishes its contract"
+                 : "the contract a library here publishes differs from the export's");
+    log_for(connection, text);
 }
 
-/** Reads `count` entries from `at` on; 0 when one cannot be read or kept, which ends the connection. */
-static int read_entries(engine_connection *connection, list_reader *reader, uint32_t count) {
+/** The entries of one list or list update this side mirrors, before they are grouped per provider. */
+typedef struct entry_batch {
+    engine_mirror **entries;
+    size_t count;
+} entry_batch;
+
+/**
+ * Reads `count` entries, each after its index when `indexed`, keeping each; an entry of another verdict is logged and
+ * keeps only its index. 0 when one cannot be read or kept, which ends the connection.
+ */
+static int read_batch(engine_connection *connection, list_reader *reader, uint32_t count, int indexed,
+                      entry_batch *batch) {
     uint32_t at;
+    batch->entries = weivel_standard_memory_allocate_zeroed(count == 0 ? 1 : count, sizeof *batch->entries);
+    batch->count = 0;
+    if (batch->entries == NULL) {
+        return 0;
+    }
     for (at = 0; at < count; at++) {
-        size_t index;
+        size_t expected;
+        uint32_t index;
         engine_mirror *mirror;
         weivel_standard_lock_acquire(connection->lock);
-        index = connection->mirror_count;
+        expected = connection->mirror_count;
         weivel_standard_lock_release(connection->lock);
-        mirror = read_entry(connection, reader, (uint32_t)index);
+        if (indexed && (!read_u32(reader, &index) || index != expected)) {
+            return 0;
+        }
+        mirror = read_entry(connection, reader, (uint32_t)expected);
         if (mirror == NULL) {
             return 0;
         }
@@ -225,15 +239,110 @@ static int read_entries(engine_connection *connection, list_reader *reader, uint
             free_mirror(mirror);
             return 0;
         }
-        announce_mirror(connection, mirror);
+        if (mirror->verdict == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_VERDICT_OK) {
+            batch->entries[batch->count++] = mirror;
+        } else {
+            log_unmirrored(connection, mirror);
+            free_mirror(mirror);
+        }
     }
     return 1;
+}
+
+static int same_provider(const engine_mirror *one, const engine_mirror *other) {
+    return strcmp(one->import_name, other->import_name) == 0 && strcmp(one->identity, other->identity) == 0;
+}
+
+/** 1 when a mirror group of the connection, not withdrawn, stands for the entry's provider. Under the registry lock. */
+static int provider_stands(engine *engine, engine_connection *connection, const engine_mirror *entry) {
+    engine_mirror_group *group;
+    for (group = engine->mirror_groups; group != NULL; group = group->next) {
+        int withdrawn;
+        weivel_standard_lock_acquire(engine->counts);
+        withdrawn = group->withdrawn != 0;
+        weivel_standard_lock_release(engine->counts);
+        if (group->connection == connection->id && !withdrawn && same_provider(group->members[0], entry)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Makes and registers the group of every entry of the batch from `first` on that names the provider `first` names. */
+static engine_mirror_group *stand_group(engine_connection *connection, entry_batch *batch, size_t first) {
+    engine *engine = connection->engine;
+    engine_mirror_group *group = weivel_standard_memory_allocate_zeroed(1, sizeof *group);
+    size_t at;
+    if (group == NULL ||
+        (group->members = weivel_standard_memory_allocate_zeroed(batch->count - first, sizeof *group->members)) ==
+            NULL) {
+        weivel_standard_memory_release(group);
+        return NULL;
+    }
+    for (at = first; at < batch->count; at++) {
+        if (batch->entries[at]->group == NULL && same_provider(batch->entries[first], batch->entries[at])) {
+            batch->entries[at]->group = group;
+            group->members[group->member_count++] = batch->entries[at];
+        }
+    }
+    group->id = engine_next_id(engine);
+    group->connection = connection->id;
+    weivel_standard_lock_acquire(engine->registry);
+    group->next = engine->mirror_groups;
+    engine->mirror_groups = group;
+    weivel_standard_lock_release(engine->registry);
+    return group;
+}
+
+/**
+ * Stands one mirror group per provider the batch names and reports each in a MIRROR record. An update naming a provider
+ * the connection already mirrors answers 0, which ends the connection: an update adds whole providers.
+ */
+static int stand_groups(engine_connection *connection, entry_batch *batch, int update, uint32_t *groups) {
+    engine *engine = connection->engine;
+    size_t at;
+    int standing = 0;
+    if (update) {
+        weivel_standard_lock_acquire(engine->registry);
+        for (at = 0; at < batch->count && !standing; at++) {
+            standing = provider_stands(engine, connection, batch->entries[at]);
+        }
+        weivel_standard_lock_release(engine->registry);
+        if (standing) {
+            log_for(connection, "the export added a capability to a provider it listed already");
+            return 0;
+        }
+    }
+    for (at = 0; at < batch->count; at++) {
+        engine_mirror_group *group;
+        if (batch->entries[at]->group != NULL) {
+            continue;
+        }
+        group = stand_group(connection, batch, at);
+        if (group == NULL) {
+            return 0;
+        }
+        engine_record_mirror(engine, connection, group);
+        (*groups)++;
+    }
+    return 1;
+}
+
+/** Reads a batch and stands its groups; 0 ends the connection. */
+static int reads_and_stands(engine_connection *connection, list_reader *reader, uint32_t count, int update,
+                            uint32_t *groups) {
+    entry_batch batch;
+    int read = read_batch(connection, reader, count, update, &batch);
+    int stood = read && stand_groups(connection, &batch, update, groups);
+    weivel_standard_memory_release(batch.entries);
+    return stood;
 }
 
 engine_outcome engine_read_list(engine_connection *connection, const uint8_t *payload, size_t length) {
     list_reader reader = {payload, length};
     uint32_t version;
     uint32_t count;
+    uint32_t groups = 0;
     if (!read_u32(&reader, &version) || !read_u32(&reader, &count)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
@@ -248,16 +357,21 @@ engine_outcome engine_read_list(engine_connection *connection, const uint8_t *pa
     connection->state = STATE_OPEN;
     weivel_standard_lock_release(connection->lock);
     engine_announce_deadline(connection->engine);
-    return read_entries(connection, &reader, count) ? WEIVEL_STANDARD_WIRE_ENGINE_DONE
-                                                    : WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    if (!reads_and_stands(connection, &reader, count, 0, &groups)) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    engine_record_listed(connection->engine, connection, groups);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
 /**
- * Marks an index withdrawn: a mirror the host holds hears WITHDRAWN, and an index it holds nothing of is answered at
- * once. 0 for an index never listed or withdrawn twice.
+ * Marks an index withdrawn: the first index of a mirror group the host holds makes it hear WITHDRAWN, and an index it
+ * holds nothing of is answered at once. 0 for an index never listed or withdrawn twice.
  */
 static int withdraw_mirror(engine_connection *connection, uint32_t index) {
+    engine *engine = connection->engine;
     engine_mirror *mirror = NULL;
+    engine_mirror_group *group = NULL;
     int known = 0;
     weivel_standard_lock_acquire(connection->lock);
     if (index < connection->mirror_count && !connection->mirror_withdrawn[index]) {
@@ -266,6 +380,12 @@ static int withdraw_mirror(engine_connection *connection, uint32_t index) {
         known = 1;
         if (mirror != NULL) {
             mirror->withdrawn = 1;
+            weivel_standard_lock_acquire(engine->counts);
+            if (!mirror->group->withdrawn) {
+                mirror->group->withdrawn = 1;
+                group = mirror->group;
+            }
+            weivel_standard_lock_release(engine->counts);
         }
     }
     weivel_standard_lock_release(connection->lock);
@@ -279,7 +399,9 @@ static int withdraw_mirror(engine_connection *connection, uint32_t index) {
         engine_send(connection, &frame, 1);
         return 1;
     }
-    engine_record_u64(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, connection, mirror->id);
+    if (group != NULL) {
+        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, connection, group->id);
+    }
     return 1;
 }
 
@@ -287,6 +409,7 @@ engine_outcome engine_read_list_update(engine_connection *connection, const uint
     list_reader reader = {payload, length};
     uint32_t withdrawn;
     uint32_t added;
+    uint32_t groups = 0;
     uint32_t at;
     if (!read_u32(&reader, &withdrawn)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
@@ -297,18 +420,8 @@ engine_outcome engine_read_list_update(engine_connection *connection, const uint
             return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
         }
     }
-    if (!read_u32(&reader, &added)) {
+    if (!read_u32(&reader, &added) || !reads_and_stands(connection, &reader, added, 1, &groups)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
-    }
-    for (at = 0; at < added; at++) {
-        uint32_t index;
-        size_t expected;
-        weivel_standard_lock_acquire(connection->lock);
-        expected = connection->mirror_count;
-        weivel_standard_lock_release(connection->lock);
-        if (!read_u32(&reader, &index) || index != expected || !read_entries(connection, &reader, 1)) {
-            return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
-        }
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -322,21 +435,45 @@ engine_mirror *engine_mirror_of(engine *engine, uint64_t id) {
     return mirror;
 }
 
+/** Takes a mirror group out of the registry, so no later report or forget finds it; NULL for an unknown id. */
+static engine_mirror_group *unregister_group(engine *engine, uint64_t id) {
+    engine_mirror_group **link;
+    engine_mirror_group *group = NULL;
+    weivel_standard_lock_acquire(engine->registry);
+    for (link = &engine->mirror_groups; *link != NULL; link = &(*link)->next) {
+        if ((*link)->id == id) {
+            group = *link;
+            *link = group->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(engine->registry);
+    return group;
+}
+
+static engine_outcome forget_group(engine *engine, uint64_t id);
+
 engine_outcome engine_mirrored_call(weivel_standard_wire_engine *handle, uint64_t id, uint32_t outcome) {
     engine *engine = ENGINE_OF(handle);
-    engine_mirror *mirror;
+    engine_mirror_group *group;
     if (engine == NULL || (outcome != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE &&
                            outcome != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     weivel_standard_lock_acquire(engine->registry);
-    for (mirror = engine->all_mirrors; mirror != NULL && mirror->id != id; mirror = mirror->next) {
+    for (group = engine->mirror_groups; group != NULL && group->id != id; group = group->next) {
     }
-    if (mirror != NULL) {
-        mirror->state = outcome;
+    if (group != NULL) {
+        group->state = outcome;
     }
     weivel_standard_lock_release(engine->registry);
-    return mirror == NULL ? WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    if (group == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    if (outcome == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED) {
+        forget_group(engine, id);
+    }
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
 /** The ONE_WAY releasing a handle or a held answer the other side keeps, through a mirror's entry or a definition. */
@@ -462,18 +599,14 @@ static void unindex_mirror(engine_connection *connection, engine_mirror *mirror,
     weivel_standard_lock_release(connection->lock);
 }
 
-engine_outcome engine_forget_call(weivel_standard_wire_engine *handle, uint64_t id) {
-    engine *engine = ENGINE_OF(handle);
-    engine_mirror *mirror;
+/** Forgets one entry: its stand-ins answer REFUSED from now on, and what is held of it is released across. */
+static void forget_entry(engine *engine, engine_mirror *entry) {
+    engine_mirror *mirror = unregister_mirror(engine, entry->id);
     engine_connection *connection;
     int withdrawn = 0;
     int ended = 1;
-    if (engine == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
-    }
-    mirror = unregister_mirror(engine, id);
     if (mirror == NULL) {
-        return engine_no_connection(engine, id);
+        return;
     }
     connection = connection_of_mirror(engine, mirror);
     if (connection != NULL) {
@@ -497,7 +630,28 @@ engine_outcome engine_forget_call(weivel_standard_wire_engine *handle, uint64_t 
     }
     engine_connection_release(connection);
     free_mirror(mirror);
+}
+
+static engine_outcome forget_group(engine *engine, uint64_t id) {
+    engine_mirror_group *group = unregister_group(engine, id);
+    size_t at;
+    if (group == NULL) {
+        return engine_no_connection(engine, id);
+    }
+    for (at = 0; at < group->member_count; at++) {
+        forget_entry(engine, group->members[at]);
+    }
+    weivel_standard_memory_release(group->members);
+    weivel_standard_memory_release(group);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+engine_outcome engine_forget_call(weivel_standard_wire_engine *handle, uint64_t id) {
+    engine *engine = ENGINE_OF(handle);
+    if (engine == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    return forget_group(engine, id);
 }
 
 void engine_mirrors_end(engine_connection *connection) {
@@ -511,7 +665,12 @@ void engine_mirrors_end(engine_connection *connection) {
         engine_mirror *mirror = connection->mirrors[at];
         if (mirror != NULL && !connection->mirror_withdrawn[at]) {
             connection->mirror_withdrawn[at] = 1;
-            withdrawing[count++] = mirror->id;
+            weivel_standard_lock_acquire(engine->counts);
+            if (!mirror->group->withdrawn) {
+                mirror->group->withdrawn = 1;
+                withdrawing[count++] = mirror->group->id;
+            }
+            weivel_standard_lock_release(engine->counts);
         }
     }
     weivel_standard_lock_release(connection->lock);
