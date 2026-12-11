@@ -106,7 +106,13 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
     weivel_standard_wire_driver *driver, const char *endpoint, const uint8_t *secret, size_t secret_length,
     uint64_t *connection, weivel_standard_refusal *refusal);
 
-/** Ends a connection, an import's or one an export accepted: its transport is closed and the engine ends it in spec 9.6's order. */
+/**
+ * Ends a connection, an import's or one an export accepted: its transport is closed and the engine ends it in spec
+ * 9.6's order.
+ *
+ * @return DONE; ENDED when the connection had ended, the closing of its transport among the causes, since its reader
+ * may end it first; MALFORMED for an id the engine never made.
+ */
 WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(
     weivel_standard_wire_driver *driver, uint64_t connection);
 
