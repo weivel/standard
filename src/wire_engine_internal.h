@@ -102,10 +102,23 @@ typedef struct engine_export {
     size_t capability_count;
 } engine_export;
 
-/** One implementation an export serves. */
+/**
+ * One provider an export serves, the id a host names it by: every capability one provide call handed in, listed
+ * together and withdrawn together, its PROVIDER_IDLE queued once every one of them is idle.
+ */
+typedef struct engine_provider_group {
+    uint64_t id;
+    /** Guarded by the counts lock. */
+    uint32_t idle_queued;
+    struct engine_provider **members;
+    size_t member_count;
+} engine_provider_group;
+
+/** One implementation an export serves: one capability of a provider group. */
 typedef struct engine_provider {
     struct engine_provider *next;
     uint64_t id;
+    engine_provider_group *group;
     engine_export *export;
     engine_contract *contract;
     char *import_name;
@@ -312,7 +325,26 @@ typedef struct engine_crossing {
     uint32_t refused_by_bound;
 } engine_crossing;
 
-/** A mirror the import side stands for one list entry. */
+struct engine_mirror;
+
+/**
+ * A mirror as the host stands it: every entry one list or list update names under one import name and identity,
+ * reported in one MIRROR record, reported on, withdrawn and forgotten as one. Its members never change.
+ */
+typedef struct engine_mirror_group {
+    struct engine_mirror_group *next;
+    uint64_t id;
+    /** The id of the connection whose list named it. */
+    uint64_t connection;
+    struct engine_mirror **members;
+    size_t member_count;
+    /** Guarded by the registry lock. */
+    uint32_t state;
+    /** Guarded by the counts lock. */
+    uint32_t withdrawn;
+} engine_mirror_group;
+
+/** A mirror entry the import side stands for one list entry, a member of one mirror group. */
 typedef struct engine_mirror {
     struct engine_mirror *next;
     uint64_t id;
@@ -327,6 +359,7 @@ typedef struct engine_mirror {
     uint8_t *offered;
     uint32_t operation_count;
     engine_stand_in *stand_in;
+    engine_mirror_group *group;
     uint32_t withdrawn;
     uint32_t forgotten;
 } engine_mirror;
@@ -543,6 +576,7 @@ struct engine {
     engine_connection *connections;
     engine_mirror *all_mirrors;
     size_t mirror_count;
+    engine_mirror_group *mirror_groups;
     int64_t now;
     int64_t announced_deadline;
     uint32_t deadline_announced;
@@ -581,6 +615,12 @@ uint64_t engine_next_id(engine *engine);
 uint64_t engine_fresh_cause(engine *engine);
 /** Queues a record; never with a connection's lock held, since it may call `wake`. */
 void engine_queue_record(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length);
+/**
+ * Queues a record without calling `wake`, so it may run under a connection's lock; answers 1 when the caller must call
+ * engine_wake once it holds no lock.
+ */
+int engine_queue_record_unwoken(engine *engine, engine_connection *owner, const uint8_t *bytes, size_t length);
+void engine_wake(engine *engine);
 void engine_resume_if_drained(engine *engine, engine_connection *connection);
 engine_outcome engine_end_connection(engine *engine, engine_connection *connection, uint32_t why,
                                      const char *detail);
@@ -605,7 +645,9 @@ void engine_run_returned(engine_connection *connection);
 /* wire_engine_records.c */
 void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value);
 void engine_record_ended(engine *engine, engine_connection *connection, uint32_t why, const char *detail);
-void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror *mirror);
+/** Queue without waking, as engine_queue_record_unwoken does, setting `*wakes` when the caller must wake. */
+void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes);
+void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers, int *wakes);
 void engine_record_deadline(engine *engine, uint32_t set, int64_t at);
 void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, uint64_t generation);
 

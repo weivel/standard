@@ -223,11 +223,11 @@ static void free_provider(engine_provider *provider) {
 }
 
 static engine_outcome make_provider(engine *engine, engine_export *export,
-                                    const weivel_standard_wire_engine_provider *read, engine_provider **made) {
+                                    const weivel_standard_wire_engine_provider *read, const char *capability,
+                                    const void *definition, engine_provider **made) {
     engine_provider *provider;
-    if (read->capability == NULL || read->import_name == NULL || read->identity == NULL ||
-        read->capability[0] == 0 || read->import_name[0] == 0 || read->identity[0] == 0 ||
-        !exports_capability(export, read->capability)) {
+    if (capability == NULL || read->import_name == NULL || read->identity == NULL || capability[0] == 0 ||
+        read->import_name[0] == 0 || read->identity[0] == 0 || !exports_capability(export, capability)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     if (read->serving == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE) {
@@ -237,21 +237,21 @@ static engine_outcome make_provider(engine *engine, engine_export *export,
         read->serving != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    if (read->serving == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE && read->definition == NULL) {
+    if (read->serving == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE && definition == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     provider = weivel_standard_memory_allocate_zeroed(1, sizeof *provider);
     if (provider == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
-    provider->contract = engine_contract_for(engine, read->capability);
+    provider->contract = engine_contract_for(engine, capability);
     if (provider->contract == NULL) {
         free_provider(provider);
         return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
     }
     provider->export = export;
     provider->serving = read->serving;
-    provider->definition = read->definition;
+    provider->definition = definition;
     provider->token = read->token;
     provider->import_name = copy_text(read->import_name);
     provider->identity = copy_text(read->identity);
@@ -353,20 +353,33 @@ void engine_send_list(engine_connection *connection) {
     }
 }
 
-static void add_to_connection(engine_connection *connection, engine_provider *provider) {
+/** Lists every capability of a provider on a connection past its list, in one LIST_UPDATE, so it adds a whole provider. */
+static void add_to_connection(engine_connection *connection, const engine_provider_group *group) {
     weivel_standard_wire_buffer frame;
-    uint32_t index;
+    uint32_t added = 0;
+    size_t at;
     int writes = 0;
+    size_t before;
     weivel_standard_lock_acquire(connection->lock);
+    before = connection->listed_count;
     if (connection->list_sent && connection->state != STATE_ENDED) {
-        index = list_provider(connection, provider);
-        if (index != UINT32_MAX) {
-            engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST_UPDATE, 0, 0, WEIVEL_STATUS_OK);
-            engine_put_u32(&frame, 0);
-            engine_put_u32(&frame, 1);
+        engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST_UPDATE, 0, 0, WEIVEL_STATUS_OK);
+        engine_put_u32(&frame, 0);
+        engine_put_u32(&frame, (uint32_t)group->member_count);
+        for (at = 0; at < group->member_count; at++) {
+            uint32_t index = list_provider(connection, group->members[at]);
+            if (index == UINT32_MAX) {
+                break;
+            }
             engine_put_u32(&frame, index);
-            put_entry(&frame, provider);
+            put_entry(&frame, group->members[at]);
+            added++;
+        }
+        if (added == group->member_count) {
             writes = engine_send_locked(connection, &frame, 0);
+        } else {
+            connection->listed_count = before;
+            weivel_standard_wire_buffer_release(&frame);
         }
     }
     weivel_standard_lock_release(connection->lock);
@@ -375,12 +388,110 @@ static void add_to_connection(engine_connection *connection, engine_provider *pr
     }
 }
 
+/**
+ * 1 when a provider of the export not yet withdrawn has the import name, whatever its identity: a provider is known by
+ * its import name alone, as the core knows a plugin. Under the registry lock.
+ */
+static int names_a_live_provider(engine *engine, const engine_export *export, const char *import_name) {
+    engine_provider *provider;
+    int named = 0;
+    for (provider = engine->providers; provider != NULL && !named; provider = provider->next) {
+        if (provider->export == export && strcmp(provider->import_name, import_name) == 0) {
+            weivel_standard_lock_acquire(engine->counts);
+            named = !provider->withdrawn;
+            weivel_standard_lock_release(engine->counts);
+        }
+    }
+    return named;
+}
+
+/** 1 when `capabilities` names one capability twice. */
+static int names_a_capability_twice(const char *const *capabilities, size_t count) {
+    size_t at;
+    size_t other;
+    for (at = 0; at < count; at++) {
+        for (other = at + 1; other < count; other++) {
+            if (capabilities[at] != NULL && capabilities[other] != NULL &&
+                strcmp(capabilities[at], capabilities[other]) == 0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void free_group(engine_provider_group *group) {
+    size_t at;
+    for (at = 0; at < group->member_count; at++) {
+        free_provider(group->members[at]);
+    }
+    weivel_standard_memory_release(group->members);
+    weivel_standard_memory_release(group);
+}
+
+/** Makes the group of every capability `read` names, each a member of its own. */
+static engine_outcome make_group(engine *engine, engine_export *export, const weivel_standard_wire_engine_provider *read,
+                                 engine_provider_group **made) {
+    size_t count = read->capability_count == 0 ? 1 : read->capability_count;
+    engine_provider_group *group;
+    engine_outcome outcome = WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    if (read->capability_count > 0 && (read->capabilities == NULL || names_a_capability_twice(read->capabilities, count) ||
+                                       (read->serving == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE &&
+                                        read->definitions == NULL))) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    group = weivel_standard_memory_allocate_zeroed(1, sizeof *group);
+    if (group == NULL || (group->members = weivel_standard_memory_allocate_zeroed(count, sizeof *group->members)) == NULL) {
+        weivel_standard_memory_release(group);
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    while (group->member_count < count && outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        size_t at = group->member_count;
+        const char *capability = read->capability_count == 0 ? read->capability : read->capabilities[at];
+        const void *definition = read->capability_count == 0 ? read->definition
+                                 : read->definitions == NULL ? NULL
+                                                             : read->definitions[at];
+        outcome = make_provider(engine, export, read, capability, definition, &group->members[at]);
+        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            group->members[at]->group = group;
+            group->member_count++;
+        }
+    }
+    if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        free_group(group);
+        return outcome;
+    }
+    group->id = engine_next_id(engine);
+    *made = group;
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+/** Appends the group's members to the registry; REFUSED when the export serves a live provider of the same name. */
+static engine_outcome registers_group(engine *engine, engine_export *export, engine_provider_group *group) {
+    engine_provider **link = &engine->providers;
+    size_t at;
+    weivel_standard_lock_acquire(engine->registry);
+    if (names_a_live_provider(engine, export, group->members[0]->import_name)) {
+        weivel_standard_lock_release(engine->registry);
+        return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
+    }
+    while (*link != NULL) {
+        link = &(*link)->next;
+    }
+    for (at = 0; at < group->member_count; at++) {
+        *link = group->members[at];
+        link = &group->members[at]->next;
+    }
+    weivel_standard_lock_release(engine->registry);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
 engine_outcome engine_provide_call(weivel_standard_wire_engine *handle, uint64_t export_id,
                                    const weivel_standard_wire_engine_provider *provider, uint64_t *provider_id) {
     engine *engine = ENGINE_OF(handle);
     weivel_standard_wire_engine_provider read;
     engine_export *export;
-    engine_provider *made = NULL;
+    engine_provider_group *made = NULL;
     engine_connection **connections;
     size_t count = 0;
     size_t at;
@@ -393,19 +504,16 @@ engine_outcome engine_provide_call(weivel_standard_wire_engine *handle, uint64_t
     if (export == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    outcome = make_provider(engine, export, &read, &made);
+    outcome = make_group(engine, export, &read, &made);
+    if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        outcome = registers_group(engine, export, made);
+        if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            free_group(made);
+        }
+    }
     if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         return outcome;
     }
-    weivel_standard_lock_acquire(engine->registry);
-    {
-        engine_provider **link = &engine->providers;
-        while (*link != NULL) {
-            link = &(*link)->next;
-        }
-        *link = made;
-    }
-    weivel_standard_lock_release(engine->registry);
     connections = engine_snapshot_connections(engine, export, &count);
     for (at = 0; at < count; at++) {
         add_to_connection(connections[at], made);
@@ -415,80 +523,112 @@ engine_outcome engine_provide_call(weivel_standard_wire_engine *handle, uint64_t
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
-/** Withdraws a provider from one connection; answers 1 when the connection listed it and must answer. */
-static int withdraw_from_connection(engine_connection *connection, engine_provider *provider) {
+/**
+ * Withdraws every member of a group the connection lists in ONE LIST_UPDATE, so a provider goes whole, counting each
+ * member the connection must answer for before the frame can be answered.
+ */
+static void withdraw_from_connection(engine_connection *connection, engine_provider_group *group) {
+    engine *engine = connection->engine;
     weivel_standard_wire_buffer frame;
+    uint32_t *indexes = weivel_standard_memory_allocate(group->member_count * sizeof *indexes);
+    size_t count = 0;
     size_t at;
-    int listed = 0;
     int writes = 0;
+    if (indexes == NULL) {
+        return;
+    }
     weivel_standard_lock_acquire(connection->lock);
-    for (at = 0; at < connection->listed_count; at++) {
-        if (connection->listed[at] == provider && !connection->listed_withdrawn[at] &&
-            connection->state != STATE_ENDED) {
+    for (at = 0; connection->state != STATE_ENDED && at < connection->listed_count; at++) {
+        if (connection->listed[at]->group == group && !connection->listed_withdrawn[at]) {
             connection->listed_withdrawn[at] = 1;
-            listed = 1;
-            engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST_UPDATE, 0, 0, WEIVEL_STATUS_OK);
-            engine_put_u32(&frame, 1);
-            engine_put_u32(&frame, (uint32_t)at);
-            engine_put_u32(&frame, 0);
-            writes = engine_send_locked(connection, &frame, 0);
+            weivel_standard_lock_acquire(engine->counts);
+            connection->listed[at]->listing++;
+            weivel_standard_lock_release(engine->counts);
+            indexes[count++] = (uint32_t)at;
         }
     }
+    if (count > 0) {
+        engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST_UPDATE, 0, 0, WEIVEL_STATUS_OK);
+        engine_put_u32(&frame, (uint32_t)count);
+        for (at = 0; at < count; at++) {
+            engine_put_u32(&frame, indexes[at]);
+        }
+        engine_put_u32(&frame, 0);
+        writes = engine_send_locked(connection, &frame, 0);
+    }
     weivel_standard_lock_release(connection->lock);
+    weivel_standard_memory_release(indexes);
     if (writes) {
         engine_write_queued(connection);
     }
-    return listed;
 }
 
-engine_provider *engine_provider_of(engine *engine, uint64_t id) {
+/** The provider group a host names by `id`, or NULL. */
+static engine_provider_group *group_of(engine *engine, uint64_t id) {
     engine_provider *provider;
     weivel_standard_lock_acquire(engine->registry);
-    for (provider = engine->providers; provider != NULL && provider->id != id; provider = provider->next) {
+    for (provider = engine->providers; provider != NULL && provider->group->id != id; provider = provider->next) {
     }
     weivel_standard_lock_release(engine->registry);
-    return provider;
+    return provider == NULL ? NULL : provider->group;
 }
 
-engine_outcome engine_withdraw_call(weivel_standard_wire_engine *handle, uint64_t provider_id) {
-    engine *engine = ENGINE_OF(handle);
-    engine_provider *provider;
+/** Marks every member withdrawn unless the first already is; 0 when another withdrawal came first. */
+static int marks_withdrawn(engine *engine, engine_provider_group *group) {
+    size_t at;
+    int first;
+    weivel_standard_lock_acquire(engine->counts);
+    first = group->members[0]->withdrawn == 0;
+    for (at = 0; first && at < group->member_count; at++) {
+        group->members[at]->withdrawn = 1;
+    }
+    weivel_standard_lock_release(engine->counts);
+    return first;
+}
+
+/** Withdraws the group from every connection that listed it, starting each listed member's withdrawal deadline. */
+static void withdraw_group(engine *engine, engine_provider_group *group) {
     engine_connection **connections;
     size_t count = 0;
     size_t at;
-    uint64_t listing = 0;
     int64_t now;
-    int already;
-    if (engine == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
-    }
-    provider = engine_provider_of(engine, provider_id);
-    if (provider == NULL) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
-    }
-    weivel_standard_lock_acquire(engine->counts);
-    already = provider->withdrawn != 0;
-    provider->withdrawn = 1;
-    weivel_standard_lock_release(engine->counts);
-    if (already) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
-    }
-    connections = engine_snapshot_connections(engine, provider->export, &count);
+    connections = engine_snapshot_connections(engine, group->members[0]->export, &count);
     for (at = 0; at < count; at++) {
-        listing += (uint64_t)withdraw_from_connection(connections[at], provider);
+        withdraw_from_connection(connections[at], group);
     }
     engine_release_snapshot(connections, count);
     weivel_standard_lock_acquire(engine->registry);
     now = engine->now;
     weivel_standard_lock_release(engine->registry);
     weivel_standard_lock_acquire(engine->counts);
-    provider->listing += listing;
-    if (engine->withdrawal_milliseconds != UINT32_MAX && listing > 0) {
-        provider->withdrawal_deadline = now + (int64_t)engine->withdrawal_milliseconds;
+    for (at = 0; at < group->member_count; at++) {
+        engine_provider *provider = group->members[at];
+        if (engine->withdrawal_milliseconds != UINT32_MAX && provider->listing > 0) {
+            provider->withdrawal_deadline = now + (int64_t)engine->withdrawal_milliseconds;
+        }
     }
     weivel_standard_lock_release(engine->counts);
+}
+
+engine_outcome engine_withdraw_call(weivel_standard_wire_engine *handle, uint64_t provider_id) {
+    engine *engine = ENGINE_OF(handle);
+    engine_provider_group *group;
+    size_t at;
+    if (engine == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    group = group_of(engine, provider_id);
+    if (group == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    if (!marks_withdrawn(engine, group)) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
+    withdraw_group(engine, group);
     engine_announce_deadline(engine);
-    engine_check_idle(engine, provider);
+    for (at = 0; at < group->member_count; at++) {
+        engine_check_idle(engine, group->members[at]);
+    }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -519,6 +659,22 @@ static int holds_nothing_of(engine *engine, engine_provider *provider) {
     return !holds;
 }
 
+/** 1 once every member of the group is idle and its PROVIDER_IDLE was not queued yet, which it marks queued. */
+static int group_turns_idle(engine *engine, engine_provider_group *group) {
+    size_t at;
+    int idle;
+    weivel_standard_lock_acquire(engine->counts);
+    idle = !group->idle_queued;
+    for (at = 0; at < group->member_count && idle; at++) {
+        idle = group->members[at]->idle_queued != 0;
+    }
+    if (idle) {
+        group->idle_queued = 1;
+    }
+    weivel_standard_lock_release(engine->counts);
+    return idle;
+}
+
 void engine_check_idle(engine *engine, engine_provider *provider) {
     int idle;
     weivel_standard_lock_acquire(engine->counts);
@@ -528,11 +684,10 @@ void engine_check_idle(engine *engine, engine_provider *provider) {
         return;
     }
     weivel_standard_lock_acquire(engine->counts);
-    idle = !provider->idle_queued;
     provider->idle_queued = 1;
     weivel_standard_lock_release(engine->counts);
-    if (idle) {
-        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, NULL, provider->id);
+    if (group_turns_idle(engine, provider->group)) {
+        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, NULL, provider->group->id);
     }
 }
 

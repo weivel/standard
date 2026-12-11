@@ -42,9 +42,19 @@ typedef struct pair_side {
     int pump_started;
     /** What the drain saw, guarded by `lock`. */
     uint32_t record_counts[16];
+    /** Every entry the MIRROR records named, the reference stand_in takes, with its capability and its mirror. */
     uint64_t mirrors[PAIR_MOST_MIRRORS];
     char mirror_capabilities[PAIR_MOST_MIRRORS][64];
+    uint64_t mirror_groups[PAIR_MOST_MIRRORS];
     size_t mirror_count;
+    size_t mirror_group_count;
+    size_t first_of_last_mirror;
+    /** What the drain reports of each MIRROR record; 0 for ACTIVE. */
+    uint32_t mirror_outcome;
+    /** The stand-in of each entry, asked for before a MIRROR record is reported refused. */
+    const void *stand_ins[PAIR_MOST_MIRRORS];
+    /** The providers the last LISTED record counted. */
+    uint32_t listed_providers;
     uint64_t withdrawn[PAIR_MOST_MIRRORS];
     size_t withdrawn_count;
     uint64_t idle_provider;

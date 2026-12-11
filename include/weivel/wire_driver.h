@@ -24,13 +24,23 @@
 
 typedef struct weivel_standard_wire_driver weivel_standard_wire_driver;
 
+/** One capability a mirror stands for: the reference the engine's stand_in takes for it, and its id. */
+typedef struct weivel_standard_wire_driver_capability {
+    uint64_t entry;
+    const char *capability;
+} weivel_standard_wire_driver_capability;
+
 /** What the drain thread calls. A NULL function ignores its record. First shape ends at `log`. */
 typedef struct weivel_standard_wire_driver_callbacks {
     uint32_t size;
     void *context;
-    /** A list entry the import side stood a mirror for: register it, start activating it, report through `mirrored`. */
-    void (*mirror)(void *context, uint64_t connection, uint64_t mirror, uint32_t verdict, const char *capability,
-                   const char *import_name, const char *identity);
+    /**
+     * A provider another program lists, with every capability of it whose contract this side holds alike: register
+     * one mirror plugin providing them all, start activating it, and report through `mirrored`. A refused mirror is
+     * forgotten by that report.
+     */
+    void (*mirror)(void *context, uint64_t connection, uint64_t mirror, const char *import_name, const char *identity,
+                   size_t count, const weivel_standard_wire_driver_capability *capabilities);
     /** The export withdrew a mirror, or its connection ended: release the mirror plugin, then `forget`. */
     void (*withdrawn)(void *context, uint64_t mirror);
     /** A withdrawn provider is idle: deactivate its plugin. */
@@ -38,6 +48,10 @@ typedef struct weivel_standard_wire_driver_callbacks {
     /** A connection ended; the driver already closed its transport. */
     void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
     void (*log)(void *context, uint32_t level, const char *text);
+    /** An import's list was read whole, after the `mirror` call of each of its `providers`; 0 for an empty list. */
+    void (*listed)(void *context, uint64_t connection, uint32_t providers);
+    /** A connection passed its handshake: an accepted one with the export it serves, an import with 0. */
+    void (*connected)(void *context, uint64_t connection, uint64_t export_id);
 } weivel_standard_wire_driver_callbacks;
 
 /** What create takes. First shape ends at `callbacks`. */
@@ -92,7 +106,13 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
     weivel_standard_wire_driver *driver, const char *endpoint, const uint8_t *secret, size_t secret_length,
     uint64_t *connection, weivel_standard_refusal *refusal);
 
-/** Ends a connection: its transport is closed and the engine ends it in spec 9.6's order. */
+/**
+ * Ends a connection, an import's or one an export accepted: its transport is closed and the engine ends it in spec
+ * 9.6's order.
+ *
+ * @return DONE; ENDED when the connection had ended, the closing of its transport among the causes, since its reader
+ * may end it first; MALFORMED for an id the engine never made.
+ */
 WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(
     weivel_standard_wire_driver *driver, uint64_t connection);
 
