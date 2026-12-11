@@ -73,6 +73,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_reader.c](../../../src/wire_reader.c) - the decoder's reads of the bytes and takes of its block, shared by the part and the description readers
 - [wire_reader.h](../../../src/wire_reader.h) - the reader's state and its definitions waiting to be resolved
 - [wire_staged_codec.h](../../../src/wire_staged_codec.h) - the staged form read and written by the wire's own walk
+- [wire_staged_transcode.c](../../../src/wire_staged_transcode.c) - one part's staged bytes to and from its wire bytes, through C memory
 - [wire_stream.h](../../../src/wire_stream.h) - the byte stream the transport runs over, its clock and its randomness, one implementation per platform
 - [wire_stream_posix.c](../../../src/wire_stream_posix.c) - the stream on POSIX: a Unix domain socket in a private directory, mode 0600, close-on-exec at birth, its peer's user checked, a dead listener's socket replaced
 - [wire_stream_windows.c](../../../src/wire_stream_windows.c) - the stream on Windows: a local named pipe whose instances are all made at listen and reused, no other process able to make one beside them, overlapped so reads and writes never wait on each other
