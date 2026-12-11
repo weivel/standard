@@ -551,8 +551,12 @@ static void await_lent_released(engine_connection *connection, const engine_rece
     weivel_standard_lock_release(connection->lock);
 }
 
+/**
+ * Releases a handle received across. A C caller waits for what the handle's call lent (`events.h`'s promise); the
+ * binding never waits on calls running in its own language, so its queued SERVE records for them are refused instead.
+ */
 static void release_handle(engine_stand_in *stand_in, engine_connection *connection, size_t operation,
-                           void *handle) {
+                           void *handle, int by_binding) {
     engine_received_handle **link;
     engine_received_handle *received = NULL;
     weivel_standard_lock_acquire(connection->lock);
@@ -567,8 +571,13 @@ static void release_handle(engine_stand_in *stand_in, engine_connection *connect
     if (received == NULL) {
         return;
     }
-    engine_send_release_of(connection, stand_in, operation, received->id);
-    await_lent_released(connection, received);
+    if (by_binding) {
+        engine_refuse_serves_lent_to(connection, received->lending_call, received->lent, received->lent_count);
+        engine_send_release_of(connection, stand_in, operation, received->id);
+    } else {
+        engine_send_release_of(connection, stand_in, operation, received->id);
+        await_lent_released(connection, received);
+    }
     weivel_standard_memory_release(received->lent);
     weivel_standard_memory_release(received);
 }
@@ -610,7 +619,7 @@ static void release_through(engine_stand_in *stand_in, engine_connection *connec
     }
     if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_HANDLE) {
         if (connection != NULL) {
-            release_handle(stand_in, connection, operation, released);
+            release_handle(stand_in, connection, operation, released, 0);
         }
         return;
     }
@@ -900,7 +909,7 @@ engine_outcome engine_release_received_handle(engine *engine, void *handle, cons
         engine_connection_release(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    release_handle(stand_in, connection, release, handle);
+    release_handle(stand_in, connection, release, handle, 1);
     engine_connection_release(connection);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
