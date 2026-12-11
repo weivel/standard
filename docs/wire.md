@@ -227,7 +227,10 @@ A binding's own values cross in the staged form, which the engine reads and writ
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
 place of a presence byte), a handle, definition or description staged as an engine-wide reference, and a held answer's
 id, which the staged form leaves out. Since wire version 3 both forms carry a TEXTS' and a BYTES' presence, so NULL
-and empty differ across as they do in one process, and an empty one arrives as a pointer that is not NULL. A reference names what the binding adopted (`adopt`, a handle with its
+and empty differ across as they do in one process, and an empty one arrives as a pointer that is not NULL.
+`weivel_standard_wire_stage` and `weivel_standard_wire_unstage` (`weivel/wire.h`) turn one part's wire bytes into its
+staged bytes and back, through the same walk, so a binding tests its own staged writer against the wire and the kit
+pairs the two forms in its vectors. A reference names what the binding adopted (`adopt`, a handle with its
 token and type, the same reference for the same token while it is held), a handle or a description it was handed (a
 description copied, valid until it is released), or the stand-in of a mirror's capability or a received definition.
 `call` calls a mirror's capability or a received definition with staged inputs and `invoke` a C definition of a
