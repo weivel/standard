@@ -816,7 +816,6 @@ static weivel_status held_answer(void *context, size_t parameter, const void *an
     engine_crossing *crossing = context;
     engine_connection *connection = crossing->connection;
     engine_received_held *held = weivel_standard_memory_allocate_zeroed(1, sizeof *held);
-    (void)parameter;
     if (held == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
@@ -825,6 +824,7 @@ static weivel_status held_answer(void *context, size_t parameter, const void *an
     held->target = crossing->target;
     held->call = crossing->call;
     held->operation = crossing->operation;
+    held->parameter = parameter;
     weivel_standard_lock_acquire(connection->lock);
     held->next = connection->received_held;
     connection->received_held = held;

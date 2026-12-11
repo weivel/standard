@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "lock.h"
 #include "weivel/wire_engine.h"
@@ -11,6 +12,7 @@
 #include "wire_bytes.h"
 #include "wire_engine_internal.h"
 #include "wire/engine_pair.h"
+#include "wire/kinds.h"
 #include "wire/probe.h"
 #include "wire/samples.h"
 
@@ -357,18 +359,20 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
     }
 }
 
-/** Stands the probe as one provider of the exporter, served `serving`; the importer holds its contract too. */
-static int stand_served(pair *made, uint32_t serving, const void *definition) {
-    const char *capabilities[1] = {"probe"};
+/** Stands `capability` as one provider of the exporter, served `serving`; the importer holds its contract too. */
+static int stand_served_as(pair *made, const char *capability, const weivel_standard_description *description,
+                           uint32_t serving, const void *definition) {
+    const char *capabilities[1];
     const void *definitions[1];
     weivel_standard_host_export planned;
     weivel_standard_wire_engine_provider provider;
     uint64_t id = 0;
+    capabilities[0] = capability;
     definitions[0] = definition;
     made->importer.forgets = 1;
-    CHECK(made->exporter.api->contract(made->exporter.engine, "probe", wire_probe_description(), NULL) ==
+    CHECK(made->exporter.api->contract(made->exporter.engine, capability, description, NULL) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    CHECK(made->importer.api->contract(made->importer.engine, "probe", wire_probe_description(), NULL) ==
+    CHECK(made->importer.api->contract(made->importer.engine, capability, description, NULL) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     memset(&planned, 0, sizeof planned);
     planned.capabilities = capabilities;
@@ -388,6 +392,10 @@ static int stand_served(pair *made, uint32_t serving, const void *definition) {
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     return pair_open(made, PAIR_SECRET, PAIR_SECRET) &&
            pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1);
+}
+
+static int stand_served(pair *made, uint32_t serving, const void *definition) {
+    return stand_served_as(made, "probe", wire_probe_description(), serving, definition);
 }
 
 static const probe *mirror_of(pair *made) {
@@ -616,6 +624,122 @@ static void check_a_staged_reflection_leaves_no_block(void) {
     api->destroy(handle);
 }
 
+/* Held answers and received definitions, as a binding holds them. */
+
+static guarded_flag listener_heard;
+static guarded_flag loan_released;
+
+static weivel_status lent_hear(void *context, uint64_t value) {
+    (void)context;
+    if (value == 3) {
+        flag_set(&listener_heard);
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status lent_wake(void *context) {
+    (void)context;
+    return WEIVEL_STATUS_OK;
+}
+
+static const listener LENT_LISTENER = {(uint32_t)sizeof(listener), NULL, lent_hear, lent_wake};
+
+static weivel_status lend_on_loan(void *context, uint64_t amount, loan *answer) {
+    (void)context;
+    answer->lent = &LENT_LISTENER;
+    answer->amount = amount;
+    return WEIVEL_STATUS_OK;
+}
+
+static void release_lent_loan(void *context, loan *answer) {
+    (void)context;
+    (void)answer;
+    flag_set(&loan_released);
+}
+
+/** Waits up to ten seconds of the clock for `flag`, where wait_for's millisecond sleeps can last far longer. */
+static int await_flag(guarded_flag *flag) {
+    time_t deadline = time(NULL) + 10;
+    while (!flag_read(flag)) {
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
+}
+
+/** Calls `target`'s `operation` with one staged `u64`, answering the call's outcome. */
+static uint32_t call_with_u64(pair_side *side, uint64_t target, uint32_t operation, uint64_t value, uint64_t *call) {
+    staged_bytes inputs;
+    weivel_standard_wire_engine_area area;
+    inputs.length = 0;
+    put_u64(&inputs, value);
+    area = area_of(&inputs);
+    return side->api->call(side->engine, &area, target, operation, call);
+}
+
+/** The ANSWERED record of a borrow: its held answer's reference and the lent definition's reference. */
+static void read_borrowed(pair_side *side, const host_binding *binding, uint64_t call, uint64_t *held,
+                          uint64_t *lent) {
+    const uint8_t *record = binding->answered;
+    weivel_standard_lock_acquire(side->lock);
+    CHECK(binding->answered_length == 8 + 12 + 8 + 8 + 4 + 1 + 8);
+    CHECK(wire_get_u64(record + 8) == call && wire_get_u32(record + 16) == WEIVEL_STATUS_OK);
+    *held = wire_get_u64(record + 20);
+    *lent = wire_get_u64(record + 28);
+    CHECK(wire_get_u32(record + 36) == 2 && record[40] == 3 && wire_get_u64(record + 41) == 9);
+    weivel_standard_lock_release(side->lock);
+}
+
+static uint32_t answered_status(pair_side *side, const host_binding *binding) {
+    uint32_t status;
+    weivel_standard_lock_acquire(side->lock);
+    status = wire_get_u32(binding->answered + 16);
+    weivel_standard_lock_release(side->lock);
+    return status;
+}
+
+static void check_a_held_answer_is_released_by_its_reference(void) {
+    pair made;
+    host_binding binding;
+    carries_definition carries;
+    uint64_t call = 0;
+    uint64_t held = 0;
+    uint64_t lent = 0;
+    memset(&carries, 0, sizeof carries);
+    carries.size = (uint32_t)sizeof carries;
+    carries.borrow = lend_on_loan;
+    carries.release_loan = release_lent_loan;
+    flag_initialise(&listener_heard);
+    flag_initialise(&loan_released);
+    memset(&binding, 0, sizeof binding);
+    CHECK(pair_make(&made, NULL));
+    made.importer.user = &binding;
+    made.importer.on_record = act_as_host;
+    CHECK(stand_served_as(&made, "carries", wire_carries_definition_description(),
+                          WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &carries));
+    CHECK(call_with_u64(&made.importer, made.importer.mirrors[0], 0, 9, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
+    read_borrowed(&made.importer, &binding, call, &held, &lent);
+    CHECK(held != 0 && lent != 0 && held != lent);
+    CHECK(call_with_u64(&made.importer, lent, 0, 3, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 2));
+    CHECK(answered_status(&made.importer, &binding) == WEIVEL_STATUS_OK && flag_read(&listener_heard));
+    CHECK(made.importer.api->release(made.importer.engine, lent, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(!flag_read(&loan_released));
+    CHECK(made.importer.api->release(made.importer.engine, held, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_flag(&loan_released));
+    CHECK(made.importer.api->release(made.importer.engine, held, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    if (call_with_u64(&made.importer, lent, 0, 3, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 3));
+        CHECK(answered_status(&made.importer, &binding) != WEIVEL_STATUS_OK);
+    }
+    pair_free(&made);
+    flag_destroy(&listener_heard);
+    flag_destroy(&loan_released);
+}
+
 static void check_a_version_2_binding_is_handed_no_staged_record(void) {
     pair made;
     host_binding binding;
@@ -663,6 +787,7 @@ int main(void) {
     RUN(check_a_binding_calls_a_mirror_and_invokes_c);
     RUN(check_a_host_reflection_leaves_no_block);
     RUN(check_a_staged_reflection_leaves_no_block);
+    RUN(check_a_held_answer_is_released_by_its_reference);
     RUN(check_a_version_2_binding_is_handed_no_staged_record);
     return check_summary("wire_staged_test");
 }

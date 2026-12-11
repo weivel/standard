@@ -253,7 +253,11 @@ typedef struct weivel_standard_wire_engine_adoption {
 
 /** The records a binding drains (spec 10.4). Kinds are never reused; 4 is no kind. */
 typedef enum weivel_standard_wire_engine_record_kind {
-    /** `u64` call, `u32` status, then the staged answers on OK, the refusal on REFUSED, nothing otherwise. */
+    /**
+     * `u64` call, `u32` status, then on OK a `u64` reference for each answer that crosses with a held id, in order (the
+     * held answer, which `release` releases across; 0 when the peer holds none), and the staged answers; the refusal on
+     * REFUSED; nothing otherwise.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED = 1,
     /**
      * `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. The
@@ -417,7 +421,11 @@ typedef struct weivel_standard_wire_engine_functions {
     weivel_standard_wire_engine_outcome (*answer)(weivel_standard_wire_engine *engine,
                                                   weivel_standard_wire_engine_area *area, uint64_t call,
                                                   uint32_t status);
-    /** Ends the binding's holding of a reference it was handed. */
+    /**
+     * Ends the binding's holding of a reference it was handed: an adopted handle, a handle or a held answer the peer
+     * answered (released across as its release operation), a description, or a received definition (ending what calls
+     * into it answered).
+     */
     weivel_standard_wire_engine_outcome (*release)(weivel_standard_wire_engine *engine, uint64_t reference,
                                                    uint32_t *pending);
     /** The laid-out description of a received DESCRIPTION reference, valid while the reference is held. */

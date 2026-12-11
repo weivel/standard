@@ -291,10 +291,13 @@ typedef struct engine_received_handle {
 typedef struct engine_received_held {
     struct engine_received_held *next;
     uint64_t id;
+    /** What its release is matched by: the consumer's answer, or a binding's held-answer reference. */
     const void *answer;
     uint64_t target;
     uint64_t call;
     size_t operation;
+    /** The answering operation's parameter it was answered in, the context not counted. */
+    size_t parameter;
     /** The stand-ins its bytes carried, each subtracted once at its release. */
     uint64_t *carried;
     size_t carried_count;
@@ -641,6 +644,9 @@ typedef struct engine_reference {
     char *handle_type;
     /** An adopted handle: the times a call answered it across and the peer has not released it yet. */
     uint32_t crossings;
+    /** A held answer: the stand-in that answered it, and the release operation it is released through. */
+    uint64_t answered_by;
+    size_t release;
 } engine_reference;
 
 /** The staged form's handles and references for one part a binding stages or is handed. */
@@ -842,9 +848,24 @@ engine_outcome engine_release_received_handle(engine *engine, void *handle, cons
 void engine_free_decoded_answers(const engine_shape *shape, size_t operation, void **answers);
 /** Decodes a binding's staged inputs into a run's arguments. */
 engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel_standard_wire_engine_area *area);
-/** Queues the ANSWERED record of a binding's call, its answers or refusal staged from `arguments`. */
-void engine_record_answered(engine *engine, uint64_t call, engine_shape *shape, size_t operation,
-                            void *const *arguments, uint32_t status);
+/**
+ * Queues the ANSWERED record of a binding's call, its answers or refusal staged from `arguments`, after one reference
+ * per held answer the operation may answer (`held`, NULL for none held), and answers the status the record carries.
+ */
+uint32_t engine_record_answered(engine *engine, uint64_t call, engine_shape *shape, size_t operation,
+                                void *const *arguments, const uint64_t *held, uint32_t status);
+/** The answers of `operation` that cross with a held id, as the ANSWERED record carries one reference for each. */
+size_t engine_held_answer_count(const engine_shape *shape, size_t operation);
+/**
+ * Makes the reference a binding holds the answer of `call` in `parameter` under, the received held answer then matched
+ * by it; 0 when none was received, as for an answer that holds no definition, or on OUT_OF_MEMORY.
+ */
+uint64_t engine_hold_received_answer(engine *engine, engine_connection *connection, uint64_t call, size_t parameter,
+                                     uint64_t answered_by, size_t release);
+/** Releases across a held answer a binding's reference names, through the stand-in that answered it. */
+void engine_release_received_answer(engine *engine, uint64_t answered_by, size_t release, const void *key);
+/** Ends what calls into a received definition's stand-in answered, as a C consumer's release of it would. */
+engine_outcome engine_release_received_definition(engine *engine, uint64_t reference);
 engine_outcome engine_stand_in_call_api(weivel_standard_wire_engine *handle, uint64_t reference,
                                         const void **definition);
 
