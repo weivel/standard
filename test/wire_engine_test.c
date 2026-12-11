@@ -3,6 +3,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "lock.h"
 #include "weivel/wire_engine.h"
@@ -32,6 +33,18 @@ static int counted(int *counter) {
     value = *counter;
     weivel_standard_lock_release(counter_lock);
     return value;
+}
+
+/** Waits up to ten seconds for a counter a pool thread moves to reach `value`; answers 1 once it did. */
+static int await_counter(int *counter, int value) {
+    time_t deadline = time(NULL) + 10;
+    while (counted(counter) != value) {
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
 }
 
 static weivel_status probe_scalars(void *context, uint32_t flags, uint64_t big, int64_t delta, double ratio,
@@ -335,13 +348,7 @@ static void check_scalars_texts_and_handles_cross(void) {
         CHECK(mirror->step(mirror->context, cursor, points, 1, &position) == WEIVEL_STATUS_OK && position == 1.0);
         CHECK(counted(&live_cursors) == 1);
         mirror->release_cursor(mirror->context, cursor);
-        {
-            unsigned waited;
-            for (waited = 0; waited < 5000 && counted(&live_cursors) != 0; waited++) {
-                sleep_milliseconds(1);
-            }
-        }
-        CHECK(counted(&live_cursors) == 0);
+        CHECK(await_counter(&live_cursors, 0));
     }
     pair_free(&made);
 }
@@ -557,7 +564,6 @@ static void check_a_held_answer_releases_its_definition_across(void) {
     mirror = mirror_definition(&made);
     CHECK(mirror != NULL);
     if (mirror != NULL) {
-        unsigned waited;
         const listener *lent;
         memset(&answer, 0, sizeof answer);
         answer.size = (uint32_t)sizeof answer;
@@ -567,10 +573,7 @@ static void check_a_held_answer_releases_its_definition_across(void) {
         CHECK(lent->hear(lent->context, 3) == WEIVEL_STATUS_OK && exported_heard == 3);
         CHECK(counted(&loans_released) == 0);
         mirror->release_loan(mirror->context, &answer);
-        for (waited = 0; waited < 5000 && counted(&loans_released) == 0; waited++) {
-            sleep_milliseconds(1);
-        }
-        CHECK(counted(&loans_released) == 1);
+        CHECK(await_counter(&loans_released, 1));
         CHECK(lent->hear(lent->context, 3) == WEIVEL_STATUS_REFUSED && exported_heard == 3);
     }
     pair_free(&made);
