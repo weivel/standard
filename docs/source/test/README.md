@@ -63,4 +63,5 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [wire_lock_test.c](../../../test/wire_lock_test.c) - Linux only: the endpoint lock counts only on the file at its path, and the lock file is unlinked while its lock is held
 - [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec, a described definition crossing included, with each allocation failing in turn
 - [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
+- [wire_staged_test.c](../../../test/wire_staged_test.c) - the staged form's bytes, HOST and HOST_NATIVE providers over an engine pair, a binding's own calls, and a version 2 binding handed no staged record
 <!-- end generated -->
