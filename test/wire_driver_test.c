@@ -38,8 +38,11 @@ typedef struct host {
     uint64_t released_token;
     uint64_t released_operation;
     uint64_t released;
-    /** What a natively served `open` answers as its cursor. */
-    char cursor[8];
+    /** What each natively served `open` answers as its cursor, one byte apart, and how many it answered. */
+    char cursor[64];
+    size_t opened;
+    /** How many releases reached `release`. */
+    uint64_t releases;
     /** The capability `mirror` accepts; NULL for the probe. */
     const char *capability;
     /** The provider a served host provides. */
@@ -551,7 +554,10 @@ static weivel_standard_wire_engine_outcome answer_scalars(host *seen, uint64_t c
 
 /** A native `open`: answers the host's cursor, which a RELEASE record hands back to `release`. */
 static void open_natively(host *seen, uint64_t call, void *native) {
-    probe_cursor *cursor = (probe_cursor *)(void *)seen->cursor;
+    probe_cursor *cursor;
+    weivel_standard_lock_acquire(seen->lock);
+    cursor = (probe_cursor *)(void *)(seen->cursor + seen->opened++ % sizeof seen->cursor);
+    weivel_standard_lock_release(seen->lock);
     write_native(native, 1, &cursor, sizeof cursor);
     CHECK(weivel_standard_wire_driver_api()->answer(weivel_standard_wire_driver_engine(seen->driver), NULL, call,
                                                     WEIVEL_STATUS_OK) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
@@ -626,6 +632,7 @@ static void on_release(void *context, uint64_t token, uint32_t operation, uint64
     }
     weivel_standard_lock_acquire(seen->lock);
     seen->release_done = 1;
+    seen->releases++;
     seen->released_token = token;
     seen->released = released;
     seen->released_operation = (uint64_t)operation + 1;
@@ -999,17 +1006,27 @@ static void check_a_release_runs_while_the_pool_is_full(void) {
     free_served_pair(&made);
 }
 
-/** Destroying an exporter whose importer still holds a cursor still runs the release the ending causes. */
+#define HELD_CURSORS 48u
+
+/**
+ * Destroying an exporter whose importer still holds its cursors runs every release the ending causes before destroy
+ * returns, each one of them, rather than dropping those drained once the pool has stopped.
+ */
 static void check_destroy_delivers_the_releases_its_ending_causes(void) {
     served_pair made;
-    probe_cursor *cursor = NULL;
+    size_t at;
+    size_t opened = 0;
     if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
-        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        for (at = 0; at < HELD_CURSORS; at++) {
+            probe_cursor *cursor = NULL;
+            opened += made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK &&
+                      cursor != NULL;
+        }
     }
+    CHECK(opened == HELD_CURSORS);
     weivel_standard_wire_driver_destroy(made.exporter.driver);
     made.exporter.driver = NULL;
-    CHECK(made.exporter.released_operation == (uint64_t)PROBE_RELEASE_CURSOR + 1);
-    CHECK(made.exporter.released == (uint64_t)(uintptr_t)made.exporter.cursor);
+    CHECK(made.exporter.releases == HELD_CURSORS);
     free_served_pair(&made);
 }
 
@@ -1071,23 +1088,28 @@ static weivel_status hear_nothing(void *context, uint64_t value) {
 }
 
 /**
- * A SERVE the driver refuses hands its staged inputs to nobody, so the references they carried (here a received
- * definition) are undone, not left counting against the engine's bounds for its life.
+ * A SERVE the driver refuses hands its staged inputs to nobody, so the references they carry (here the description of
+ * a described definition lent with the call) are undone, not left counting against the engine's bounds for its life.
  */
 static void check_a_refused_serve_releases_its_references(void) {
     served_pair made;
-    listener visitor;
+    listener heard;
+    offered offer;
     size_t before;
     int round;
-    memset(&visitor, 0, sizeof visitor);
-    visitor.size = (uint32_t)sizeof visitor;
-    visitor.hear = hear_nothing;
-    if (make_served_pair_of(&made, "takes", wire_takes_definition_description(),
+    memset(&heard, 0, sizeof heard);
+    heard.size = (uint32_t)sizeof heard;
+    heard.hear = hear_nothing;
+    memset(&offer, 0, sizeof offer);
+    offer.size = (uint32_t)sizeof offer;
+    offer.served = &heard;
+    offer.served_description = wire_takes_definition_description();
+    if (make_served_pair_of(&made, "takes_offer", wire_takes_offer_description(),
                             WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, 0, 0)) {
-        const takes_definition *takes = made.definition;
+        const takes_offer *takes = made.definition;
         before = engine_reference_count(ENGINE_OF(weivel_standard_wire_driver_engine(made.exporter.driver)));
         for (round = 0; round < 3; round++) {
-            CHECK(takes->visit(takes->context, 2, &visitor) == WEIVEL_STATUS_REFUSED);
+            CHECK(takes->accept(takes->context, &offer) == WEIVEL_STATUS_REFUSED);
         }
         CHECK(engine_reference_count(ENGINE_OF(weivel_standard_wire_driver_engine(made.exporter.driver))) == before);
     }
