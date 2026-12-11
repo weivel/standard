@@ -306,6 +306,16 @@ static void serve_step(pair_side *side, host_binding *binding, uint64_t call, co
     answer_staged(side, call, WEIVEL_STATUS_OK, &answers);
 }
 
+/** Answers the sample it was handed: its staged POINTER less the presence byte is the reflection's staged struct. */
+static void serve_reflect(pair_side *side, uint64_t call, const uint8_t *record) {
+    staged_bytes answers;
+    size_t length = wire_get_u32(record + 4) - (SERVE_INPUTS + 1);
+    CHECK(record[SERVE_INPUTS] == 1 && length <= sizeof answers.bytes);
+    memcpy(answers.bytes, record + SERVE_INPUTS + 1, length);
+    answers.length = length;
+    answer_staged(side, call, WEIVEL_STATUS_OK, &answers);
+}
+
 static void act_as_host(pair_side *side, const uint8_t *record) {
     host_binding *binding = side->user;
     uint32_t kind = wire_get_u32(record);
@@ -323,6 +333,8 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
             serve_open(side, binding, call);
         } else if (operation == PROBE_STEP) {
             serve_step(side, binding, call, record + SERVE_INPUTS);
+        } else if (operation == PROBE_REFLECT) {
+            serve_reflect(side, call, record);
         }
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE) {
         weivel_standard_lock_acquire(side->lock);
@@ -444,6 +456,34 @@ static void check_a_native_provider_answers_in_c_memory(void) {
     pair_free(&made);
 }
 
+/**
+ * A HOST provider's staged reflection, decoded into a block the engine encodes from and then frees; LeakSanitizer
+ * reports the block when it is kept.
+ */
+static void check_a_host_reflection_leaves_no_block(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    probe_sample sample = full_sample();
+    probe_reflection reflection;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    memset(&reflection, 0, sizeof reflection);
+    reflection.size = (uint32_t)sizeof reflection;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->reflect(mirror->context, &sample, &reflection, NULL) == WEIVEL_STATUS_OK);
+        CHECK(samples_equal(&sample, &reflection.sample));
+        mirror->release_reflection(mirror->context, &reflection);
+    }
+    pair_free(&made);
+}
+
 /* A binding's own calls. */
 
 static weivel_status scalars_in_c(void *context, uint32_t flags, uint64_t big, int64_t delta, double ratio,
@@ -458,6 +498,14 @@ static weivel_status scalars_in_c(void *context, uint32_t flags, uint64_t big, i
     return WEIVEL_STATUS_OK;
 }
 
+static weivel_status reflect_in_c(void *context, const probe_sample *sample, probe_reflection *reflection,
+                                  weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)refusal;
+    reflection->sample = *sample;
+    return WEIVEL_STATUS_OK;
+}
+
 static void release_in_c(void *context, void *answer) {
     (void)context;
     (void)answer;
@@ -468,6 +516,7 @@ static probe c_probe(void) {
     memset(&made, 0, sizeof made);
     made.size = (uint32_t)sizeof made;
     made.scalars = scalars_in_c;
+    made.reflect = reflect_in_c;
     made.release_reflection = (void (*)(void *, probe_reflection *))release_in_c;
     made.release_tree = (void (*)(void *, weivel_standard_value_tree *))release_in_c;
     made.release_outline = (void (*)(void *, probe_outline *))release_in_c;
@@ -527,6 +576,46 @@ static void check_a_binding_calls_a_mirror_and_invokes_c(void) {
     pair_free(&made);
 }
 
+/**
+ * A binding's call answered a reflection, which the importer decodes into a block, stages into the ANSWERED record and
+ * then frees; LeakSanitizer reports the block when it is kept.
+ */
+static void check_a_staged_reflection_leaves_no_block(void) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *handle = NULL;
+    staged_codec codec;
+    pair made;
+    host_binding binding;
+    probe provider = c_probe();
+    probe_sample sample = full_sample();
+    const probe_sample *sample_pointer = &sample;
+    void *arguments[3] = {&sample_pointer, NULL, NULL};
+    weivel_standard_wire_buffer staged;
+    weivel_standard_wire_engine_area area;
+    uint64_t call = 0;
+    CHECK(codec_make(&codec, &handle, api));
+    CHECK(stage(&codec, PROBE_REFLECT, WEIVEL_STANDARD_WIRE_INPUTS, arguments, &staged) == WEIVEL_STATUS_OK);
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = staged.bytes;
+    area.in_capacity = staged.length;
+    memset(&binding, 0, sizeof binding);
+    CHECK(pair_make(&made, NULL));
+    made.importer.user = &binding;
+    made.importer.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &provider));
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_REFLECT, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
+    weivel_standard_lock_acquire(made.importer.lock);
+    CHECK(wire_get_u64(binding.answered + 8) == call && wire_get_u32(binding.answered + 16) == WEIVEL_STATUS_OK);
+    weivel_standard_lock_release(made.importer.lock);
+    pair_free(&made);
+    weivel_standard_wire_buffer_release(&staged);
+    weivel_standard_wire_contract_release(codec.contract);
+    api->destroy(handle);
+}
+
 static void check_a_version_2_binding_is_handed_no_staged_record(void) {
     pair made;
     host_binding binding;
@@ -572,6 +661,8 @@ int main(void) {
     RUN(check_a_host_provider_answers_staged);
     RUN(check_a_native_provider_answers_in_c_memory);
     RUN(check_a_binding_calls_a_mirror_and_invokes_c);
+    RUN(check_a_host_reflection_leaves_no_block);
+    RUN(check_a_staged_reflection_leaves_no_block);
     RUN(check_a_version_2_binding_is_handed_no_staged_record);
     return check_summary("wire_staged_test");
 }
