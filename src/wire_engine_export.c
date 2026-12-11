@@ -398,8 +398,13 @@ engine_outcome engine_provide_call(weivel_standard_wire_engine *handle, uint64_t
         return outcome;
     }
     weivel_standard_lock_acquire(engine->registry);
-    made->next = engine->providers;
-    engine->providers = made;
+    {
+        engine_provider **link = &engine->providers;
+        while (*link != NULL) {
+            link = &(*link)->next;
+        }
+        *link = made;
+    }
     weivel_standard_lock_release(engine->registry);
     connections = engine_snapshot_connections(engine, export, &count);
     for (at = 0; at < count; at++) {
