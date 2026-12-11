@@ -99,8 +99,12 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
 
 /** Hands a run to the pool; answers 0 when the pool is at its ceiling, the run then taken back. */
 static int submit_run(engine *engine, engine_run *run) {
+    uint32_t flags = run->blocking;
+    if (run->kind == RUN_RELEASE && engine->version >= ENGINE_RELEASE_FLAG_VERSION) {
+        flags |= WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE;
+    }
     store_run(engine, run);
-    if (engine->submit(engine->submit_context, run->id, run->blocking)) {
+    if (engine->submit(engine->submit_context, run->id, flags)) {
         return 1;
     }
     engine_take_run(engine, run->id);

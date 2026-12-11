@@ -676,6 +676,8 @@ struct engine {
 
 /** The first binding version the staged calls and their records (SERVE, ANSWERED, RELEASE, LET_GO) are served to. */
 #define ENGINE_STAGED_VERSION 3u
+/** The first binding version `submit` is told which runs are releases. */
+#define ENGINE_RELEASE_FLAG_VERSION 4u
 
 /**
  * Something the binding adopted or was handed in the staged form, under an engine-wide reference: an adopted handle
@@ -703,7 +705,7 @@ typedef struct engine_reference {
     size_t release;
     /** 1 once what it names was freed: a release then answers ENDED and it names no handle. */
     uint32_t ended;
-    /** A description: the times it was handed and not released. */
+    /** A description or a received handle: the times it was handed and not released or undone. */
     uint32_t handings;
 } engine_reference;
 
@@ -931,6 +933,12 @@ engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_ar
  * since the binding never read them. MALFORMED for a call no queued SERVE named.
  */
 engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t call, const char *detail);
+/**
+ * Takes the record at the head of the queue out when it is longer than `limit`, undoing what it handed, and copies its
+ * first `capacity` bytes into `head`; answers how many, 0 when the head was not such a record. For a driver that has
+ * no room for a record past any bound it holds, so nothing behind it waits.
+ */
+size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t limit, uint8_t *head, size_t capacity);
 engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_area *area, const void *definition,
                                   const weivel_standard_description *description, uint32_t operation, uint64_t *call);
 /** A run of `shape`'s `operation` with a variable per parameter and an empty place for each answer. */
