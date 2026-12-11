@@ -103,8 +103,15 @@ static engine_waiting *unlink_waiting(engine_connection *connection, uint64_t ca
 
 /* The answer, on the feeder. */
 
-/** Keeps the blocks an answer with no release took, as long as the stand-in that answered it (spec 9.2 rule 3). */
-static int keep_blocks(engine_stand_in *stand_in, void **storages, size_t count, int *refused) {
+/**
+ * Keeps the blocks an answer with no release took, as long as the stand-in that answered it (spec 9.2 rule 3), each
+ * answer charged the bytes it crossed in against the bound of what a stand-in keeps.
+ *
+ * @implNote One copy per distinct answer (rev 26) is not kept: a later equal answer would have to hand the consumer
+ * what the first decode wrote into its answers, member by member through the description, which costs as much as the
+ * decode it saves; the bounds hold what a polled operation can grow to instead.
+ */
+static int keep_blocks(engine_stand_in *stand_in, void **storages, size_t count, size_t bytes, int *refused) {
     engine *engine = stand_in->engine;
     size_t at;
     size_t blocks = 0;
@@ -115,7 +122,8 @@ static int keep_blocks(engine_stand_in *stand_in, void **storages, size_t count,
         return 1;
     }
     weivel_standard_lock_acquire(engine->counts);
-    if (stand_in->kept_count + blocks > engine->bounds.kept_answers) {
+    if (stand_in->kept_count + blocks > engine->bounds.kept_answers ||
+        stand_in->kept_bytes + bytes > engine->bounds.kept_answer_bytes) {
         weivel_standard_lock_release(engine->counts);
         *refused = 1;
         return 0;
@@ -136,6 +144,7 @@ static int keep_blocks(engine_stand_in *stand_in, void **storages, size_t count,
             storages[at] = NULL;
         }
     }
+    stand_in->kept_bytes += bytes;
     weivel_standard_lock_release(engine->counts);
     return 1;
 }
@@ -189,7 +198,7 @@ static weivel_status decode_answers(engine_connection *connection, engine_waitin
         if (lends_past_the_call(waiting, status)) {
             mark_received_lending(connection, &crossing, waiting);
         }
-        if (!keep_blocks(waiting->stand_in, storages, count - 1, &refused)) {
+        if (!keep_blocks(waiting->stand_in, storages, count - 1, length, &refused)) {
             status = refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
         }
     }
@@ -215,7 +224,7 @@ static weivel_status decode_refusal(engine_connection *connection, engine_waitin
                                          payload, length, waiting->arguments, NULL, &connection->engine->limits,
                                          storages, NULL);
     if (status == WEIVEL_STATUS_OK) {
-        keep_blocks(waiting->stand_in, storages, count - 1, &refused);
+        keep_blocks(waiting->stand_in, storages, count - 1, length, &refused);
     }
     for (count = 0; count + 1 < waiting->shape->description->operations[waiting->operation].parameter_count;
          count++) {

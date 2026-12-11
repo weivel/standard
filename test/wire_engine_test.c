@@ -1512,6 +1512,31 @@ static void check_list_updates_are_bounded_and_log_within_their_rate(void) {
     free(to_exporter);
 }
 
+static void check_kept_answers_are_held_to_their_bytes(void) {
+    pair made;
+    weivel_standard_wire_engine_bounds narrow;
+    probe provider = probe_provider();
+    provided one;
+    const probe *mirror;
+    const char *keys[2] = {"first", "a second key long enough to fill the bound"};
+    const char *found = NULL;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.kept_answer_bytes = 100;
+    one.capability = "probe";
+    one.description = wire_probe_description();
+    one.definition = &provider;
+    CHECK(pair_make_bounded(&made, NULL, &narrow) && stand_providers(&made, &one, 1));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
+        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
+        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_REFUSED);
+    }
+    pair_free(&made);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -1544,6 +1569,7 @@ int main(void) {
     RUN(check_a_release_inside_another_definitions_call_still_waits);
     RUN(check_answers_to_a_peer_that_never_reads_are_bounded);
     RUN(check_list_updates_are_bounded_and_log_within_their_rate);
+    RUN(check_kept_answers_are_held_to_their_bytes);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }
