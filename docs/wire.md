@@ -97,9 +97,14 @@ kind LIST, call id 0, operation 0, status OK, none of the three read by the impo
 (`WEIVEL_STANDARD_WIRE_VERSION`), a `u32` count, then each entry: the capability id, the providing plugin's import name
 and its identity, three texts none of which may be empty, the `WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES` of the
 fingerprint of the capability's contract, and the operations the provider offers, as a definition crossing carries
-them: a `u32` count of the contract's operations and the bitmask, so a mirror offers what its provider offers. Bytes after the last entry are not read. The handshake carries no
-fingerprint, since an import knows no contract before it has read the list. An import refuses a list of another
-version whole, ends the connection at an entry it cannot read, as it does for a list update, and imports no entry
+them: a `u32` count of the contract's operations and the bitmask, so a mirror offers what its provider offers. Bytes after the last entry are not read.
+**A provider is its import name**, as the core knows a plugin by its import name alone: the entries naming it are every
+capability that provider serves on the export, all with one identity, and the import stands one mirror for them all, as
+spec section 3 has one mirror plugin per provider providing every capability of it. An export lists each provider once.
+The handshake carries no fingerprint, since an import knows no contract before it has read the list. An import reads,
+checks and groups a list or a list update whole before it indexes any of it, so one that fails leaves nothing behind:
+it refuses a list of another version whole, ends the connection at an entry it cannot read, on one import name listed
+with two identities and on one capability listed twice for a provider, and imports no entry
 whose contract the libraries it loaded publish with another fingerprint, or not at all. It waits for the list at most the handshake's deadline, five seconds,
 and a connection that has not listed by then is refused.
 
@@ -128,7 +133,12 @@ the connection.
 **A list update.** Kind LIST_UPDATE, from an export after its list, call id 0, operation 0 and status OK, none read:
 a `u32` count of withdrawn entry indexes, each a `u32`, then a `u32` count of added entries, each a `u32` index then
 the entry as the list carries one. An index is never reused on a connection, so an added entry takes the next one; an
-import ends the connection on an index it never listed, one withdrawn twice, or an added index out of order.
+import ends the connection on an index it never listed, one withdrawn twice, or an added index out of order. **An update
+adds and withdraws whole providers**: its added entries carry every capability of each provider they name, and an import
+ends the connection on an added entry naming a provider it mirrors already and that was not withdrawn, since a mirror
+plugin's capabilities are fixed once it is registered. An export withdraws every entry of a provider in one update, and
+an import ends the connection on an update withdrawing only some of the entries it mirrors of one provider. Nothing is
+indexed or reported for a connection that has begun ending, and a list never reopens one.
 
 **A withdrawal answered.** Kind WITHDRAWN, from an import, call id 0, operation 0 and status OK: the `u32` index of an
 entry the export withdrew, sent once the import holds nothing of that entry any more (its mirror forgotten, every
@@ -202,6 +212,15 @@ into its answers handed to the consumer member by member, which costs what the d
 operation polled again and again instead. A refused answer part ends its connection, since the answering side counted
 what the part handed across and no frame says it was refused.
 
+A host names a provider by the id one `provide` call answers, which carries every capability of that provider; the
+export refuses a second provider of the same import name, whatever its identity, until the first is withdrawn, and
+answers ENDED to a second withdrawal of one provider, the two at once included, and PROVIDER_IDLE
+names the provider once every capability of it is idle. The importer reports one MIRROR record per provider, each
+capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
+connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
+mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
+surface is version 2, which reshaped the MIRROR record; no binding of version 1 is served.
+
 What this version does not serve yet: a HOST_NATIVE provider, and the staged calls (`adopt`, `call`, `invoke`,
 `answer`, `release`, `description`), which answer REFUSED; an operation that answers a held answer beside another
 answer reaching a definition is refused when its contract is handed in, since the codec's handles cannot tell which
@@ -213,7 +232,11 @@ host's callbacks for the records a C host acts on, a timer thread advancing the 
 the engine makes runs on, each pool thread with a 1 MiB stack. The default transport has no write that cannot block,
 so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
 at the cost of a thread wake per write that a non-blocking write would save. A connection that ended is closed at once,
-giving its place in the listener's census back, and its threads joined. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
+giving its place in the listener's census back, and its threads joined. The driver tells the host each connection that
+passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
+export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
+driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
+is logged and the mirror reported REFUSED, never skipped. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path, built with `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
 
 ## The transport

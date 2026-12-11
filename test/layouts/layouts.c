@@ -371,6 +371,9 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_engine_provider, serving);
     FIELD(weivel_standard_wire_engine_provider, definition);
     FIELD(weivel_standard_wire_engine_provider, token);
+    FIELD(weivel_standard_wire_engine_provider, capabilities);
+    FIELD(weivel_standard_wire_engine_provider, definitions);
+    FIELD(weivel_standard_wire_engine_provider, capability_count);
     SIZE(weivel_standard_wire_engine_provider);
     FIELD(weivel_standard_wire_engine_adoption, size);
     FIELD(weivel_standard_wire_engine_adoption, kind);
@@ -416,7 +419,12 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_driver_callbacks, provider_idle);
     FIELD(weivel_standard_wire_driver_callbacks, ended);
     FIELD(weivel_standard_wire_driver_callbacks, log);
+    FIELD(weivel_standard_wire_driver_callbacks, listed);
+    FIELD(weivel_standard_wire_driver_callbacks, connected);
     SIZE(weivel_standard_wire_driver_callbacks);
+    FIELD(weivel_standard_wire_driver_capability, entry);
+    FIELD(weivel_standard_wire_driver_capability, capability);
+    SIZE(weivel_standard_wire_driver_capability);
     FIELD(weivel_standard_wire_driver_options, size);
     FIELD(weivel_standard_wire_driver_options, callbacks);
     FIELD(weivel_standard_wire_driver_options, limits);

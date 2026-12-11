@@ -28,6 +28,8 @@ typedef struct driver_connection {
     struct driver_connection *next;
     struct weivel_standard_wire_driver *driver;
     uint64_t id;
+    /** The export an accepted connection serves; 0 for an import. */
+    uint64_t export_id;
     weivel_standard_wire_connection *transport;
     weivel_standard_thread *reader;
     weivel_standard_thread *writer;
@@ -302,6 +304,7 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     }
     connection->driver = driver;
     connection->transport = transport;
+    connection->export_id = export_id;
     memset(&opening, 0, sizeof opening);
     opening.size = (uint32_t)sizeof opening;
     opening.role = role;
@@ -362,21 +365,123 @@ static const char *read_text(record_reader *reader, char *into, size_t capacity)
     return into;
 }
 
+/** Copies a record's text, terminated, to `*area` and moves past it; NULL when the record ends first. */
+static const char *take_text(record_reader *reader, char **area) {
+    uint32_t length;
+    char *text = *area;
+    if (reader->left < 4) {
+        return NULL;
+    }
+    length = wire_get_u32(reader->at);
+    if (length > reader->left - 4) {
+        return NULL;
+    }
+    memcpy(text, reader->at + 4, length);
+    text[length] = 0;
+    *area += (size_t)length + 1;
+    reader->at += 4 + (size_t)length;
+    reader->left -= 4 + (size_t)length;
+    return text;
+}
+
+static int skip_text(record_reader *reader) {
+    uint32_t length;
+    if (reader->left < 4 || (length = wire_get_u32(reader->at)) > reader->left - 4) {
+        return 0;
+    }
+    reader->at += 4 + (size_t)length;
+    reader->left -= 4 + (size_t)length;
+    return 1;
+}
+
+/** The capability count a MIRROR record states past its two names; 0 when it ends first. */
+static uint32_t stated_count(record_reader reader) {
+    return skip_text(&reader) && skip_text(&reader) && reader.left >= 4 ? wire_get_u32(reader.at) : 0;
+}
+
+/** Reads one capability of a MIRROR record into `into`, its name into `*area`; 0 when the record ends first. */
+static int read_mirrored(record_reader *reader, weivel_standard_wire_driver_capability *into, char **area) {
+    uint32_t operations;
+    if (reader->left < 8) {
+        return 0;
+    }
+    into->entry = wire_get_u64(reader->at);
+    reader->at += 8;
+    reader->left -= 8;
+    into->capability = take_text(reader, area);
+    if (into->capability == NULL || reader->left < 4) {
+        return 0;
+    }
+    operations = wire_get_u32(reader->at);
+    reader->at += 4;
+    reader->left -= 4;
+    if (((size_t)operations + 7u) / 8u > reader->left) {
+        return 0;
+    }
+    reader->at += ((size_t)operations + 7u) / 8u;
+    reader->left -= ((size_t)operations + 7u) / 8u;
+    return 1;
+}
+
+/** The fewest bytes one capability of a MIRROR record takes: its entry, its name's length and its operation count. */
+#define MIRRORED_LEAST_BYTES 16u
+
+/** A mirror the driver cannot hand the host whole is logged and reported REFUSED, never skipped or cut short. */
+static void refuse_mirror(weivel_standard_wire_driver *driver, uint64_t mirror) {
+    if (driver->callbacks.log != NULL) {
+        driver->callbacks.log(driver->callbacks.context, WEIVEL_STANDARD_WIRE_ENGINE_WARNING,
+                              "a mirror the driver could not read whole or make room for is refused");
+    }
+    driver->api->mirrored(driver->engine, mirror, WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED);
+}
+
+/** Reads a MIRROR record whole into `capabilities` and `area`; 0 when it does not read whole. */
+static int read_mirror(record_reader *reader, const char **import_name, const char **identity, uint32_t count,
+                       weivel_standard_wire_driver_capability *capabilities, char *area) {
+    uint32_t at;
+    *import_name = take_text(reader, &area);
+    *identity = *import_name == NULL ? NULL : take_text(reader, &area);
+    if (*identity == NULL || reader->left < 4 || wire_get_u32(reader->at) != count) {
+        return 0;
+    }
+    reader->at += 4;
+    reader->left -= 4;
+    for (at = 0; at < count; at++) {
+        if (!read_mirrored(reader, &capabilities[at], &area)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void act_on_mirror(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
-    char capability[256];
-    char import_name[256];
-    char identity[256];
+    weivel_standard_wire_driver_capability *capabilities = NULL;
+    const char *import_name = NULL;
+    const char *identity = NULL;
+    char *area = NULL;
     record_reader reader;
-    if (length < 28 || driver->callbacks.mirror == NULL) {
+    uint32_t count = 0;
+    uint64_t mirror;
+    if (length < 24 || driver->callbacks.mirror == NULL) {
         return;
     }
-    reader.at = record + 28;
-    reader.left = length - 28;
-    read_text(&reader, capability, sizeof capability);
-    read_text(&reader, import_name, sizeof import_name);
-    read_text(&reader, identity, sizeof identity);
-    driver->callbacks.mirror(driver->callbacks.context, wire_get_u64(record + 8), wire_get_u64(record + 16),
-                             wire_get_u32(record + 24), capability, import_name, identity);
+    mirror = wire_get_u64(record + 16);
+    reader.at = record + 24;
+    reader.left = length - 24;
+    count = stated_count(reader);
+    if (count <= reader.left / MIRRORED_LEAST_BYTES) {
+        capabilities = weivel_standard_memory_allocate_zeroed(count == 0 ? 1 : count, sizeof *capabilities);
+        area = weivel_standard_memory_allocate(reader.left + (size_t)count + 2);
+    }
+    if (capabilities == NULL || area == NULL ||
+        !read_mirror(&reader, &import_name, &identity, count, capabilities, area)) {
+        refuse_mirror(driver, mirror);
+    } else {
+        driver->callbacks.mirror(driver->callbacks.context, wire_get_u64(record + 8), mirror, import_name, identity,
+                                 count, capabilities);
+    }
+    weivel_standard_memory_release(capabilities);
+    weivel_standard_memory_release(area);
 }
 
 /** Takes the connection off the driver's list; NULL when it is not on it. */
@@ -438,6 +543,7 @@ static void act_on_log(weivel_standard_wire_driver *driver, const uint8_t *recor
 /** Acts on a connection's record under the driver's lock, so a destroy closing the connection meanwhile waits. */
 static void act_on_connection(weivel_standard_wire_driver *driver, uint32_t kind, uint64_t id) {
     driver_connection *connection;
+    uint64_t export_id;
     weivel_standard_lock_acquire(driver->lock);
     for (connection = driver->connections; connection != NULL && connection->id != id;
          connection = connection->next) {
@@ -449,7 +555,12 @@ static void act_on_connection(weivel_standard_wire_driver *driver, uint32_t kind
     } else if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) {
         weivel_standard_wire_proven(connection->transport);
     }
+    export_id = connection == NULL ? 0 : connection->export_id;
     weivel_standard_lock_release(driver->lock);
+    if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED &&
+        driver->callbacks.connected != NULL) {
+        driver->callbacks.connected(driver->callbacks.context, id, export_id);
+    }
 }
 
 static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
@@ -473,6 +584,11 @@ static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *re
         break;
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG:
         act_on_log(driver, record, length);
+        break;
+    case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED:
+        if (driver->callbacks.listed != NULL && length >= 20) {
+            driver->callbacks.listed(driver->callbacks.context, wire_get_u64(record + 8), wire_get_u32(record + 16));
+        }
         break;
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING:
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME:
