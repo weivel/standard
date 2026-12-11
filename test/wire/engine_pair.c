@@ -185,6 +185,9 @@ static void act_on_record(pair_side *side, const uint8_t *record) {
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED && wire_get_u64(record + 8) == side->connection) {
         pipe_close(side->outgoing);
     }
+    if (side->on_record != NULL) {
+        side->on_record(side, record);
+    }
 }
 
 static void drain(void *argument) {
@@ -239,10 +242,10 @@ static void pump(void *argument) {
 }
 
 static int side_make(pair_side *side, pair_pipe *outgoing, pair_pipe *incoming,
-                     const weivel_standard_wire_engine_bounds *bounds, uint64_t seed) {
+                     const weivel_standard_wire_engine_bounds *bounds, uint64_t seed, uint32_t version) {
     weivel_standard_wire_engine_options options;
     memset(side, 0, sizeof *side);
-    side->api = weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    side->api = weivel_standard_wire_engine_api(version);
     side->lock = weivel_standard_lock_create();
     side->outgoing = outgoing;
     side->incoming = incoming;
@@ -251,7 +254,7 @@ static int side_make(pair_side *side, pair_pipe *outgoing, pair_pipe *incoming,
     }
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
-    options.version = WEIVEL_STANDARD_WIRE_ENGINE_VERSION;
+    options.version = version;
     options.bounds = bounds;
     options.wake = wake;
     options.wake_context = side;
@@ -264,14 +267,27 @@ static int side_make(pair_side *side, pair_pipe *outgoing, pair_pipe *incoming,
     return thread_start(&side->drain, drain, side);
 }
 
-int pair_make_bounded(pair *made, const weivel_standard_wire_engine_bounds *exporter_bounds,
-                      const weivel_standard_wire_engine_bounds *importer_bounds) {
+static int make_pair(pair *made, const weivel_standard_wire_engine_bounds *exporter_bounds,
+                     const weivel_standard_wire_engine_bounds *importer_bounds, uint32_t exporter_version,
+                     uint32_t importer_version) {
     memset(made, 0, sizeof *made);
     if (!pipe_make(&made->to_importer) || !pipe_make(&made->to_exporter)) {
         return 0;
     }
-    return side_make(&made->exporter, &made->to_importer, &made->to_exporter, exporter_bounds, 0x1111) &&
-           side_make(&made->importer, &made->to_exporter, &made->to_importer, importer_bounds, 0x2222);
+    return side_make(&made->exporter, &made->to_importer, &made->to_exporter, exporter_bounds, 0x1111,
+                     exporter_version) &&
+           side_make(&made->importer, &made->to_exporter, &made->to_importer, importer_bounds, 0x2222,
+                     importer_version);
+}
+
+int pair_make_bounded(pair *made, const weivel_standard_wire_engine_bounds *exporter_bounds,
+                      const weivel_standard_wire_engine_bounds *importer_bounds) {
+    return make_pair(made, exporter_bounds, importer_bounds, WEIVEL_STANDARD_WIRE_ENGINE_VERSION,
+                     WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+}
+
+int pair_make_versions(pair *made, uint32_t exporter_version, uint32_t importer_version) {
+    return make_pair(made, NULL, NULL, exporter_version, importer_version);
 }
 
 int pair_make(pair *made, const weivel_standard_wire_engine_bounds *bounds) {

@@ -92,3 +92,17 @@ void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, ui
     engine_put_u64(&maker.buffer, generation);
     finish(engine, &maker, NULL);
 }
+
+void engine_record_begin(weivel_standard_wire_buffer *buffer, uint32_t kind) {
+    memset(buffer, 0, sizeof *buffer);
+    buffer->size = (uint32_t)sizeof *buffer;
+    engine_put_u32(buffer, kind);
+    engine_put_u32(buffer, 0);
+}
+
+void engine_record_finish(engine *engine, weivel_standard_wire_buffer *buffer, engine_connection *owner) {
+    record_maker maker;
+    maker.buffer = *buffer;
+    finish(engine, &maker, owner);
+    memset(buffer, 0, sizeof *buffer);
+}

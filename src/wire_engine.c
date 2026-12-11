@@ -101,8 +101,9 @@ static engine_outcome make_locks(engine *made) {
     made->counts = weivel_standard_lock_create();
     made->runs_lock = weivel_standard_lock_create();
     made->ids = weivel_standard_lock_create();
+    made->references_lock = weivel_standard_lock_create();
     if (made->registry == NULL || made->queue == NULL || made->counts == NULL || made->runs_lock == NULL ||
-        made->ids == NULL) {
+        made->ids == NULL || made->references_lock == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -114,6 +115,7 @@ static void free_locks(engine *made) {
     weivel_standard_lock_destroy(made->counts);
     weivel_standard_lock_destroy(made->runs_lock);
     weivel_standard_lock_destroy(made->ids);
+    weivel_standard_lock_destroy(made->references_lock);
 }
 
 static engine_outcome engine_create(const weivel_standard_wire_engine_options *options,
@@ -263,6 +265,7 @@ static engine_outcome engine_destroy(weivel_standard_wire_engine *handle) {
     }
     free_registry(engine);
     engine_stand_ins_free(engine);
+    engine_references_free(engine);
     engine_shapes_free(engine);
     free_locks(engine);
     weivel_standard_memory_release(engine);
