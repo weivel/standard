@@ -265,7 +265,14 @@ giving its place in the listener's census back, and its threads joined. The driv
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
-is logged and the mirror reported REFUSED, never skipped. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
+is logged and the mirror reported REFUSED, never skipped. A host serving its own providers HOST or HOST_NATIVE, as a
+Rust host does, gives the driver `serve`, `release` and `let_go`: each SERVE, RELEASE and LET_GO record reaches its
+callback on a pool thread of its own, never on the drain thread, so a blocking provider holds no record behind it. A
+SERVE's staged inputs are copied out of the drain's record area for the length of `serve`; its native arguments are
+the engine's until the call is answered, which the engine waits for even past the connection's end before it reports
+ENDED. A SERVE the host has no `serve` for, or no thread for under the pool's ceiling, is answered REFUSED with the
+engine's own refusal naming why; a RELEASE or LET_GO past the ceiling waits for the next pool thread to finish, since
+a release is never refused. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path and `test/fuzz/wire_staged_fuzz.c` one for the staged form's decode, both built with
 `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
 
