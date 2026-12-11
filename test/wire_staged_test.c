@@ -88,7 +88,7 @@ static int codec_make(staged_codec *codec, weivel_standard_wire_engine **handle,
     }
     codec->engine = ENGINE_OF(*handle);
     codec->contract = contract_of(wire_probe_description());
-    engine_staging_begin(&codec->staging, codec->engine);
+    engine_staging_begin(&codec->staging, codec->engine, NULL);
     return codec->contract != NULL;
 }
 
@@ -143,6 +143,7 @@ static void check_scalars_stage_as_the_form_says(void) {
                   storages) == WEIVEL_STATUS_MALFORMED);
     weivel_standard_wire_buffer_release(&buffer);
     weivel_standard_wire_contract_release(codec.contract);
+    engine_staging_end(&codec.staging);
     api->destroy(handle);
 }
 
@@ -188,6 +189,7 @@ static void check_texts_stage_null_apart_from_empty(void) {
           WEIVEL_STATUS_MALFORMED);
     weivel_standard_wire_buffer_release(&buffer);
     weivel_standard_wire_contract_release(codec.contract);
+    engine_staging_end(&codec.staging);
     api->destroy(handle);
 }
 
@@ -218,6 +220,7 @@ static void check_a_whole_sample_round_trips(void) {
         weivel_standard_wire_buffer_release(&buffer);
     }
     weivel_standard_wire_contract_release(codec.contract);
+    engine_staging_end(&codec.staging);
     api->destroy(handle);
 }
 
@@ -643,6 +646,7 @@ static void check_a_staged_reflection_leaves_no_block(void) {
     pair_free(&made);
     weivel_standard_wire_buffer_release(&staged);
     weivel_standard_wire_contract_release(codec.contract);
+    engine_staging_end(&codec.staging);
     api->destroy(handle);
 }
 
@@ -1043,6 +1047,543 @@ static void check_a_version_2_binding_is_handed_no_staged_record(void) {
     pair_free(&made);
 }
 
+/* What a binding holds stays sound while the engine frees, refuses and counts around it. */
+
+/** Stands the subscriptions provider and adopts the binding's gated listener, answering the adopted reference. */
+static uint64_t stand_subscriptions(pair *made, host_binding *binding, subscriptions *provider) {
+    weivel_standard_wire_engine_adoption adoption;
+    uint64_t adopted = 0;
+    uint64_t generation = 0;
+    memset(binding, 0, sizeof *binding);
+    flag_initialise(&binding->gated_seen);
+    flag_initialise(&binding->gate);
+    flag_initialise(&subscription_released);
+    memset(provider, 0, sizeof *provider);
+    provider->size = (uint32_t)sizeof *provider;
+    provider->subscribe = keep_listener;
+    provider->release_subscription = note_subscription_released;
+    kept_listener = NULL;
+    CHECK(pair_make(made, NULL));
+    made->importer.user = binding;
+    made->importer.on_record = act_as_host;
+    CHECK(stand_served_as(made, "subscriptions", wire_subscriptions_description(),
+                          WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, provider));
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = GATED_TOKEN;
+    adoption.description = wire_subscriptions_description()->definitions[0];
+    CHECK(made->importer.api->adopt(made->importer.engine, &adoption, &adopted, &generation) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    return adopted;
+}
+
+static void free_subscriptions(pair *made, host_binding *binding) {
+    pair_free(made);
+    flag_destroy(&binding->gated_seen);
+    flag_destroy(&binding->gate);
+    flag_destroy(&subscription_released);
+}
+
+static void check_a_handle_reference_outliving_its_handle_answers_ended(void) {
+    int ending;
+    for (ending = 0; ending < 2; ending++) {
+        pair made;
+        host_binding binding;
+        subscriptions provider;
+        uint64_t adopted = stand_subscriptions(&made, &binding, &provider);
+        uint64_t handle = subscribe_adopted(&made, &binding, adopted);
+        size_t held = engine_reference_count(ENGINE_OF(made.importer.engine));
+        CHECK(handle != 0);
+        if (ending == 0) {
+            CHECK(made.importer.api->forget(made.importer.engine, made.importer.mirror_groups[0]) ==
+                  WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        } else {
+            pair_end(&made);
+        }
+        CHECK(made.importer.api->release(made.importer.engine, handle, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+        CHECK(engine_reference_count(ENGINE_OF(made.importer.engine)) == held - 1);
+        flag_set(&binding.gate);
+        free_subscriptions(&made, &binding);
+    }
+}
+
+/* A marked thread's waits. */
+
+typedef struct marked_send {
+    engine *engine;
+    guarded_flag armed;
+    /** The marked threads' waits linked when the armed frame was written, the first armed write only. */
+    size_t waits_seen;
+    guarded_flag seen;
+    /** 0 to note the waits at once; else the waits to wait for before the armed frame is written. */
+    size_t wait_for_waits;
+} marked_send;
+
+static size_t loop_wait_count(engine *engine) {
+    const engine_loop_wait *wait;
+    size_t count = 0;
+    weivel_standard_lock_acquire(engine->counts);
+    for (wait = engine->loop_waits; wait != NULL; wait = wait->next) {
+        count++;
+    }
+    weivel_standard_lock_release(engine->counts);
+    return count;
+}
+
+static void note_waits_at_write(void *context, const uint8_t *bytes, size_t length) {
+    marked_send *send = context;
+    time_t deadline = time(NULL) + 10;
+    (void)bytes;
+    (void)length;
+    if (!flag_read(&send->armed) || flag_read(&send->seen)) {
+        return;
+    }
+    while (send->wait_for_waits != 0 && loop_wait_count(send->engine) < send->wait_for_waits &&
+           time(NULL) <= deadline) {
+        sleep_milliseconds(1);
+    }
+    send->waits_seen = loop_wait_count(send->engine);
+    flag_set(&send->seen);
+}
+
+static void marked_send_begin(marked_send *send, pair *made, size_t wait_for_waits) {
+    memset(send, 0, sizeof *send);
+    send->engine = ENGINE_OF(made->importer.engine);
+    send->wait_for_waits = wait_for_waits;
+    flag_initialise(&send->armed);
+    flag_initialise(&send->seen);
+    made->to_exporter.on_write_context = send;
+    made->to_exporter.on_write = note_waits_at_write;
+}
+
+static void marked_send_end(marked_send *send, pair *made) {
+    made->to_exporter.on_write = NULL;
+    flag_destroy(&send->armed);
+    flag_destroy(&send->seen);
+}
+
+typedef struct marked_visit {
+    pair *made;
+    const takes_definition *mirror;
+    const void *lent;
+    weivel_status status;
+} marked_visit;
+
+static void visit_marked(void *argument) {
+    marked_visit *visit = argument;
+    pair_side *side = &visit->made->importer;
+    CHECK(side->api->mark_thread(side->engine, 1) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    visit->status = visit->mirror->visit(visit->mirror->context, 1, visit->lent);
+    CHECK(side->api->mark_thread(side->engine, 0) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static int stand_marked_visit(pair *made, host_binding *binding, takes_definition *takes, marked_visit *visit) {
+    uint64_t reference = stand_and_adopt(made, binding, takes);
+    memset(visit, 0, sizeof *visit);
+    visit->made = made;
+    made->importer.api->stand_in(made->importer.engine, made->importer.mirrors[0], (const void **)&visit->mirror);
+    made->importer.api->stand_in(made->importer.engine, reference, &visit->lent);
+    return visit->mirror != NULL && visit->lent != NULL;
+}
+
+static void check_a_marked_call_is_marked_before_its_frame_leaves(void) {
+    pair made;
+    host_binding binding;
+    takes_definition takes;
+    marked_visit visit;
+    marked_send send;
+    CHECK(stand_marked_visit(&made, &binding, &takes, &visit));
+    marked_send_begin(&send, &made, 0);
+    flag_set(&send.armed);
+    visit_marked(&visit);
+    CHECK(visit.status == WEIVEL_STATUS_REFUSED);
+    CHECK(flag_read(&send.seen) && send.waits_seen == 1);
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
+    marked_send_end(&send, &made);
+    pair_free(&made);
+}
+
+static void check_two_marked_threads_each_refuse_what_is_nested_in_their_wait(void) {
+    pair made;
+    host_binding binding;
+    takes_definition takes;
+    marked_visit first;
+    marked_visit second;
+    marked_send send;
+    started_thread first_thread;
+    started_thread second_thread;
+    CHECK(stand_marked_visit(&made, &binding, &takes, &first));
+    second = first;
+    marked_send_begin(&send, &made, 2);
+    flag_set(&send.armed);
+    CHECK(thread_start(&first_thread, visit_marked, &first));
+    CHECK(thread_start(&second_thread, visit_marked, &second));
+    thread_join(&first_thread);
+    thread_join(&second_thread);
+    CHECK(send.waits_seen == 2);
+    CHECK(first.status == WEIVEL_STATUS_REFUSED && second.status == WEIVEL_STATUS_REFUSED);
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
+    marked_send_end(&send, &made);
+    pair_free(&made);
+}
+
+/* The window between a SERVE's run being stored and its record queued. */
+
+typedef struct paused_serve {
+    pair_side *side;
+    /** The adopted subscription's handle, released inside the window; 0 to answer the stored run instead. */
+    uint64_t released;
+    uint32_t outcome;
+    guarded_flag paused;
+} paused_serve;
+
+static paused_serve *the_paused_serve;
+
+static uint64_t stored_serve_run(engine *engine) {
+    const engine_run *run;
+    uint64_t id = 0;
+    weivel_standard_lock_acquire(engine->runs_lock);
+    for (run = engine->runs; run != NULL && id == 0; run = run->next) {
+        id = run->kind == RUN_SERVE ? run->id : 0;
+    }
+    weivel_standard_lock_release(engine->runs_lock);
+    return id;
+}
+
+static void act_in_the_window(engine *engine, int point) {
+    paused_serve *paused = the_paused_serve;
+    if (point != ENGINE_PAUSE_SERVE_STORED || paused == NULL || engine != ENGINE_OF(paused->side->engine) ||
+        flag_read(&paused->paused)) {
+        return;
+    }
+    if (paused->released != 0) {
+        paused->outcome = paused->side->api->release(paused->side->engine, paused->released, NULL);
+    } else {
+        staged_bytes answers;
+        weivel_standard_wire_engine_area area;
+        answers.length = 0;
+        put_u32(&answers, 1);
+        put_u64(&answers, 2);
+        put_u64(&answers, 3);
+        put_f64(&answers, 4);
+        put_u64(&answers, 5);
+        area = area_of(&answers);
+        paused->outcome = paused->side->api->answer(paused->side->engine, &area, stored_serve_run(engine), 0);
+    }
+    flag_set(&paused->paused);
+}
+
+static void pause_serves(paused_serve *paused, pair_side *side, uint64_t released) {
+    memset(paused, 0, sizeof *paused);
+    paused->side = side;
+    paused->released = released;
+    flag_initialise(&paused->paused);
+    the_paused_serve = paused;
+    engine_pause_at = act_in_the_window;
+}
+
+static void unpause_serves(paused_serve *paused) {
+    engine_pause_at = NULL;
+    the_paused_serve = NULL;
+    flag_destroy(&paused->paused);
+}
+
+static void check_an_answer_before_its_serve_is_queued_is_malformed(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    paused_serve paused;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    pause_serves(&paused, &made.exporter, 0);
+    if (mirror != NULL) {
+        check_scalars_cross(mirror);
+    }
+    CHECK(flag_read(&paused.paused) && paused.outcome == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
+    unpause_serves(&paused);
+    pair_free(&made);
+}
+
+static void check_a_serve_staged_while_its_lending_handle_is_released_is_refused(void) {
+    pair made;
+    host_binding binding;
+    subscriptions provider;
+    paused_serve paused;
+    hearing heard;
+    uint64_t adopted = stand_subscriptions(&made, &binding, &provider);
+    uint64_t handle = subscribe_adopted(&made, &binding, adopted);
+    flag_initialise(&heard.returned);
+    flag_set(&binding.gate);
+    CHECK(handle != 0 && kept_listener != NULL);
+    if (kept_listener != NULL) {
+        pause_serves(&paused, &made.importer, handle);
+        hear_once(&heard);
+        CHECK(flag_read(&paused.paused) && paused.outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(heard.status == WEIVEL_STATUS_REFUSED);
+        unpause_serves(&paused);
+        weivel_standard_lock_acquire(made.importer.lock);
+        CHECK(binding.adopted_served == 0);
+        weivel_standard_lock_release(made.importer.lock);
+    }
+    flag_destroy(&heard.returned);
+    free_subscriptions(&made, &binding);
+}
+
+/* An adopted handle's crossing. */
+
+typedef struct early_release {
+    engine *engine;
+    host_binding *binding;
+    guarded_flag fired;
+} early_release;
+
+/** As the peer's RELEASE would if it overtook the engine: the crossing the answer being written carries ends. */
+static void release_at_write(void *context, const uint8_t *bytes, size_t length) {
+    early_release *early = context;
+    engine_staging staging;
+    void *handle = NULL;
+    (void)bytes;
+    (void)length;
+    if (flag_read(&early->fired) || early->binding->adopted_reference == 0) {
+        return;
+    }
+    flag_set(&early->fired);
+    engine_staging_begin(&staging, early->engine, NULL);
+    if (staging.handles.find(staging.handles.context, "probe_cursor", early->binding->adopted_reference, &handle) ==
+        WEIVEL_STATUS_OK) {
+        engine_adopted_crossed(early->engine, handle, -1);
+    }
+}
+
+static void check_a_crossing_is_counted_before_its_answer_leaves(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    probe_cursor *cursor = NULL;
+    early_release early;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    memset(&early, 0, sizeof early);
+    early.engine = ENGINE_OF(made.exporter.engine);
+    early.binding = &binding;
+    flag_initialise(&early.fired);
+    made.to_importer.on_write_context = &early;
+    made.to_importer.on_write = release_at_write;
+    if (mirror != NULL) {
+        CHECK(mirror->open(mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK);
+        CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
+        weivel_standard_lock_acquire(made.exporter.lock);
+        CHECK(binding.let_go_token == CURSOR_TOKEN);
+        weivel_standard_lock_release(made.exporter.lock);
+        mirror->release_cursor(mirror->context, cursor);
+    }
+    made.to_importer.on_write = NULL;
+    CHECK(flag_read(&early.fired));
+    flag_destroy(&early.fired);
+    pair_free(&made);
+}
+
+/* A release that must not wait, and one that must not refuse. */
+
+typedef struct c_release {
+    pair_side *side;
+    const subscriptions *mirror;
+    subscription *answered;
+    guarded_flag returned;
+} c_release;
+
+static void release_marked(void *argument) {
+    c_release *release = argument;
+    CHECK(release->side->api->mark_thread(release->side->engine, 1) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    release->mirror->release_subscription(release->mirror->context, release->answered);
+    CHECK(release->side->api->mark_thread(release->side->engine, 0) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    flag_set(&release->returned);
+}
+
+static void check_a_release_on_a_marked_thread_refuses_rather_than_waits(void) {
+    pair made;
+    host_binding binding;
+    subscriptions provider;
+    c_release release;
+    hearing held;
+    hearing queued;
+    started_thread holding_thread;
+    started_thread queued_thread;
+    started_thread releasing_thread;
+    const void *lent = NULL;
+    uint64_t adopted = stand_subscriptions(&made, &binding, &provider);
+    memset(&release, 0, sizeof release);
+    release.side = &made.importer;
+    flag_initialise(&release.returned);
+    flag_initialise(&held.returned);
+    flag_initialise(&queued.returned);
+    made.importer.api->stand_in(made.importer.engine, made.importer.mirrors[0], (const void **)&release.mirror);
+    made.importer.api->stand_in(made.importer.engine, adopted, &lent);
+    CHECK(release.mirror != NULL && lent != NULL);
+    if (release.mirror != NULL && lent != NULL &&
+        release.mirror->subscribe(release.mirror->context, lent, &release.answered) == WEIVEL_STATUS_OK) {
+        CHECK(thread_start(&holding_thread, hear_once, &held));
+        CHECK(await_flag(&binding.gated_seen));
+        CHECK(thread_start(&queued_thread, hear_once, &queued));
+        CHECK(await_queued(&made.importer));
+        CHECK(thread_start(&releasing_thread, release_marked, &release));
+        CHECK(await_flag(&release.returned));
+        CHECK(await_flag(&queued.returned) && queued.status == WEIVEL_STATUS_REFUSED);
+        flag_set(&binding.gate);
+        thread_join(&holding_thread);
+        thread_join(&queued_thread);
+        thread_join(&releasing_thread);
+        CHECK(held.status == WEIVEL_STATUS_OK);
+    } else {
+        CHECK(0);
+        flag_set(&binding.gate);
+    }
+    flag_destroy(&release.returned);
+    flag_destroy(&held.returned);
+    flag_destroy(&queued.returned);
+    free_subscriptions(&made, &binding);
+}
+
+static guarded_flag provider_release_gate;
+
+static void release_subscription_gated(void *context, subscription *answered) {
+    (void)context;
+    (void)answered;
+    wait_for(&provider_release_gate);
+}
+
+/** Subscribes the adopted listener once more, answering the handle's reference from the `answered`th ANSWERED record. */
+static uint64_t subscribe_again(pair *made, host_binding *binding, uint64_t adopted, uint32_t answered) {
+    staged_bytes inputs;
+    weivel_standard_wire_engine_area area;
+    uint64_t call = 0;
+    uint64_t handle = 0;
+    inputs.length = 0;
+    put_u64(&inputs, adopted);
+    put_u32(&inputs, 2);
+    inputs.bytes[inputs.length++] = 3;
+    area = area_of(&inputs);
+    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 0, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, answered));
+    weivel_standard_lock_acquire(made->importer.lock);
+    handle = wire_get_u64(binding->answered + 20);
+    weivel_standard_lock_release(made->importer.lock);
+    return handle;
+}
+
+static void check_a_definition_another_call_still_holds_is_served_after_one_release(void) {
+    pair made;
+    host_binding binding;
+    subscriptions provider;
+    hearing heard;
+    uint64_t adopted = stand_subscriptions(&made, &binding, &provider);
+    uint64_t first;
+    uint64_t second;
+    flag_initialise(&provider_release_gate);
+    flag_initialise(&heard.returned);
+    provider.release_subscription = release_subscription_gated;
+    flag_set(&binding.gate);
+    first = subscribe_again(&made, &binding, adopted, 1);
+    second = subscribe_again(&made, &binding, adopted, 2);
+    CHECK(first != 0 && second != 0 && first != second && kept_listener != NULL);
+    if (kept_listener != NULL) {
+        CHECK(made.importer.api->release(made.importer.engine, first, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        hear_once(&heard);
+        CHECK(heard.status == WEIVEL_STATUS_OK);
+        weivel_standard_lock_acquire(made.importer.lock);
+        CHECK(binding.adopted_served == 1);
+        weivel_standard_lock_release(made.importer.lock);
+    }
+    flag_set(&provider_release_gate);
+    free_subscriptions(&made, &binding);
+    flag_destroy(&provider_release_gate);
+    flag_destroy(&heard.returned);
+}
+
+/* The references a binding is handed: one per description per connection, and bounded. */
+
+static engine_connection *first_connection(pair_side *side) {
+    return ENGINE_OF(side->engine)->connections;
+}
+
+static void check_a_description_handed_twice_on_a_connection_is_one_reference(void) {
+    pair made;
+    probe served = c_probe();
+    engine_staging staging;
+    uint64_t first = 0;
+    uint64_t second = 0;
+    size_t before;
+    CHECK(pair_make(&made, NULL));
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &served));
+    before = engine_reference_count(ENGINE_OF(made.importer.engine));
+    engine_staging_begin(&staging, ENGINE_OF(made.importer.engine), first_connection(&made.importer));
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_probe_description(), &first) ==
+          WEIVEL_STATUS_OK);
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_probe_description(), &second) ==
+          WEIVEL_STATUS_OK);
+    CHECK(first != 0 && first == second);
+    CHECK(engine_connection_reference_count(ENGINE_OF(made.importer.engine), first_connection(&made.importer)) == 1);
+    engine_staging_discard(&staging);
+    CHECK(engine_reference_count(ENGINE_OF(made.importer.engine)) == before);
+    pair_free(&made);
+}
+
+static void check_references_stop_at_their_bounds(void) {
+    pair made;
+    probe served = c_probe();
+    engine *importer;
+    engine_staging staging;
+    uint64_t id = 0;
+    CHECK(pair_make(&made, NULL));
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &served));
+    importer = ENGINE_OF(made.importer.engine);
+    importer->references_per_connection = 2;
+    engine_staging_begin(&staging, importer, first_connection(&made.importer));
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_probe_description(), &id) ==
+          WEIVEL_STATUS_OK);
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_subscriptions_description(), &id) ==
+          WEIVEL_STATUS_OK);
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_takes_definition_description(), &id) ==
+          WEIVEL_STATUS_REFUSED);
+    engine_staging_discard(&staging);
+    importer->references_per_program = (uint32_t)engine_reference_count(importer) + 1;
+    engine_staging_begin(&staging, importer, NULL);
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_probe_description(), &id) ==
+          WEIVEL_STATUS_OK);
+    CHECK(staging.staged.identify_description(staging.staged.context, wire_probe_description(), &id) ==
+          WEIVEL_STATUS_REFUSED);
+    engine_staging_discard(&staging);
+    pair_free(&made);
+}
+
+static void check_inputs_longer_than_their_capacity_are_malformed(void) {
+    pair made;
+    probe served = c_probe();
+    staged_bytes inputs = scalars_inputs(0x0F, 21, -5, 3.5, 9);
+    weivel_standard_wire_engine_area area = area_of(&inputs);
+    uint64_t call = 0;
+    CHECK(pair_make(&made, NULL));
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &served));
+    area.in_length = area.in_capacity + 1;
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
+    pair_free(&made);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -1065,5 +1606,16 @@ int main(void) {
     RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
     RUN(check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent);
     RUN(check_a_version_2_binding_is_handed_no_staged_record);
+    RUN(check_a_handle_reference_outliving_its_handle_answers_ended);
+    RUN(check_a_marked_call_is_marked_before_its_frame_leaves);
+    RUN(check_two_marked_threads_each_refuse_what_is_nested_in_their_wait);
+    RUN(check_an_answer_before_its_serve_is_queued_is_malformed);
+    RUN(check_a_serve_staged_while_its_lending_handle_is_released_is_refused);
+    RUN(check_a_crossing_is_counted_before_its_answer_leaves);
+    RUN(check_a_release_on_a_marked_thread_refuses_rather_than_waits);
+    RUN(check_a_definition_another_call_still_holds_is_served_after_one_release);
+    RUN(check_a_description_handed_twice_on_a_connection_is_one_reference);
+    RUN(check_references_stop_at_their_bounds);
+    RUN(check_inputs_longer_than_their_capacity_are_malformed);
     return check_summary("wire_staged_test");
 }

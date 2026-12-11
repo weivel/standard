@@ -89,7 +89,10 @@ typedef struct weivel_standard_wire_engine_area {
     uint8_t *out;
     size_t out_capacity;
     size_t out_length;
-    /** How many staged bytes `in` holds; 0 for `in_capacity`. A staged part must fill exactly these. */
+    /**
+     * How many staged bytes `in` holds; 0 for `in_capacity`. A staged part must fill exactly these, and a length past
+     * `in_capacity` is MALFORMED.
+     */
     size_t in_length;
 } weivel_standard_wire_engine_area;
 
@@ -420,14 +423,22 @@ typedef struct weivel_standard_wire_engine_functions {
                                                   weivel_standard_wire_engine_area *area, const void *definition,
                                                   const weivel_standard_description *description,
                                                   uint32_t operation, uint64_t *call);
-    /** Answers a SERVE record with its status and the answers or refusal staged in the area. */
+    /**
+     * Answers a SERVE record with its status and the answers or refusal staged in the area. The answers may name only
+     * handles the binding adopted. MALFORMED for a call no queued SERVE record named, and for an answer that does not
+     * stage, which leaves the call waiting for a correct answer.
+     */
     weivel_standard_wire_engine_outcome (*answer)(weivel_standard_wire_engine *engine,
                                                   weivel_standard_wire_engine_area *area, uint64_t call,
                                                   uint32_t status);
     /**
      * Ends the binding's holding of a reference it was handed: an adopted handle, a handle or a held answer the peer
      * answered (released across as its release operation), a description, or a received definition (ending what calls
-     * into it answered).
+     * into it answered). A description handed again on one connection is the same reference, released once per
+     * handing. ENDED for a reference whose handle was freed by a forget or an end, as for one already released.
+     *
+     * A connection holds at most 4096 references made for it and the program 65536; a part that would pass either
+     * bound does not stage.
      */
     weivel_standard_wire_engine_outcome (*release)(weivel_standard_wire_engine *engine, uint64_t reference,
                                                    uint32_t *pending);

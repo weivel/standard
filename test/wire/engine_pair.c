@@ -29,6 +29,9 @@ static int pipe_make(pair_pipe *pipe) {
 
 static size_t pipe_write(void *context, const uint8_t *bytes, size_t length) {
     pair_pipe *pipe = context;
+    if (pipe->on_write != NULL) {
+        pipe->on_write(pipe->on_write_context, bytes, length);
+    }
     weivel_standard_lock_acquire(pipe->lock);
     if (!pipe->closed) {
         if (pipe->length + length > pipe->capacity) {
