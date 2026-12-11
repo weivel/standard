@@ -189,6 +189,15 @@ seconds. What this version does not serve yet: a HOST_NATIVE provider, and the s
 another answer reaching a definition is refused when its contract is handed in, since the codec's handles cannot tell
 which of the two a definition belongs to.
 
+`include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
+transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the
+host's callbacks for the records a C host acts on, a timer thread advancing the engine's time, and the pool every call
+the engine makes runs on, each pool thread with a 1 MiB stack. The default transport has no write that cannot block,
+so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
+at the cost of a thread wake per write that a non-blocking write would save. The threads of a connection that ended
+are joined when the driver is destroyed. `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
+feed path, built with `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
+
 ## The transport
 
 The default transport is a Unix domain socket on Linux and macOS and a named pipe on Windows, carrying whole frames in

@@ -16,4 +16,26 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_speaking(const char *e
                                                                    weivel_standard_wire_connection **connection,
                                                                    weivel_standard_refusal *refusal);
 
+/**
+ * Connects to `endpoint` within `milliseconds` and checks the other side's user, running no handshake: the wire
+ * engine runs it over the bytes weivel_standard_wire_receive and weivel_standard_wire_send move.
+ */
+weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *endpoint, uint32_t milliseconds,
+                                                                   weivel_standard_wire_connection **connection,
+                                                                   weivel_standard_refusal *refusal);
+
+/** An accepted connection whose handshake the wire engine ran passed it: it awaits none here any more. */
+void weivel_standard_wire_proven(weivel_standard_wire_connection *connection);
+
+/**
+ * Reads exactly `length` bytes, waiting as long as it takes, on a connection the engine runs: END_OF_STREAM when the
+ * other side closed or the connection was interrupted before any arrived, BROKEN when part way.
+ */
+weivel_standard_wire_outcome weivel_standard_wire_receive(weivel_standard_wire_connection *connection, void *bytes,
+                                                          size_t length);
+
+/** Writes all `length` bytes under the connection's write lock, on a connection the engine runs. */
+weivel_standard_wire_outcome weivel_standard_wire_send(weivel_standard_wire_connection *connection,
+                                                       const void *bytes, size_t length);
+
 #endif

@@ -15,6 +15,7 @@
 #include "weivel/value.h"
 #include "weivel/wire.h"
 #include "weivel/wire_endpoint.h"
+#include "weivel/wire_driver.h"
 #include "weivel/wire_engine.h"
 
 /**
@@ -405,6 +406,21 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_engine_functions, mirrored);
     FIELD(weivel_standard_wire_engine_functions, forget);
     SIZE(weivel_standard_wire_engine_functions);
+    FIELD(weivel_standard_wire_driver_callbacks, size);
+    FIELD(weivel_standard_wire_driver_callbacks, context);
+    FIELD(weivel_standard_wire_driver_callbacks, mirror);
+    FIELD(weivel_standard_wire_driver_callbacks, withdrawn);
+    FIELD(weivel_standard_wire_driver_callbacks, provider_idle);
+    FIELD(weivel_standard_wire_driver_callbacks, ended);
+    FIELD(weivel_standard_wire_driver_callbacks, log);
+    SIZE(weivel_standard_wire_driver_callbacks);
+    FIELD(weivel_standard_wire_driver_options, size);
+    FIELD(weivel_standard_wire_driver_options, callbacks);
+    FIELD(weivel_standard_wire_driver_options, limits);
+    FIELD(weivel_standard_wire_driver_options, bounds);
+    FIELD(weivel_standard_wire_driver_options, withdrawal_milliseconds);
+    FIELD(weivel_standard_wire_driver_options, thread_ceiling);
+    SIZE(weivel_standard_wire_driver_options);
 }
 
 static void print_validation_layouts(void) {
