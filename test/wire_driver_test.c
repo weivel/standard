@@ -1,6 +1,7 @@
 #include "check.h"
 #include "test_threads.h"
 
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -10,6 +11,8 @@
 #include "wire/probe.h"
 #include "wire/samples.h"
 #include "wire_bytes.h"
+#include "wire_engine_internal.h"
+#include "wire/kinds.h"
 
 /** What a host's callbacks saw, guarded by `lock`, as the drain thread reports it. */
 typedef struct host {
@@ -37,6 +40,16 @@ typedef struct host {
     uint64_t released;
     /** What a natively served `open` answers as its cursor. */
     char cursor[8];
+    /** The capability `mirror` accepts; NULL for the probe. */
+    const char *capability;
+    /** The provider a served host provides. */
+    uint64_t provider;
+    /** How long `release` takes, and what the lane's order let the host see. */
+    unsigned release_milliseconds;
+    int release_done;
+    uint64_t let_go_reference;
+    int let_go_before_release_done;
+    int idle_before_release_done;
 } host;
 
 static void on_connected(void *context, uint64_t connection, uint64_t export_id) {
@@ -70,7 +83,8 @@ static void on_mirror(void *context, uint64_t connection, uint64_t mirror, const
     weivel_standard_lock_acquire(seen->lock);
     seen->longest_name = longest;
     weivel_standard_lock_release(seen->lock);
-    if (count != 1 || strcmp(capabilities[0].capability, "probe") != 0 || strcmp(import_name, "fixture") != 0 ||
+    if (count != 1 || strcmp(capabilities[0].capability, seen->capability == NULL ? "probe" : seen->capability) != 0 ||
+        strcmp(import_name, "fixture") != 0 ||
         strcmp(identity, "fixture.identity") != 0) {
         return;
     }
@@ -92,6 +106,7 @@ static void on_withdrawn(void *context, uint64_t mirror) {
 static void on_idle(void *context, uint64_t provider) {
     host *seen = context;
     weivel_standard_lock_acquire(seen->lock);
+    seen->idle_before_release_done |= seen->release_milliseconds > 0 && !seen->release_done;
     seen->idle = provider;
     weivel_standard_lock_release(seen->lock);
 }
@@ -128,6 +143,7 @@ static int await_seen(host *seen, const uint64_t *field) {
 static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking,
                      void *native, const uint8_t *inputs, size_t inputs_length);
 static void on_release(void *context, uint64_t token, uint32_t operation, uint64_t released);
+static void on_let_go(void *context, uint64_t token, uint64_t reference, uint64_t generation);
 
 /** The pool's ceiling, 0 for the default, and whether the host serves its HOST and HOST_NATIVE providers. */
 static int make_host_serving(host *made, uint32_t thread_ceiling, int serves) {
@@ -148,6 +164,7 @@ static int make_host_serving(host *made, uint32_t thread_ceiling, int serves) {
     callbacks.connected = on_connected;
     callbacks.serve = serves ? on_serve : NULL;
     callbacks.release = on_release;
+    callbacks.let_go = on_let_go;
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
     options.callbacks = &callbacks;
@@ -540,8 +557,27 @@ static void open_natively(host *seen, uint64_t call, void *native) {
                                                     WEIVEL_STATUS_OK) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
 }
 
+#define CURSOR_TOKEN 4242u
+
+/** A staged `open`: adopts a handle and answers its reference, which RELEASE and then LET_GO hand back. */
+static void open_staged(host *seen, uint64_t call) {
+    weivel_standard_wire_engine_adoption adoption;
+    uint64_t reference = 0;
+    uint64_t generation = 0;
+    uint8_t answers[8];
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE;
+    adoption.token = CURSOR_TOKEN;
+    adoption.handle_type = "probe_cursor";
+    CHECK(weivel_standard_wire_driver_api()->adopt(weivel_standard_wire_driver_engine(seen->driver), &adoption,
+                                                   &reference, &generation) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    wire_put_u64(answers, reference);
+    CHECK(answer_staged(seen, call, WEIVEL_STATUS_OK, answers, sizeof answers) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
 /**
- * Serves `scalars` and a native `open`. A call of GATED_FLAGS waits for the gate, which every test opens however its
+ * Serves `scalars` and `open`. A call of GATED_FLAGS waits for the gate, which every test opens however its
  * checks went, then reads its inputs again, so a copy the driver freed or shared with a later record reads wrong.
  */
 static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking,
@@ -553,6 +589,10 @@ static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t oper
     CHECK(token == HOST_TOKEN);
     if (operation == PROBE_OPEN && native != NULL) {
         open_natively(seen, call, native);
+        return;
+    }
+    if (operation == PROBE_OPEN) {
+        open_staged(seen, call);
         return;
     }
     if (operation != PROBE_SCALARS) {
@@ -574,26 +614,47 @@ static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t oper
     }
 }
 
+/** Records a release, taking `release_milliseconds` first, so a drop or a deactivation that overtakes it shows. */
 static void on_release(void *context, uint64_t token, uint32_t operation, uint64_t released) {
     host *seen = context;
+    unsigned milliseconds;
     weivel_standard_lock_acquire(seen->lock);
+    milliseconds = seen->release_milliseconds;
+    weivel_standard_lock_release(seen->lock);
+    if (milliseconds > 0) {
+        sleep_milliseconds(milliseconds);
+    }
+    weivel_standard_lock_acquire(seen->lock);
+    seen->release_done = 1;
     seen->released_token = token;
     seen->released = released;
     seen->released_operation = (uint64_t)operation + 1;
     weivel_standard_lock_release(seen->lock);
 }
 
-/** Provides the probe served `serving` on a fresh export listened for at `endpoint`. */
-static void provide_served(host *exporter, uint32_t serving, const char *endpoint) {
+static void on_let_go(void *context, uint64_t token, uint64_t reference, uint64_t generation) {
+    host *seen = context;
+    (void)token;
+    (void)generation;
+    weivel_standard_lock_acquire(seen->lock);
+    seen->let_go_before_release_done |= !seen->release_done;
+    seen->let_go_reference = reference;
+    weivel_standard_lock_release(seen->lock);
+}
+
+/** Provides `capability` served `serving` on a fresh export listened for at `endpoint`. */
+static void provide_served(host *exporter, const char *capability, const weivel_standard_description *description,
+                           uint32_t serving, const char *endpoint) {
     const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
     weivel_standard_wire_engine *engine = weivel_standard_wire_driver_engine(exporter->driver);
-    const char *capabilities[1] = {"probe"};
+    const char *capabilities[1];
     const void *definitions[1] = {NULL};
     weivel_standard_host_export planned;
     weivel_standard_wire_engine_provider described;
     uint64_t export_id = 0;
     uint64_t provider_id = 0;
-    CHECK(api->contract(engine, "probe", wire_probe_description(), NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    capabilities[0] = capability;
+    CHECK(api->contract(engine, capability, description, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     memset(&planned, 0, sizeof planned);
     planned.capabilities = capabilities;
     planned.capability_count = 1;
@@ -608,6 +669,7 @@ static void provide_served(host *exporter, uint32_t serving, const char *endpoin
     described.definitions = definitions;
     described.capability_count = 1;
     CHECK(api->provide(engine, export_id, &described, &provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    exporter->provider = provider_id;
     CHECK(weivel_standard_wire_driver_listen(exporter->driver, export_id, endpoint, TEST_SECRET, 32, NULL) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
 }
@@ -618,26 +680,35 @@ typedef struct served_pair {
     host importer;
     uint64_t connection;
     const probe *mirror;
+    /** The stand-in for whatever capability the pair serves. */
+    const void *definition;
 } served_pair;
 
-static int make_served_pair(served_pair *made, uint32_t serving, uint32_t thread_ceiling, int serves) {
+static int make_served_pair_of(served_pair *made, const char *capability,
+                               const weivel_standard_description *description, uint32_t serving,
+                               uint32_t thread_ceiling, int serves) {
     char endpoint[512];
     memset(made, 0, sizeof *made);
     CHECK(make_host_serving(&made->exporter, thread_ceiling, serves));
     CHECK(make_host(&made->importer));
+    made->importer.capability = capability;
     fresh_endpoint(endpoint, sizeof endpoint);
-    provide_served(&made->exporter, serving, endpoint);
+    provide_served(&made->exporter, capability, description, serving, endpoint);
     CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(made->importer.driver),
-                                                      "probe", wire_probe_description(),
+                                                      capability, description,
                                                       NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(weivel_standard_wire_driver_connect(made->importer.driver, endpoint, TEST_SECRET, 32, &made->connection,
                                               NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_seen(&made->importer, &made->importer.mirror));
     CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(made->importer.driver),
                                                       read_seen(&made->importer, &made->importer.mirror),
-                                                      (const void **)&made->mirror) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    return made->mirror != NULL;
+                                                      &made->definition) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    made->mirror = made->definition;
+    return made->definition != NULL;
+}
+
+static int make_served_pair(served_pair *made, uint32_t serving, uint32_t thread_ceiling, int serves) {
+    return make_served_pair_of(made, "probe", wire_probe_description(), serving, thread_ceiling, serves);
 }
 
 static void free_served_pair(served_pair *made) {
@@ -849,6 +920,180 @@ static void check_a_connection_ending_under_a_serve(void) {
     free_served_pair(&made);
 }
 
+/* The release lane, the record area and refused SERVEs' references. */
+
+static int read_int(host *seen, const int *field) {
+    int value;
+    weivel_standard_lock_acquire(seen->lock);
+    value = *field;
+    weivel_standard_lock_release(seen->lock);
+    return value;
+}
+
+static void set_release_milliseconds(host *seen, unsigned milliseconds) {
+    weivel_standard_lock_acquire(seen->lock);
+    seen->release_milliseconds = milliseconds;
+    weivel_standard_lock_release(seen->lock);
+}
+
+/**
+ * The engine queues a HOST handle's RELEASE and then its LET_GO: the host's drop must wait for the release that still
+ * uses the object, however long the release takes.
+ */
+static void check_let_go_waits_for_its_release(void) {
+    served_pair made;
+    probe_cursor *cursor = NULL;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, 0, 1)) {
+        set_release_milliseconds(&made.exporter, 300);
+        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        if (cursor != NULL) {
+            made.mirror->release_cursor(made.mirror->context, cursor);
+        }
+        CHECK(await_seen(&made.exporter, &made.exporter.let_go_reference));
+        CHECK(read_seen(&made.exporter, &made.exporter.released_token) == HOST_TOKEN);
+        CHECK(read_seen(&made.exporter, &made.exporter.released) == CURSOR_TOKEN);
+        CHECK(read_seen(&made.exporter, &made.exporter.released_operation) == (uint64_t)PROBE_RELEASE_CURSOR + 1);
+        CHECK(read_int(&made.exporter, &made.exporter.let_go_before_release_done) == 0);
+    }
+    free_served_pair(&made);
+}
+
+/** A withdrawn provider's PROVIDER_IDLE reaches the host only after the release queued before it has returned. */
+static void check_provider_idle_waits_for_its_release(void) {
+    served_pair made;
+    probe_cursor *cursor = NULL;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        set_release_milliseconds(&made.exporter, 300);
+        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        CHECK(weivel_standard_wire_driver_api()->withdraw(weivel_standard_wire_driver_engine(made.exporter.driver),
+                                                          made.exporter.provider) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(await_seen(&made.importer, &made.importer.withdrawn));
+        if (cursor != NULL) {
+            made.mirror->release_cursor(made.mirror->context, cursor);
+        }
+        CHECK(await_seen(&made.exporter, &made.exporter.idle));
+        CHECK(read_seen(&made.exporter, &made.exporter.released_operation) == (uint64_t)PROBE_RELEASE_CURSOR + 1);
+        CHECK(read_int(&made.exporter, &made.exporter.idle_before_release_done) == 0);
+    }
+    free_served_pair(&made);
+}
+
+/** A release runs while every pool thread is taken: the lane is a thread of its own, never behind the ceiling. */
+static void check_a_release_runs_while_the_pool_is_full(void) {
+    served_pair made;
+    scalars_call gated;
+    probe_cursor *cursor = NULL;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 1, 1)) {
+        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+        CHECK(wait_for(&made.exporter.entered));
+        if (cursor != NULL) {
+            made.mirror->release_cursor(made.mirror->context, cursor);
+        }
+        CHECK(await_seen(&made.exporter, &made.exporter.released_operation));
+        CHECK(flag_read(&gated.done) == 0);
+        flag_set(&made.exporter.gate);
+        join_scalars_call(&gated);
+        CHECK(answered_whole(&gated));
+    }
+    free_served_pair(&made);
+}
+
+/** Destroying an exporter whose importer still holds a cursor still runs the release the ending causes. */
+static void check_destroy_delivers_the_releases_its_ending_causes(void) {
+    served_pair made;
+    probe_cursor *cursor = NULL;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+    }
+    weivel_standard_wire_driver_destroy(made.exporter.driver);
+    made.exporter.driver = NULL;
+    CHECK(made.exporter.released_operation == (uint64_t)PROBE_RELEASE_CURSOR + 1);
+    CHECK(made.exporter.released == (uint64_t)(uintptr_t)made.exporter.cursor);
+    free_served_pair(&made);
+}
+
+typedef struct big_open {
+    const probe *mirror;
+    const char *label;
+    weivel_status status;
+    probe_cursor *cursor;
+    guarded_flag done;
+} big_open;
+
+static void make_big_open(void *argument) {
+    big_open *call = argument;
+    call->status = call->mirror->open(call->mirror->context, call->label, &call->cursor, NULL);
+    flag_set(&call->done);
+}
+
+/**
+ * A SERVE whose staged inputs pass the drain's 64 KiB record area reaches `serve`, and so does what is queued after
+ * it, rather than waiting behind it for ever.
+ */
+static void check_a_serve_past_the_record_area_is_served(void) {
+    served_pair made;
+    big_open call;
+    started_thread thread;
+    size_t length = 100u * 1024u;
+    char *label = malloc(length + 1);
+    int answered;
+    CHECK(label != NULL);
+    if (label != NULL && make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, 0, 1)) {
+        memset(label, 'x', length);
+        label[length] = 0;
+        memset(&call, 0, sizeof call);
+        call.mirror = made.mirror;
+        call.label = label;
+        flag_initialise(&call.done);
+        CHECK(thread_start(&thread, make_big_open, &call));
+        answered = wait_for(&call.done);
+        CHECK(answered);
+        if (!answered) {
+            weivel_standard_wire_driver_end(made.importer.driver, made.connection);
+        }
+        thread_join(&thread);
+        CHECK(call.status == WEIVEL_STATUS_OK && call.cursor != NULL);
+        if (call.cursor != NULL) {
+            made.mirror->release_cursor(made.mirror->context, call.cursor);
+            CHECK(await_seen(&made.exporter, &made.exporter.let_go_reference));
+        }
+        flag_destroy(&call.done);
+    }
+    free_served_pair(&made);
+    free(label);
+}
+
+static weivel_status hear_nothing(void *context, uint64_t value) {
+    (void)context;
+    (void)value;
+    return WEIVEL_STATUS_OK;
+}
+
+/**
+ * A SERVE the driver refuses hands its staged inputs to nobody, so the references they carried (here a received
+ * definition) are undone, not left counting against the engine's bounds for its life.
+ */
+static void check_a_refused_serve_releases_its_references(void) {
+    served_pair made;
+    listener visitor;
+    size_t before;
+    int round;
+    memset(&visitor, 0, sizeof visitor);
+    visitor.size = (uint32_t)sizeof visitor;
+    visitor.hear = hear_nothing;
+    if (make_served_pair_of(&made, "takes", wire_takes_definition_description(),
+                            WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, 0, 0)) {
+        const takes_definition *takes = made.definition;
+        before = engine_reference_count(ENGINE_OF(weivel_standard_wire_driver_engine(made.exporter.driver)));
+        for (round = 0; round < 3; round++) {
+            CHECK(takes->visit(takes->context, 2, &visitor) == WEIVEL_STATUS_REFUSED);
+        }
+        CHECK(engine_reference_count(ENGINE_OF(weivel_standard_wire_driver_engine(made.exporter.driver))) == before);
+    }
+    free_served_pair(&made);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -867,6 +1112,12 @@ int main(void) {
     check_no_serve_answers_refused();
     check_a_serve_past_the_ceiling_is_refused();
     check_a_connection_ending_under_a_serve();
+    check_let_go_waits_for_its_release();
+    check_provider_idle_waits_for_its_release();
+    check_a_release_runs_while_the_pool_is_full();
+    check_destroy_delivers_the_releases_its_ending_causes();
+    check_a_serve_past_the_record_area_is_served();
+    check_a_refused_serve_releases_its_references();
     endpoints_end();
     return check_summary("wire_driver_test");
 }
