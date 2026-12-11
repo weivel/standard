@@ -135,7 +135,8 @@ typedef enum weivel_standard_wire_kind {
     WEIVEL_STANDARD_WIRE_DEFINITION_ONE_WAY = 7,
     /**
      * Ends holdings of a definition the receiver handed across: the `u64` id, the `u64` id of the call it crossed in,
-     * and a `u32` count of the holdings of that call it ends (docs/wire.md).
+     * one byte saying which side numbered that call (1 the receiver, 2 the sender), and a `u32` count of the holdings
+     * of that call it ends (docs/wire.md).
      */
     WEIVEL_STANDARD_WIRE_RELEASE = 8,
     /**

@@ -288,7 +288,7 @@ static void target_of_definition(engine_connection *connection, uint64_t id, cal
         target->entry = entry;
         target->shape = entry->shape;
         target->definition = entry->pointer;
-        target->target = entry->id;
+        target->target = ENGINE_ENTRY_TARGET(entry->id);
     }
     weivel_standard_lock_release(connection->lock);
 }
@@ -307,7 +307,7 @@ void engine_entry_call_returned(engine_connection *connection, engine_entry *ent
     weivel_standard_lock_wake_waiters(connection->lock);
     if (freed) {
         engine_entry_free(entry);
-        engine_release_attached(connection, id);
+        engine_release_attached(connection, ENGINE_ENTRY_TARGET(id));
     }
 }
 
@@ -624,8 +624,12 @@ static void run_serve(engine_run *run) {
     uint32_t encoded;
     uint32_t sent;
     uint64_t previous_cause = engine_thread_cause();
+    engine_connection *previous_connection;
+    uint64_t previous_entry;
     engine_set_thread_cause(run->cause);
+    engine_thread_running(connection, run->entry, &previous_connection, &previous_entry);
     answered = (uint32_t)engine_call_definition(run->shape, run->definition, run->operation, run->arguments);
+    engine_thread_running(previous_connection, previous_entry, &previous_connection, &previous_entry);
     engine_set_thread_cause(previous_cause);
     engine_crossing_begin(&crossing, connection, run->shape, WEIVEL_STANDARD_WIRE_ANSWERS, run->operation, run->call,
                           run->target);

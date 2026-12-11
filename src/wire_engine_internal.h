@@ -128,6 +128,18 @@ typedef enum engine_thing {
  */
 #define ENGINE_OWN_CALL (UINT64_C(1) << 63)
 
+/**
+ * What a definition entry is as a target holdings are attached to: entry ids are per connection, so they are marked
+ * apart from the engine-wide ids of providers, mirrors and stand-ins.
+ */
+#define ENGINE_ENTRY_TARGET(id) ((id) | (UINT64_C(1) << 62))
+
+/** A RELEASE frame's byte saying which side numbered the call it names. */
+typedef enum engine_numbered_by {
+    NUMBERED_BY_RECEIVER = 1,
+    NUMBERED_BY_SENDER = 2
+} engine_numbered_by;
+
 /** How many holdings of an entry or a stand-in came from one call. */
 typedef struct engine_holding {
     struct engine_holding *next;
@@ -683,6 +695,11 @@ void engine_fail_waiting(engine_connection *connection);
 uint64_t engine_thread_cause(void);
 void engine_set_thread_cause(uint64_t cause);
 int engine_thread_marked(engine *engine);
+/** Notes the definition entry the calling thread runs a call into, restored from `previous_*` when the run ends. */
+void engine_thread_running(engine_connection *connection, uint64_t entry, engine_connection **previous_connection,
+                           uint64_t *previous_entry);
+/** 1 when the calling thread is running a call into that definition entry of that connection. */
+int engine_thread_runs_into(const engine_connection *connection, uint64_t entry);
 void engine_set_thread_marked(engine *engine, int marked);
 
 #endif

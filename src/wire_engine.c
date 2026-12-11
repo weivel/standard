@@ -10,6 +10,20 @@
 
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
 static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;
+static WEIVEL_STANDARD_THREAD_LOCAL engine_connection *thread_run_connection;
+static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_run_entry;
+
+void engine_thread_running(engine_connection *connection, uint64_t entry, engine_connection **previous_connection,
+                           uint64_t *previous_entry) {
+    *previous_connection = thread_run_connection;
+    *previous_entry = thread_run_entry;
+    thread_run_connection = connection;
+    thread_run_entry = entry;
+}
+
+int engine_thread_runs_into(const engine_connection *connection, uint64_t entry) {
+    return thread_run_connection == connection && thread_run_entry == entry && entry != 0;
+}
 
 uint64_t engine_thread_cause(void) {
     return thread_cause;
