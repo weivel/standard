@@ -468,6 +468,7 @@ engine_outcome engine_withdraw_call(weivel_standard_wire_engine *handle, uint64_
     size_t count;
     size_t at;
     uint64_t listing = 0;
+    int64_t now;
     int already;
     if (engine == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
@@ -488,13 +489,14 @@ engine_outcome engine_withdraw_call(weivel_standard_wire_engine *handle, uint64_
         listing += (uint64_t)withdraw_from_connection(connections[at], provider);
     }
     weivel_standard_lock_acquire(engine->registry);
+    now = engine->now;
+    weivel_standard_lock_release(engine->registry);
     weivel_standard_lock_acquire(engine->counts);
     provider->listing += listing;
-    weivel_standard_lock_release(engine->counts);
     if (engine->withdrawal_milliseconds != UINT32_MAX && listing > 0) {
-        provider->withdrawal_deadline = engine->now + (int64_t)engine->withdrawal_milliseconds;
+        provider->withdrawal_deadline = now + (int64_t)engine->withdrawal_milliseconds;
     }
-    weivel_standard_lock_release(engine->registry);
+    weivel_standard_lock_release(engine->counts);
     engine_announce_deadline(engine);
     engine_check_idle(engine, provider);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
