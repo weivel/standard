@@ -232,6 +232,82 @@ static void check_a_wrong_secret_never_lists(void) {
     free_host(&exporter);
 }
 
+static int await_ended(host *seen, int count) {
+    time_t deadline = time(NULL) + 10;
+    int ended = 0;
+    while (time(NULL) <= deadline) {
+        weivel_standard_lock_acquire(seen->lock);
+        ended = seen->ended;
+        weivel_standard_lock_release(seen->lock);
+        if (ended >= count) {
+            return 1;
+        }
+        sleep_milliseconds(1);
+    }
+    return 0;
+}
+
+static probe a_provider(void) {
+    probe provider;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.scalars = scalars;
+    provider.release_reflection = (void (*)(void *, probe_reflection *))release_nothing;
+    provider.release_tree = (void (*)(void *, weivel_standard_value_tree *))release_nothing;
+    provider.release_outline = (void (*)(void *, probe_outline *))release_nothing;
+    provider.release_cursor = (void (*)(void *, probe_cursor *))release_nothing;
+    provider.release_refusal = (void (*)(void *, weivel_standard_service_refusal *))release_nothing;
+    return provider;
+}
+
+/**
+ * Connects `rounds` times in turn, the first `wrong` of them with another secret, each ended before the next; answers
+ * how many of the right-secret rounds were mirrored.
+ */
+static int mirrored_rounds(int wrong, int rounds) {
+    host exporter;
+    host importer;
+    probe provider = a_provider();
+    char endpoint[512];
+    int round;
+    int mirrored = 0;
+    memset(&importer, 0, sizeof importer);
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint);
+    weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(importer.driver), "probe",
+                                                wire_probe_description(), NULL);
+    for (round = 0; round < rounds; round++) {
+        uint64_t connection = 0;
+        weivel_standard_lock_acquire(importer.lock);
+        importer.mirror = 0;
+        weivel_standard_lock_release(importer.lock);
+        if (weivel_standard_wire_driver_connect(importer.driver, endpoint, round < wrong ? TEST_WRONG_SECRET : TEST_SECRET,
+                                                32, &connection, NULL) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            continue;
+        }
+        if (round >= wrong && await_seen(&importer, &importer.mirror)) {
+            mirrored++;
+        }
+        if (round >= wrong) {
+            weivel_standard_wire_driver_end(importer.driver, connection);
+        }
+        await_ended(&importer, round + 1);
+    }
+    free_host(&importer);
+    free_host(&exporter);
+    return mirrored;
+}
+
+static void check_connections_past_the_listeners_census_are_served(void) {
+    CHECK(mirrored_rounds(0, 36) == 36);
+}
+
+static void check_failed_handshakes_give_their_place_back(void) {
+    CHECK(mirrored_rounds(10, 12) == 2);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -239,6 +315,8 @@ int main(void) {
     }
     check_a_call_crosses_two_drivers_over_the_transport();
     check_a_wrong_secret_never_lists();
+    check_connections_past_the_listeners_census_are_served();
+    check_failed_handshakes_give_their_place_back();
     endpoints_end();
     return check_summary("wire_driver_test");
 }
