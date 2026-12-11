@@ -259,6 +259,65 @@ static void texts_and_bytes_keep_null_apart_from_empty(void) {
     CHECK(!keys_null && bytes_null);
 }
 
+/** Stages the wire bytes of a part, unstages what was staged, and checks it is the wire bytes again. */
+static void check_part_stages_and_back(size_t operation, weivel_standard_wire_part part,
+                                       const weivel_standard_wire_buffer *wire, weivel_standard_wire_buffer *staged) {
+    weivel_standard_wire_buffer again = empty_buffer();
+    CHECK(weivel_standard_wire_stage(probe_contract, operation, part, wire->bytes, wire->length, NULL, NULL, NULL,
+                                     staged, NULL) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_wire_unstage(probe_contract, operation, part, staged->bytes, staged->length, NULL, NULL, NULL,
+                                       &again, NULL) == WEIVEL_STATUS_OK);
+    CHECK(again.length == wire->length && memcmp(again.bytes, wire->bytes, wire->length) == 0);
+    weivel_standard_wire_buffer_release(&again);
+}
+
+static void texts_and_bytes_stage_as_the_staged_form_says(void) {
+    static const uint8_t expected[] = {1, 0, 0, 0, 'k', 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0};
+    weivel_standard_wire_buffer wire = empty_buffer();
+    weivel_standard_wire_buffer staged = empty_buffer();
+    weivel_standard_refusal refusal;
+    const char *key = "k";
+    const char *const *keys = NULL;
+    size_t key_count = 0;
+    static const uint8_t no_bytes[] = {0};
+    const uint8_t *bytes = no_bytes;
+    size_t length = 0;
+    void *unused = NULL;
+    void *sent[] = {&key, &keys, &key_count, &bytes, &length, &unused, &unused};
+    CHECK(encode(PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, sent, NULL, &wire) == WEIVEL_STATUS_OK);
+    check_part_stages_and_back(PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, &wire, &staged);
+    CHECK(staged.length == sizeof expected && memcmp(staged.bytes, expected, sizeof expected) == 0);
+    staged.bytes[4] = 0xC0;
+    memset(&refusal, 0, sizeof refusal);
+    refusal.size = (uint32_t)sizeof refusal;
+    weivel_standard_wire_buffer_release(&wire);
+    CHECK(weivel_standard_wire_unstage(probe_contract, PROBE_FIND, WEIVEL_STANDARD_WIRE_INPUTS, staged.bytes,
+                                       staged.length, NULL, NULL, NULL, &wire, &refusal) == WEIVEL_STATUS_MALFORMED);
+    CHECK(wire.length == 0);
+    check_text(refusal.path, "key", "an ill-formed staged text: path");
+    weivel_standard_refusal_release(&refusal);
+    CHECK(weivel_standard_wire_stage(probe_contract, PROBE_RELEASE_REFUSAL + 1, WEIVEL_STANDARD_WIRE_INPUTS, NULL, 0,
+                                     NULL, NULL, NULL, &wire, NULL) == WEIVEL_STATUS_MALFORMED);
+    weivel_standard_wire_buffer_release(&staged);
+    weivel_standard_wire_buffer_release(&wire);
+}
+
+static void a_reflection_answer_stages_and_back(void) {
+    weivel_standard_wire_buffer wire = empty_buffer();
+    weivel_standard_wire_buffer staged = empty_buffer();
+    probe_reflection reflection;
+    probe_reflection *answer = &reflection;
+    void *unused = NULL;
+    void *sent[] = {&unused, &answer, &unused};
+    memset(&reflection, 0, sizeof reflection);
+    reflection.size = (uint32_t)sizeof reflection;
+    reflection.sample = full_sample();
+    CHECK(encode(PROBE_REFLECT, WEIVEL_STANDARD_WIRE_ANSWERS, sent, NULL, &wire) == WEIVEL_STATUS_OK);
+    check_part_stages_and_back(PROBE_REFLECT, WEIVEL_STANDARD_WIRE_ANSWERS, &wire, &staged);
+    weivel_standard_wire_buffer_release(&staged);
+    weivel_standard_wire_buffer_release(&wire);
+}
+
 static void every_scalar_crosses_bit_for_bit(void) {
     weivel_standard_wire_buffer buffer = empty_buffer();
     uint32_t flags = 0xA5A5A5A5u;
@@ -1070,6 +1129,8 @@ int main(void) {
     a_tree_and_a_text_answer_land_with_their_storage();
     texts_and_bytes_cross_as_inputs();
     texts_and_bytes_keep_null_apart_from_empty();
+    texts_and_bytes_stage_as_the_staged_form_says();
+    a_reflection_answer_stages_and_back();
     every_scalar_crosses_bit_for_bit();
     a_handle_crosses_as_the_id_each_side_maps();
     a_handle_and_an_array_of_structs_cross_as_inputs();

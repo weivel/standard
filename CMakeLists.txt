@@ -79,6 +79,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_engine_serve.c
     src/wire_engine_shape.c
     src/wire_engine_staged.c
+    src/wire_staged_transcode.c
     src/wire_engine_stand_in.c
     src/wire_engine_tables.c
     src/wire_engine_write.c
