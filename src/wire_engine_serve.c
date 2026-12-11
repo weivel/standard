@@ -303,8 +303,13 @@ static engine_outcome target_of_entry_index(engine_connection *connection, uint3
 }
 
 /** Finds a definition entry and counts a call into it; a NULL entry when the id is no longer held. */
+/**
+ * The entry a DEFINITION_CALL names; a definition the binding adopted is served by its HOST provider, and one whose
+ * adoption was released is withdrawn.
+ */
 static void target_of_definition(engine_connection *connection, uint64_t id, call_target *target) {
     engine_entry *entry;
+    engine_stand_in *adopted = NULL;
     weivel_standard_lock_acquire(connection->lock);
     entry = engine_entry_find(connection, id);
     if (entry != NULL && entry->thing == THING_DEFINITION) {
@@ -315,6 +320,13 @@ static void target_of_definition(engine_connection *connection, uint64_t id, cal
         target->target = ENGINE_ENTRY_TARGET(entry->id);
     }
     weivel_standard_lock_release(connection->lock);
+    if (target->entry != NULL && engine_stand_in_owns(connection->engine, target->definition, &adopted) &&
+        adopted->backend == BACKEND_HOST) {
+        target->provider = adopted->host;
+        weivel_standard_lock_acquire(connection->engine->counts);
+        target->withdrawn = adopted->held == 0;
+        weivel_standard_lock_release(connection->engine->counts);
+    }
 }
 
 /** Counts a call out of a definition entry, freeing it once its count is 0 and no call is in flight. */
@@ -472,6 +484,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     if (target.withdrawn || (is_host_provider(target.provider) && connection->engine->version < ENGINE_STAGED_VERSION)) {
         engine_refuse_call(connection, target.shape, header->operation, header->call,
                            target.withdrawn ? WITHDRAWN_REFUSAL : HOST_REFUSAL, WEIVEL_STATUS_REFUSED, 1);
+        undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
     nested = is_nested(connection, cause);

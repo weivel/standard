@@ -242,10 +242,16 @@ HOST provider answered stays held until the peer releases it, when a RELEASE rec
 lets the binding drop it. A call into a HOST provider nested in the call a marked thread waits on is refused at once,
 since only that thread could serve it.
 
-What this version does not serve yet: adopting a definition (`adopt` of a DEFINITION answers REFUSED), so a binding
-lends nothing across; releasing a received definition or a held answer through `release`; and an operation that
-answers a held answer beside another answer reaching a definition, which is refused when its contract is handed in,
-since the codec's handles cannot tell which of the two a definition belongs to.
+A binding lends a definition of its own by adopting it with its description, offered mask and token: the engine lends
+it under an entry like any C definition, and serves each call into it from across as a SERVE record naming that
+token, as a HOST provider's. Released, its adoption is let go at once and a call into it from then on is refused. An
+ANSWERED record carries a reference for each held answer before the staged answers, which `release` releases across
+through the release the peer expects; `release` of a received definition ends what calls into it answered.
+
+What this version does not serve yet: `release` of a handle dropping the SERVE records still queued for a definition
+that handle's call lent; and an operation that answers a held answer beside another answer reaching a definition,
+which is refused when its contract is handed in, since the codec's handles cannot tell which of the two a definition
+belongs to.
 
 `include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
 transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the

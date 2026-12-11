@@ -235,11 +235,13 @@ typedef struct host_binding {
     uint64_t let_go_reference;
     uint8_t answered[512];
     size_t answered_length;
+    uint32_t adopted_served;
 } host_binding;
 
 #define HOST_TOKEN 77u
 #define CURSOR_TOKEN 900u
 #define SERVE_INPUTS 40u
+#define ADOPTED_TOKEN 55u
 
 static void answer_staged(pair_side *side, uint64_t call, uint32_t status, const staged_bytes *staged) {
     weivel_standard_wire_engine_area area;
@@ -321,7 +323,15 @@ static void serve_reflect(pair_side *side, uint64_t call, const uint8_t *record)
 static void act_as_host(pair_side *side, const uint8_t *record) {
     host_binding *binding = side->user;
     uint32_t kind = wire_get_u32(record);
-    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE && wire_get_u64(record + 16) == ADOPTED_TOKEN) {
+        staged_bytes nothing;
+        nothing.length = 0;
+        CHECK(wire_get_u32(record + 24) == 0 && wire_get_u64(record + SERVE_INPUTS) == 3);
+        weivel_standard_lock_acquire(side->lock);
+        binding->adopted_served++;
+        weivel_standard_lock_release(side->lock);
+        answer_staged(side, wire_get_u64(record + 8), WEIVEL_STATUS_OK, &nothing);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
         uint64_t call = wire_get_u64(record + 8);
         uint32_t operation = wire_get_u32(record + 24);
         uint64_t native = wire_get_u64(record + 32);
@@ -740,6 +750,114 @@ static void check_a_held_answer_is_released_by_its_reference(void) {
     flag_destroy(&loan_released);
 }
 
+/* A definition the binding adopted and lends. */
+
+static weivel_status visit_values(void *context, uint64_t values, const listener *visitor) {
+    uint64_t at;
+    weivel_status status = WEIVEL_STATUS_OK;
+    (void)context;
+    for (at = 0; at < values && status == WEIVEL_STATUS_OK; at++) {
+        status = visitor->hear(visitor->context, 3);
+    }
+    return status;
+}
+
+static weivel_status subscribe_never(void *context, uint64_t topic, const listener *heard) {
+    (void)context;
+    (void)topic;
+    (void)heard;
+    return WEIVEL_STATUS_REFUSED;
+}
+
+/** The binding's listener, adopted: its reference, and the takes provider the exporter stands to visit it. */
+static uint64_t stand_and_adopt(pair *made, host_binding *binding, takes_definition *takes) {
+    weivel_standard_wire_engine_adoption adoption;
+    const weivel_standard_description *takes_description = wire_takes_definition_description();
+    uint64_t reference = 0;
+    uint64_t generation = 0;
+    memset(takes, 0, sizeof *takes);
+    takes->size = (uint32_t)sizeof *takes;
+    takes->subscribe = subscribe_never;
+    takes->visit = visit_values;
+    memset(binding, 0, sizeof *binding);
+    CHECK(pair_make(made, NULL));
+    made->importer.user = binding;
+    made->importer.on_record = act_as_host;
+    CHECK(stand_served_as(made, "takes", takes_description, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, takes));
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = ADOPTED_TOKEN;
+    adoption.description = takes_description->definitions[0];
+    CHECK(made->importer.api->adopt(made->importer.engine, &adoption, &reference, &generation) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(reference != 0);
+    return reference;
+}
+
+/** Visits the binding's adopted listener twice through a staged call, answering the ANSWERED record's status. */
+static uint32_t visit_adopted(pair *made, host_binding *binding, uint64_t reference, uint32_t answered) {
+    staged_bytes inputs;
+    weivel_standard_wire_engine_area area;
+    uint64_t call = 0;
+    inputs.length = 0;
+    put_u64(&inputs, 2);
+    put_u64(&inputs, reference);
+    put_u32(&inputs, 2);
+    inputs.bytes[inputs.length++] = 3;
+    area = area_of(&inputs);
+    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 1, &call) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, answered));
+    return answered_status(&made->importer, binding);
+}
+
+static void check_an_adopted_definition_is_served_as_serve_records(void) {
+    pair made;
+    host_binding binding;
+    takes_definition takes;
+    uint64_t reference = stand_and_adopt(&made, &binding, &takes);
+    CHECK(visit_adopted(&made, &binding, reference, 1) == WEIVEL_STATUS_OK);
+    weivel_standard_lock_acquire(made.importer.lock);
+    CHECK(binding.adopted_served == 2);
+    weivel_standard_lock_release(made.importer.lock);
+    CHECK(made.importer.api->release(made.importer.engine, reference, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
+    weivel_standard_lock_acquire(made.importer.lock);
+    CHECK(binding.let_go_token == ADOPTED_TOKEN && binding.let_go_reference == reference);
+    weivel_standard_lock_release(made.importer.lock);
+    CHECK(visit_adopted(&made, &binding, reference, 2) == WEIVEL_STATUS_REFUSED);
+    weivel_standard_lock_acquire(made.importer.lock);
+    CHECK(binding.adopted_served == 2);
+    weivel_standard_lock_release(made.importer.lock);
+    pair_free(&made);
+}
+
+/**
+ * A C call from a marked loop thread lends the adopted listener, and the provider calls it back inside that call:
+ * only the waiting loop could serve that SERVE, so it is refused at once rather than handed to the binding.
+ */
+static void check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits(void) {
+    pair made;
+    host_binding binding;
+    takes_definition takes;
+    uint64_t reference = stand_and_adopt(&made, &binding, &takes);
+    const void *lent = NULL;
+    const takes_definition *mirror = NULL;
+    made.importer.api->stand_in(made.importer.engine, made.importer.mirrors[0], (const void **)&mirror);
+    CHECK(made.importer.api->stand_in(made.importer.engine, reference, &lent) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(mirror != NULL && lent != NULL);
+    if (mirror != NULL && lent != NULL) {
+        CHECK(made.importer.api->mark_thread(made.importer.engine, 1) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(mirror->visit(mirror->context, 1, lent) == WEIVEL_STATUS_REFUSED);
+        CHECK(made.importer.api->mark_thread(made.importer.engine, 0) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
+        CHECK(mirror->visit(mirror->context, 1, lent) == WEIVEL_STATUS_OK);
+        CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 1);
+    }
+    pair_free(&made);
+}
+
 static void check_a_version_2_binding_is_handed_no_staged_record(void) {
     pair made;
     host_binding binding;
@@ -788,6 +906,8 @@ int main(void) {
     RUN(check_a_host_reflection_leaves_no_block);
     RUN(check_a_staged_reflection_leaves_no_block);
     RUN(check_a_held_answer_is_released_by_its_reference);
+    RUN(check_an_adopted_definition_is_served_as_serve_records);
+    RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
     RUN(check_a_version_2_binding_is_handed_no_staged_record);
     return check_summary("wire_staged_test");
 }
