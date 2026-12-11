@@ -4,7 +4,7 @@
 /**
  * @file
  * The export macro of `weivel_standard_wire_probe`, the shared test library that answers the descriptions of
- * `probe.h` and `refused.h`, so the conformance kit and every language's codec load the same contracts the standard's
+ * `probe.h` and `kinds.h`, so the conformance kit and every language's codec load the same contracts the standard's
  * own wire tests use.
  */
 

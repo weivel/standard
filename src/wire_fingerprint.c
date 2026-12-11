@@ -1,88 +1,38 @@
 #include "hmac.h"
 #include "report.h"
-#include "wire_bytes.h"
+#include "wire_canonical.h"
 
 #include "weivel/wire.h"
 
 #include <string.h>
 
-/** Marks a NULL text, which no text's length can be, so NULL and "" hash apart. */
-#define ABSENT_TEXT 0xFFFFFFFFu
+/** The domain the fingerprint's hash is taken in, so no other hash of the same bytes can stand for it. */
+static const char FINGERPRINT_LABEL[] = "weivel.wire.fingerprint.2";
 
-static void add_number(weivel_standard_sha256_context *context, uint64_t number) {
-    uint8_t encoded[8];
-    wire_put_u64(encoded, number);
-    weivel_standard_sha256_add(context, encoded, sizeof encoded);
+static int hash_bytes(void *context, const void *bytes, size_t length) {
+    weivel_standard_sha256_add(context, bytes, length);
+    return 1;
 }
 
-static void add_text(weivel_standard_sha256_context *context, const char *text) {
-    size_t length = text == NULL ? 0 : strlen(text);
-    add_number(context, text == NULL ? ABSENT_TEXT : length);
-    weivel_standard_sha256_add(context, text, length);
-}
-
-static void add_member(weivel_standard_sha256_context *context, const weivel_standard_described_member *member) {
-    add_text(context, member->name);
-    add_number(context, member->kind);
-    add_number(context, member->element);
-    add_text(context, member->type);
-    add_text(context, member->count);
-    add_text(context, member->release);
-}
-
-static void add_types(weivel_standard_sha256_context *context, const weivel_standard_description *description) {
-    size_t type;
-    size_t member;
-    add_number(context, description->type_count);
-    for (type = 0; type < description->type_count; type++) {
-        add_text(context, description->types[type].name);
-        add_number(context, description->types[type].member_count);
-        for (member = 0; member < description->types[type].member_count; member++) {
-            add_member(context, &description->types[type].members[member]);
-        }
+/** The fingerprint of a description the check passed; 0 when one of its names cannot cross. */
+static int fingerprint_of(const weivel_standard_description *description,
+                          uint8_t out[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES]) {
+    weivel_standard_sha256_context context;
+    wire_canonical_sink sink;
+    weivel_standard_sha256_begin(&context);
+    weivel_standard_sha256_add(&context, FINGERPRINT_LABEL, sizeof FINGERPRINT_LABEL);
+    sink.context = &context;
+    sink.put = hash_bytes;
+    if (weivel_standard_wire_canonical_emit(description, 0, &sink) != WIRE_CANONICAL_DONE) {
+        return 0;
     }
-}
-
-static void add_enums(weivel_standard_sha256_context *context, const weivel_standard_description *description) {
-    size_t number;
-    size_t entry;
-    add_number(context, description->enum_count);
-    for (number = 0; number < description->enum_count; number++) {
-        add_text(context, description->enums[number].name);
-        add_number(context, description->enums[number].entry_count);
-        for (entry = 0; entry < description->enums[number].entry_count; entry++) {
-            add_text(context, description->enums[number].entries[entry].name);
-            add_number(context, description->enums[number].entries[entry].number);
-        }
-    }
-}
-
-static void add_operations(weivel_standard_sha256_context *context, const weivel_standard_description *description) {
-    size_t operation;
-    size_t at;
-    add_number(context, description->operation_count);
-    for (operation = 0; operation < description->operation_count; operation++) {
-        const weivel_standard_described_operation *described = &description->operations[operation];
-        add_text(context, described->name);
-        add_number(context, described->returns);
-        add_number(context, described->parameter_count);
-        for (at = 0; at < described->parameter_count; at++) {
-            const weivel_standard_described_parameter *parameter = &described->parameters[at];
-            add_text(context, parameter->name);
-            add_number(context, parameter->kind);
-            add_number(context, parameter->role);
-            add_number(context, parameter->element);
-            add_text(context, parameter->type);
-            add_text(context, parameter->count);
-            add_text(context, parameter->release);
-        }
-    }
+    weivel_standard_sha256_finish(&context, out);
+    return 1;
 }
 
 weivel_status weivel_standard_wire_fingerprint(const weivel_standard_description *description,
                                                uint8_t out[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES],
                                                weivel_standard_refusal *refusal) {
-    weivel_standard_sha256_context context;
     weivel_status status;
     if (refusal != NULL && weivel_standard_refusal_is_unusable(refusal)) {
         return WEIVEL_STATUS_MALFORMED;
@@ -95,12 +45,28 @@ weivel_status weivel_standard_wire_fingerprint(const weivel_standard_description
     if (status != WEIVEL_STATUS_OK) {
         return status;
     }
-    weivel_standard_sha256_begin(&context);
-    add_text(&context, "weivel wire contract 1");
-    add_text(&context, description->definition);
-    add_types(&context, description);
-    add_enums(&context, description);
-    add_operations(&context, description);
-    weivel_standard_sha256_finish(&context, out);
+    if (!fingerprint_of(description, out)) {
+        return weivel_standard_refuse_call(refusal, "a name of the description holds NUL or ill-formed UTF-8",
+                                           "name every type, member, operation and parameter in UTF-8");
+    }
     return WEIVEL_STATUS_OK;
+}
+
+weivel_status weivel_standard_wire_descriptions_equal(const weivel_standard_description *first,
+                                                      const weivel_standard_description *second, int *equal) {
+    uint8_t first_print[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    uint8_t second_print[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    weivel_status status;
+    if (equal == NULL) {
+        return WEIVEL_STATUS_MALFORMED;
+    }
+    *equal = 0;
+    status = weivel_standard_wire_fingerprint(first, first_print, NULL);
+    if (status == WEIVEL_STATUS_OK) {
+        status = weivel_standard_wire_fingerprint(second, second_print, NULL);
+    }
+    if (status == WEIVEL_STATUS_OK) {
+        *equal = memcmp(first_print, second_print, sizeof first_print) == 0;
+    }
+    return status;
 }

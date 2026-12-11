@@ -28,6 +28,14 @@ if(NOT TARGET weivel_core)
     add_subdirectory(${WEIVEL_CORE_SOURCE_DIR} core EXCLUDE_FROM_ALL)
 endif()
 
+option(WEIVEL_STANDARD_FUZZ "Build the engine's libFuzzer harness, the standard's sources instrumented for it, with clang"
+    OFF)
+if(WEIVEL_STANDARD_FUZZ)
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
+include(cmake/libffi.cmake)
+
 set(WEIVEL_STANDARD_SOURCES
     src/allocation.c
     src/c_locale.c
@@ -49,23 +57,44 @@ set(WEIVEL_STANDARD_SOURCES
     src/utf8.c
     src/validate.c
     src/value_copy.c
+    src/wire_canonical.c
     src/wire_contract.c
     src/wire_decode.c
+    src/wire_described.c
     src/wire_encode.c
     src/wire_fingerprint.c
+    src/wire_offered.c
+    src/wire_reader.c
+    src/wire_driver.c
     src/wire_endpoint.c
+    src/wire_engine.c
+    src/wire_engine_api.c
+    src/wire_engine_calls.c
+    src/wire_engine_connection.c
+    src/wire_engine_copy.c
+    src/wire_engine_export.c
+    src/wire_engine_import.c
+    src/wire_engine_records.c
+    src/wire_engine_serve.c
+    src/wire_engine_shape.c
+    src/wire_engine_staged.c
+    src/wire_engine_stand_in.c
+    src/wire_engine_tables.c
+    src/wire_engine_write.c
     src/wire_frame.c
     src/wire_walk.c)
 if(WIN32)
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c src/wire_stream_windows.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c src/thread_windows.c
+        src/wire_stream_windows.c)
 else()
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c src/wire_stream_posix.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c src/thread_posix.c src/wire_stream_posix.c)
 endif()
 
 function(standard_target target)
     target_include_directories(${target} PUBLIC include
         $<TARGET_PROPERTY:weivel_core,INTERFACE_INCLUDE_DIRECTORIES>)
     standard_strict_warnings(${target})
+    target_link_libraries(${target} PRIVATE weivel_standard_libffi)
     if(WIN32)
         target_link_libraries(${target} PUBLIC advapi32 bcrypt)
     endif()

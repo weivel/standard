@@ -94,11 +94,14 @@ typedef enum weivel_standard_described_kind {
     /**
      * `const T *`: a definition, a size-prefixed struct of function pointers with its own context, as
      * weivel_standard_config is, or NULL for none. Its `type` names T, the `definition` of one of the description's
-     * `definitions`, which describes it. Nothing releases it: one answered at the top level, as `const T **`, lives as
-     * long as the library, and one carried in a struct as long as that struct, so a definition made for one call is
-     * answered only inside a struct its release frees. One handed in as an input is the caller's, made in the
-     * caller's language and borrowed for the call: the provider copies what it keeps of it, the struct included, and
-     * calls through the copy later only as long as its operation's doc says the caller keeps the `context` alive.
+     * `definitions`, which describes it. Nothing releases it. One answered at the top level, as `const T **`, or in a
+     * struct its operation names no release for, lives until the definition that answered it is released; one
+     * carried in an answer its operation names a release for lives until that release, so a definition made for one
+     * call is answered only inside a struct its release frees. One handed in as an input is the caller's, made in the
+     * caller's language: the provider copies what it keeps of it, the struct included, and may call through the copy
+     * after the call returns never when the call answered anything but OK or the operation is named in `borrowing`;
+     * otherwise until every handle the call answered is released, when it answered any; otherwise until the
+     * definition it was handed to is released (`docs/descriptions.md`).
      */
     WEIVEL_STANDARD_DESCRIBED_DEFINITION = 16,
     /**
@@ -284,6 +287,13 @@ typedef struct weivel_standard_description {
      * weivel_standard_description_check does not police it; weivel_standard_description_answers does.
      */
     const void *(*answered_by)(void);
+    /**
+     * The names of the operations that lend a definition handed in for the call alone: its provider never calls it
+     * after the call returns. Each takes a DEFINITION input, directly or in a struct an input points at. A description
+     * whose `size` ends before it lists none.
+     */
+    const char *const *borrowing;
+    size_t borrowing_count;
 } weivel_standard_description;
 
 /** How deep `definitions` may nest below the description checked: a description nested deeper is refused. */
@@ -300,7 +310,8 @@ typedef struct weivel_standard_description {
  * release names one of its operations; every first shape lies within its struct; every operation lies inside the
  * definition's struct; every `blocking` name is set, names an operation that is no release, and is listed once;
  * every one of `definitions` is set, reaches its first shape and names its `definition`, no two naming the same; and
- * every DEFINITION's `type` is the `definition` of one of them.
+ * every DEFINITION's `type` is the `definition` of one of them; every `borrowing` name is set, names an operation
+ * that is no release and takes a DEFINITION input, directly or in a struct an input points at, and is listed once.
  *
  * It then checks the description against the convention every binding builds on: an `element`, `type`, `count` or
  * `release` its kind or role leaves unused is NONE or NULL, as the member and parameter docs above say; every release
@@ -310,8 +321,9 @@ typedef struct weivel_standard_description {
  * else; each role takes only the kinds weivel_standard_described_parameter lists for it; an operation answering a
  * STATUS takes no REFUSAL but as its last parameter; a release takes exactly two parameters; every REFUSAL's
  * struct carries `detail` and `fix` TEXT members; and a DEFINITION is a member, an input or an answer, never a
- * refusal, names no release, and is no parameter of a release; a DESCRIPTION or a DESCRIBED_DEFINITION is no
- * parameter at all, a DESCRIBED_DEFINITION's `type` names a DESCRIPTION member beside it, and no two of a struct
+ * refusal, names no release, and is no parameter of a release; no DEFINITION, DESCRIPTION or DESCRIBED_DEFINITION
+ * is reachable from a REFUSAL's struct, since a refusal is released as soon as it is read and nothing could keep one
+ * alive; a DESCRIPTION or a DESCRIBED_DEFINITION is no parameter at all, a DESCRIBED_DEFINITION's `type` names a DESCRIPTION member beside it, and no two of a struct
  * name the same one. Last, it checks each of `definitions` as a whole description in the same way, refusing one that
  * is a description holding it and one nested deeper than WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT, so a cycle of
  * descriptions is refused rather than followed. It reads only, and stops at the first fault.
@@ -323,8 +335,9 @@ typedef struct weivel_standard_description {
  * for a NULL name or array, DUPLICATE at the later of two names, INVALID_VALUE for any other fault, and
  * MALFORMED_CALL, at path "", for a NULL description or one below its first shape.
  * @return WEIVEL_STATUS_OK; WEIVEL_STATUS_MALFORMED at the first fault, and for a refusal below its first shape or
- * still holding one, which is left as it was; WEIVEL_STATUS_OUT_OF_MEMORY when the refusal's texts cannot be made, the
- * refusal left empty.
+ * still holding one, which is left as it was; WEIVEL_STATUS_OUT_OF_MEMORY when the refusal's texts cannot be made, or,
+ * for a description of more than 4096 structs, the marks of a walk through the structs a refusal or a borrowing
+ * operation reaches, the refusal left empty.
  */
 WEIVEL_STANDARD_API weivel_status weivel_standard_description_check(const weivel_standard_description *description,
                                                                     weivel_standard_refusal *refusal);

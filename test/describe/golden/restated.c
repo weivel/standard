@@ -224,7 +224,9 @@ static const weivel_standard_description restated_description = {
     .blocking_count = 0,
     .definitions = NULL,
     .definition_count = 0,
-    .answered_by = probe_restated_definition};
+    .answered_by = probe_restated_definition,
+    .borrowing = NULL,
+    .borrowing_count = 0};
 
 const weivel_standard_description *probe_restated_description(void);
 

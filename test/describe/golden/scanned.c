@@ -75,7 +75,9 @@ static const weivel_standard_description scanned_probe_counter_description = {
     .blocking_count = 0,
     .definitions = NULL,
     .definition_count = 0,
-    .answered_by = NULL};
+    .answered_by = NULL,
+    .borrowing = NULL,
+    .borrowing_count = 0};
 
 static const weivel_standard_described_member scanned_probe_lease_members[] = {
     {.name = "size",
@@ -194,7 +196,9 @@ static const weivel_standard_description scanned_description = {
     .blocking_count = sizeof(scanned_blocking) / sizeof(scanned_blocking[0]),
     .definitions = scanned_definitions,
     .definition_count = sizeof(scanned_definitions) / sizeof(scanned_definitions[0]),
-    .answered_by = probe_lender_definition};
+    .answered_by = probe_lender_definition,
+    .borrowing = NULL,
+    .borrowing_count = 0};
 
 
 #if defined(_WIN32)

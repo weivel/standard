@@ -1,13 +1,13 @@
 /**
  * @file
- * The codec: every kind crossing and arriving equal, the refusals of a contract that cannot cross, handles, the
+ * The codec: every kind of bytes crossing and arriving equal, a contract reaching a context refused, handles, the
  * refusal part, the limits, and hostile bytes, cut short, lying, or random, which must never be read past or make the
  * decoder allocate past a limit.
  */
 
 #include "check.h"
 #include "wire/probe.h"
-#include "wire/refused.h"
+#include "wire/kinds.h"
 #include "wire/samples.h"
 
 #include "weivel/wire.h"
@@ -514,16 +514,19 @@ static void a_pointer_at_the_definition_reaches_its_context(void) {
     refused_at(&pointing, path, "probe.context, which reflect reaches, is a CONTEXT");
 }
 
-static void a_contract_reaching_what_never_crosses_is_refused_naming_it(void) {
-    char path[64];
-    refused_at(wire_takes_definition_description(), "operations[0].parameters[2]", "subscribe's heard is a DEFINITION");
-    refused_at(wire_answers_definition_description(), "operations[0].parameters[1]", "lend's lent is a DEFINITION");
-    snprintf(path, sizeof path, "types[%zu].members[1]", type_named(wire_carries_definition_description(), "loan"));
-    refused_at(wire_carries_definition_description(), path, "loan.lent, which borrow reaches, is a DEFINITION");
-    snprintf(path, sizeof path, "types[%zu].members[1]",
-             type_named(wire_carries_description_description(), "offered"));
-    refused_at(wire_carries_description_description(), path,
-               "offered.served, which offer reaches, is a DESCRIBED_DEFINITION");
+static void made_ready(const weivel_standard_description *description) {
+    weivel_standard_wire_contract *contract = NULL;
+    CHECK(weivel_standard_wire_contract_make(description, &contract, NULL) == WEIVEL_STATUS_OK);
+    CHECK(contract != NULL);
+    weivel_standard_wire_contract_release(contract);
+}
+
+static void every_kind_but_the_context_crosses(void) {
+    made_ready(wire_takes_definition_description());
+    made_ready(wire_answers_definition_description());
+    made_ready(wire_carries_definition_description());
+    made_ready(wire_carries_description_description());
+    CHECK(!weivel_standard_wire_contract_reaches_definitions(probe_contract));
     a_pointer_at_the_definition_reaches_its_context();
 }
 
@@ -998,7 +1001,11 @@ static void a_frame_carries_its_header_and_length(void) {
           WEIVEL_STATUS_MALFORMED);
     CHECK(weivel_standard_wire_frame_parse(buffer.bytes, 10, &read, &payload, &payload_length) ==
           WEIVEL_STATUS_MALFORMED);
-    buffer.bytes[4] = 9;
+    buffer.bytes[4] = WEIVEL_STANDARD_WIRE_KIND_LAST;
+    CHECK(weivel_standard_wire_frame_parse(buffer.bytes, buffer.length, &read, &payload, &payload_length) ==
+          WEIVEL_STATUS_OK);
+    CHECK(read.kind == WEIVEL_STANDARD_WIRE_WITHDRAWN);
+    buffer.bytes[4] = WEIVEL_STANDARD_WIRE_KIND_LAST + 1;
     CHECK(weivel_standard_wire_frame_parse(buffer.bytes, buffer.length, &read, &payload, &payload_length) ==
           WEIVEL_STATUS_MALFORMED);
     header.kind = 0;
@@ -1013,7 +1020,7 @@ static void a_frame_carries_its_header_and_length(void) {
     }
     {
         unsigned version = WEIVEL_STANDARD_WIRE_VERSION;
-        CHECK(version == 1);
+        CHECK(version == 2);
     }
     weivel_standard_wire_buffer_release(&buffer);
     weivel_standard_wire_buffer_release(&buffer);
@@ -1035,7 +1042,7 @@ int main(void) {
     a_cycle_in_the_callers_memory_is_refused_rather_than_followed();
     what_the_encoding_cannot_hold_is_refused();
     a_caller_compiled_before_a_member_reads_it_as_its_default();
-    a_contract_reaching_what_never_crosses_is_refused_naming_it();
+    every_kind_but_the_context_crosses();
     a_malformed_description_or_call_is_refused();
     bytes_cut_short_or_running_on_are_refused();
     a_lying_length_is_refused_before_anything_is_taken();
