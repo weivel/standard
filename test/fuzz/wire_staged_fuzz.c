@@ -47,7 +47,7 @@ static void release_storages(engine_run *run, void **storages) {
 static weivel_status decode_into(engine_run *run, weivel_standard_wire_part part, const uint8_t *bytes, size_t length,
                                  void **storages) {
     engine_staging staging;
-    engine_staging_begin(&staging, ENGINE_OF(made));
+    engine_staging_begin(&staging, ENGINE_OF(made), NULL);
     return wire_staged_decode(probe_shape->wire, run->operation, part, bytes, length, (void *const *)run->arguments,
                               &staging.handles, &staging.staged, NULL, storages, NULL);
 }
@@ -59,7 +59,7 @@ static void stage_again(engine_run *run, weivel_standard_wire_part part) {
     engine_run *again;
     memset(&buffer, 0, sizeof buffer);
     buffer.size = (uint32_t)sizeof buffer;
-    engine_staging_begin(&staging, ENGINE_OF(made));
+    engine_staging_begin(&staging, ENGINE_OF(made), NULL);
     if (wire_staged_encode(probe_shape->wire, run->operation, part, (void *const *)run->arguments, &staging.handles,
                            &staging.staged, NULL, &buffer, NULL) == WEIVEL_STATUS_OK) {
         again = engine_run_prepare(ENGINE_OF(made), probe_shape, run->operation);
@@ -74,6 +74,7 @@ static void stage_again(engine_run *run, weivel_standard_wire_part part) {
         }
     }
     weivel_standard_wire_buffer_release(&buffer);
+    engine_staging_discard(&staging);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
