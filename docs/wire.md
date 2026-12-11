@@ -120,8 +120,10 @@ its entry index. A call naming an id the receiver no longer holds is answered RE
 
 **A release of holdings.** Kind RELEASE, call id 0, operation 0 and status OK, none read. Its payload is the `u64` id
 of a definition the receiver handed across, the `u64` id of the call it crossed in (the lender's for a definition
-handed in, the holder's own for one answered), then a `u32` count of at least 1 of the holdings from that call it
-ends, and nothing after. A count past what the sender holds from that call ends the connection.
+handed in, the holder's own for one answered), one byte saying which side numbered that call (1 the receiver of the
+frame, 2 its sender, since both sides number their calls from 1), then a `u32` count of at least 1 of the holdings
+from that call it ends, and nothing after. Another byte, or a count past what the sender holds from that call, ends
+the connection.
 
 **A list update.** Kind LIST_UPDATE, from an export after its list, call id 0, operation 0 and status OK, none read:
 a `u32` count of withdrawn entry indexes, each a `u32`, then a `u32` count of added entries, each a `u32` index then
@@ -172,8 +174,8 @@ form a binding hands it values in is `include/weivel/wire_staged.h`, frozen apar
 sibling, `siblings/libffi`, built from source by `cmake/libffi.cmake` and linked statically with hidden visibility.
 
 Each connection's tables follow the counting above. Both sides number their calls from 1, so a side keys a holding
-by whose call it is: a RELEASE carries the bare call id, and a side holding the same definition from its own call `n`
-and from the other side's call `n` matches its own first.
+by whose call it is, and a RELEASE says which side numbered its call, so a side holding the same definition from its
+own call `n` and from the other side's call `n` ends exactly the one named.
 
 The handshake inside the engine is the transport's, with the version mismatch step naming the listener's version
 beside its reason, so the connecting side's refusal names both versions. The engine refuses an opening whose nonce

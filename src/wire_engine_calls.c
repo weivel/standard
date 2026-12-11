@@ -456,8 +456,14 @@ static int lent_still_reaches(engine_connection *connection, const engine_receiv
  * call into one of them it returns at once, since waiting there would wait on itself.
  */
 static void await_lent_released(engine_connection *connection, const engine_received_handle *received) {
-    if (received->lending_call == 0 || engine_thread_cause() != 0) {
+    size_t at;
+    if (received->lending_call == 0) {
         return;
+    }
+    for (at = 0; at < received->lent_count; at++) {
+        if (engine_thread_runs_into(connection, received->lent[at])) {
+            return;
+        }
     }
     weivel_standard_lock_acquire(connection->lock);
     while (connection->state != STATE_ENDED && lent_still_reaches(connection, received)) {

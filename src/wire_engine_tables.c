@@ -54,9 +54,11 @@ static void pay(engine_connection *connection, owed_releases *owed) {
 
 void engine_send_release(engine_connection *connection, uint64_t id, uint64_t call, uint32_t count) {
     weivel_standard_wire_buffer frame;
+    uint8_t numbered = (uint8_t)((call & ENGINE_OWN_CALL) != 0 ? NUMBERED_BY_SENDER : NUMBERED_BY_RECEIVER);
     engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_RELEASE, 0, 0, WEIVEL_STATUS_OK);
     engine_put_u64(&frame, id);
     engine_put_u64(&frame, call & ~ENGINE_OWN_CALL);
+    engine_put_bytes(&frame, &numbered, 1);
     engine_put_u32(&frame, count);
     engine_send(connection, &frame, 1);
 }
@@ -341,7 +343,7 @@ void engine_end_holdings_of_call(engine_connection *connection, uint64_t call, c
         }
         weivel_standard_lock_release(connection->lock);
         for (at = 0; at < freed_count; at++) {
-            engine_release_attached(connection, freed[at]);
+            engine_release_attached(connection, ENGINE_ENTRY_TARGET(freed[at]));
         }
         return;
     }
@@ -400,16 +402,19 @@ engine_outcome engine_read_release(engine_connection *connection, const uint8_t 
     uint64_t id;
     uint64_t call;
     uint32_t count;
+    uint8_t numbered;
     engine_entry *entry;
     int refused = 0;
     uint64_t freed = 0;
-    if (length != 20) {
+    if (length != 21) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     id = wire_get_u64(payload);
     call = wire_get_u64(payload + 8);
-    count = wire_get_u32(payload + 16);
-    if (count == 0) {
+    numbered = payload[16];
+    count = wire_get_u32(payload + 17);
+    if (count == 0 || (call & ENGINE_OWN_CALL) != 0 ||
+        (numbered != NUMBERED_BY_RECEIVER && numbered != NUMBERED_BY_SENDER)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     weivel_standard_lock_acquire(connection->lock);
@@ -417,8 +422,8 @@ engine_outcome engine_read_release(engine_connection *connection, const uint8_t 
     if (entry == NULL || entry->thing != THING_DEFINITION) {
         refused = 1;
     } else {
-        uint64_t key = holding_of(&entry->holdings, call | ENGINE_OWN_CALL, 0) != NULL ? call | ENGINE_OWN_CALL : call;
-        freed = subtract_entry(connection, entry, key, count, &refused);
+        freed = subtract_entry(connection, entry, numbered == NUMBERED_BY_RECEIVER ? call | ENGINE_OWN_CALL : call,
+                               count, &refused);
     }
     weivel_standard_lock_release(connection->lock);
     weivel_standard_lock_wake_waiters(connection->lock);
@@ -426,7 +431,7 @@ engine_outcome engine_read_release(engine_connection *connection, const uint8_t 
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     if (freed != 0) {
-        engine_release_attached(connection, freed);
+        engine_release_attached(connection, ENGINE_ENTRY_TARGET(freed));
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -476,7 +481,7 @@ static engine_entry *add_entry(engine_connection *connection, uint32_t thing, vo
     if (entry == NULL) {
         return NULL;
     }
-    entry->id = engine_next_id(connection->engine);
+    entry->id = ++connection->last_id;
     entry->thing = thing;
     entry->pointer = pointer;
     entry->next = connection->entries;

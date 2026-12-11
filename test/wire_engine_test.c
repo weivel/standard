@@ -1153,6 +1153,152 @@ static void check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns(vo
     flag_destroy(&hear_go);
 }
 
+/* A RELEASE names its call exactly, whichever side numbered it. */
+
+/** Opens a bare exporter and importer and passes their handshake and list, nothing draining their records. */
+static void open_bare_pair(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *exporter,
+                           weivel_standard_wire_engine *importer, uint64_t export_id, uint64_t *exporting,
+                           uint64_t *importing, held_bytes *to_importer, held_bytes *to_exporter) {
+    *exporting = open_bare(api, exporter, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, export_id, 0x41, to_importer);
+    *importing = open_bare(api, importer, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x42, to_exporter);
+    hand_over(api, exporter, *exporting, to_exporter);
+    hand_over(api, importer, *importing, to_importer);
+    hand_over(api, exporter, *exporting, to_exporter);
+    hand_over(api, importer, *importing, to_importer);
+}
+
+/** Gives an entry of the connection two holdings of call 1: one of this side's numbering, one of the other side's. */
+static void hold_twice(engine_connection *connection, uint64_t id) {
+    engine_entry *entry = calloc(1, sizeof *entry);
+    engine_holding *own = calloc(1, sizeof *own);
+    engine_holding *theirs = calloc(1, sizeof *theirs);
+    entry->id = id;
+    entry->thing = THING_DEFINITION;
+    entry->count = 2;
+    own->call = 1 | ENGINE_OWN_CALL;
+    own->count = 1;
+    theirs->call = 1;
+    theirs->count = 1;
+    own->next = theirs;
+    entry->holdings = own;
+    weivel_standard_lock_acquire(connection->lock);
+    entry->next = connection->entries;
+    connection->entries = entry;
+    connection->entry_count++;
+    weivel_standard_lock_release(connection->lock);
+}
+
+/** The holdings of call 1 the entry still holds, of this side's numbering when `own`. */
+static uint32_t held_of(engine_connection *connection, uint64_t id, int own) {
+    engine_entry *entry;
+    engine_holding *holding;
+    uint32_t count = 0;
+    weivel_standard_lock_acquire(connection->lock);
+    for (entry = connection->entries; entry != NULL && entry->id != id; entry = entry->next) {
+    }
+    for (holding = entry == NULL ? NULL : entry->holdings; holding != NULL; holding = holding->next) {
+        if (holding->call == (own ? (1 | ENGINE_OWN_CALL) : 1)) {
+            count += holding->count;
+        }
+    }
+    weivel_standard_lock_release(connection->lock);
+    return count;
+}
+
+static void put_release(held_bytes *into, uint64_t id, uint8_t numbered) {
+    uint8_t frame[45];
+    uint32_t length = 41;
+    uint32_t kind = WEIVEL_STANDARD_WIRE_RELEASE;
+    uint64_t call = 1;
+    uint32_t count = 1;
+    memset(frame, 0, sizeof frame);
+    memcpy(frame, &length, 4);
+    memcpy(frame + 4, &kind, 4);
+    memcpy(frame + 24, &id, 8);
+    memcpy(frame + 32, &call, 8);
+    frame[40] = numbered;
+    memcpy(frame + 41, &count, 4);
+    hold_bytes(into, frame, sizeof frame);
+}
+
+static void check_a_release_ends_the_holding_of_the_side_that_numbered_its_call(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *exporter = bare_engine(api, NULL);
+    weivel_standard_wire_engine *importer = bare_engine(api, NULL);
+    held_bytes *to_importer = calloc(1, sizeof *to_importer);
+    held_bytes *to_exporter = calloc(1, sizeof *to_exporter);
+    weivel_standard_host_export planned;
+    uint64_t export_id = 0;
+    uint64_t exporting;
+    uint64_t importing;
+    engine_connection *connection;
+    memset(&planned, 0, sizeof planned);
+    api->export_capabilities(exporter, &planned, &export_id);
+    open_bare_pair(api, exporter, importer, export_id, &exporting, &importing, to_importer, to_exporter);
+    connection = engine_find_connection(ENGINE_OF(exporter), exporting);
+    hold_twice(connection, 9);
+    put_release(to_exporter, 9, 2);
+    CHECK(hand_over(api, exporter, exporting, to_exporter) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(held_of(connection, 9, 0) == 0 && held_of(connection, 9, 1) == 1);
+    put_release(to_exporter, 9, 1);
+    CHECK(hand_over(api, exporter, exporting, to_exporter) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(held_of(connection, 9, 1) == 0);
+    hold_twice(connection, 10);
+    put_release(to_exporter, 10, 3);
+    CHECK(hand_over(api, exporter, exporting, to_exporter) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    engine_connection_release(connection);
+    api->end(importer, importing, 0, NULL);
+    api->end(exporter, exporting, 0, NULL);
+    api->destroy(importer);
+    api->destroy(exporter);
+    free(to_importer);
+    free(to_exporter);
+}
+
+/* A release made from inside a call into another definition still waits for what its own call lent. */
+
+static subscription *first_subscription;
+static const subscriptions *subscribed_mirror;
+static int released_when_hear_returned;
+
+static weivel_status release_first_while_heard(void *context, uint64_t value) {
+    (void)context;
+    (void)value;
+    subscribed_mirror->release_subscription(subscribed_mirror->context, first_subscription);
+    released_when_hear_returned = counted(&subscriptions_released);
+    return WEIVEL_STATUS_OK;
+}
+
+static void check_a_release_inside_another_definitions_call_still_waits(void) {
+    pair made;
+    subscriptions provider;
+    listener first = local_listener();
+    listener second = local_listener();
+    uint64_t provider_id = 0;
+    subscription *second_subscription = NULL;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = keep_subscribe;
+    provider.release_subscription = subscriptions_release;
+    second.hear = release_first_while_heard;
+    count_by(&subscriptions_released, -counted(&subscriptions_released));
+    released_when_hear_returned = -1;
+    CHECK(stand_pair(&made, "subscriptions", wire_subscriptions_description(), &provider, &provider_id));
+    subscribed_mirror = mirror_definition(&made);
+    CHECK(subscribed_mirror != NULL);
+    if (subscribed_mirror != NULL) {
+        CHECK(subscribed_mirror->subscribe(subscribed_mirror->context, &first, &first_subscription) ==
+              WEIVEL_STATUS_OK);
+        CHECK(subscribed_mirror->subscribe(subscribed_mirror->context, &second, &second_subscription) ==
+              WEIVEL_STATUS_OK);
+        CHECK(kept_heard->hear(kept_heard->context, 1) == WEIVEL_STATUS_OK);
+        CHECK(released_when_hear_returned == 1);
+        subscribed_mirror->release_subscription(subscribed_mirror->context, second_subscription);
+    }
+    pair_free(&made);
+}
+
 /** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
 #define RUN(test)                \
     do {                         \
@@ -1181,6 +1327,8 @@ int main(void) {
     RUN(check_ended_connections_hide_no_live_one);
     RUN(check_a_borrowed_stand_in_is_retired_once_its_call_answers);
     RUN(check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns);
+    RUN(check_a_release_ends_the_holding_of_the_side_that_numbered_its_call);
+    RUN(check_a_release_inside_another_definitions_call_still_waits);
     weivel_standard_lock_destroy(counter_lock);
     return check_summary("wire_engine_test");
 }
