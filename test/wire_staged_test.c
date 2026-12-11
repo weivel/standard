@@ -1221,7 +1221,7 @@ static void check_two_marked_threads_each_refuse_what_is_nested_in_their_wait(vo
     CHECK(thread_start(&second_thread, visit_marked, &second));
     thread_join(&first_thread);
     thread_join(&second_thread);
-    CHECK(send.waits_seen == 2);
+    CHECK(flag_read(&send.seen) && send.waits_seen == 2);
     CHECK(first.status == WEIVEL_STATUS_REFUSED && second.status == WEIVEL_STATUS_REFUSED);
     CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
     marked_send_end(&send, &made);
