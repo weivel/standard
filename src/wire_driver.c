@@ -297,6 +297,8 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     uint8_t nonce[WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES];
     driver_connection *connection = weivel_standard_memory_allocate_zeroed(1, sizeof *connection);
     weivel_standard_wire_engine_outcome outcome;
+    uint64_t opened = 0;
+    int started = 0;
     if (connection == NULL || (connection->lock = weivel_standard_lock_create()) == NULL) {
         weivel_standard_memory_release(connection);
         weivel_standard_wire_connection_close(transport);
@@ -326,6 +328,10 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         connection->next = driver->connections;
         driver->connections = connection;
+        connection->reader = weivel_standard_thread_start(read_connection, connection, 0);
+        connection->writer = weivel_standard_thread_start(write_connection, connection, 0);
+        started = connection->reader != NULL && connection->writer != NULL;
+        opened = connection->id;
     }
     weivel_standard_lock_release(driver->lock);
     if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
@@ -334,15 +340,11 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
         weivel_standard_wire_connection_close(transport);
         return outcome;
     }
-    connection->reader = weivel_standard_thread_start(read_connection, connection, 0);
-    connection->writer = weivel_standard_thread_start(write_connection, connection, 0);
-    if (connection->reader == NULL || connection->writer == NULL) {
-        weivel_standard_wire_interrupt(transport);
-        signal_connection(connection, &connection->closing, 1);
+    if (!started) {
+        driver->api->end(driver->engine, opened, WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY, NULL);
     }
-    signal_connection(connection, &connection->write_wanted, 1);
     if (id != NULL) {
-        *id = connection->id;
+        *id = opened;
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -387,13 +389,42 @@ static void act_on_mirror(weivel_standard_wire_driver *driver, const uint8_t *re
                              wire_get_u32(record + 24), capability, import_name, identity);
 }
 
+/** Takes the connection off the driver's list; NULL when it is not on it. */
+static driver_connection *unlist_connection(weivel_standard_wire_driver *driver, uint64_t id) {
+    driver_connection **link;
+    driver_connection *found = NULL;
+    weivel_standard_lock_acquire(driver->lock);
+    for (link = &driver->connections; *link != NULL; link = &(*link)->next) {
+        if ((*link)->id == id) {
+            found = *link;
+            *link = found->next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(driver->lock);
+    return found;
+}
+
+/**
+ * Closes an ended connection's transport at once, which gives its place in the listener's census back, and joins its
+ * threads, which a closing flag and an interrupted read end promptly.
+ */
+static void close_connection(driver_connection *connection) {
+    weivel_standard_wire_interrupt(connection->transport);
+    signal_connection(connection, &connection->closing, 1);
+    weivel_standard_thread_join(connection->reader);
+    weivel_standard_thread_join(connection->writer);
+    weivel_standard_wire_connection_close(connection->transport);
+    weivel_standard_lock_destroy(connection->lock);
+    weivel_standard_memory_release(connection);
+}
+
 static void act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
-    driver_connection *connection = connection_of(driver, wire_get_u64(record + 8));
+    driver_connection *connection = unlist_connection(driver, wire_get_u64(record + 8));
     char detail[256];
     record_reader reader;
     if (connection != NULL) {
-        weivel_standard_wire_interrupt(connection->transport);
-        signal_connection(connection, &connection->closing, 1);
+        close_connection(connection);
     }
     reader.at = record + 20;
     reader.left = length - 20;
@@ -709,28 +740,29 @@ static void stop_listeners(weivel_standard_wire_driver *driver) {
 }
 
 static void stop_connections(weivel_standard_wire_driver *driver) {
-    driver_connection *connection;
-    for (connection = driver->connections; connection != NULL; connection = connection->next) {
+    for (;;) {
+        driver_connection *connection;
+        weivel_standard_lock_acquire(driver->lock);
+        connection = driver->connections;
+        if (connection != NULL) {
+            driver->connections = connection->next;
+        }
+        weivel_standard_lock_release(driver->lock);
+        if (connection == NULL) {
+            return;
+        }
         weivel_standard_wire_interrupt(connection->transport);
         driver->api->end(driver->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
-        signal_connection(connection, &connection->closing, 1);
-    }
-    for (connection = driver->connections; connection != NULL; connection = connection->next) {
-        weivel_standard_thread_join(connection->reader);
-        weivel_standard_thread_join(connection->writer);
-        connection->reader = NULL;
-        connection->writer = NULL;
+        close_connection(connection);
     }
 }
 
-/** Frees every connection once the drain thread, the last that reads them, has stopped. */
+/** Frees every connection the drain did not close, once the drain thread, the last that reads them, has stopped. */
 static void free_connections(weivel_standard_wire_driver *driver) {
     while (driver->connections != NULL) {
         driver_connection *connection = driver->connections;
         driver->connections = connection->next;
-        weivel_standard_wire_connection_close(connection->transport);
-        weivel_standard_lock_destroy(connection->lock);
-        weivel_standard_memory_release(connection);
+        close_connection(connection);
     }
 }
 
