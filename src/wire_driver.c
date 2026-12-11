@@ -51,8 +51,8 @@ typedef struct driver_listener {
     size_t secret_length;
 } driver_listener;
 
-/** What a pool thread does with a job: the engine's `run`, or one of the host's records. */
-typedef enum driver_job_kind { JOB_RUN = 0, JOB_SERVE = 1, JOB_RELEASE = 2, JOB_LET_GO = 3 } driver_job_kind;
+/** What a pool thread does with a job: the engine's `run`, or a host's `serve`. */
+typedef enum driver_job_kind { JOB_RUN = 0, JOB_SERVE = 1 } driver_job_kind;
 
 /**
  * One job for the pool. A SERVE's staged inputs are copied out of the drain thread's record area, which the next drain
@@ -61,17 +61,36 @@ typedef enum driver_job_kind { JOB_RUN = 0, JOB_SERVE = 1, JOB_RELEASE = 2, JOB_
 typedef struct driver_job {
     struct driver_job *next;
     driver_job_kind kind;
-    /** RUN: the run. SERVE: the call. RELEASE and LET_GO: the token. */
+    /** RUN: the run. SERVE: the call. */
     uint64_t id;
-    /** SERVE: the token. RELEASE: what is released. LET_GO: the reference. */
+    /** SERVE: the token. */
     uint64_t subject;
-    /** SERVE: the native arguments. LET_GO: the generation. */
+    /** SERVE: the native arguments. */
     uint64_t extra;
     uint32_t operation;
     uint32_t blocking;
     uint8_t *inputs;
     size_t inputs_length;
 } driver_job;
+
+/** What the release lane hands the host, in the order the engine queued it. */
+typedef enum lane_kind { LANE_RELEASE = 0, LANE_LET_GO = 1, LANE_PROVIDER_IDLE = 2, LANE_ENDED = 3 } lane_kind;
+
+/** One record on the release lane, in a slot made with the driver, so queueing one allocates nothing. */
+typedef struct lane_item {
+    lane_kind kind;
+    /** RELEASE: the operation. ENDED: why. */
+    uint32_t number;
+    /** RELEASE and LET_GO: the token. PROVIDER_IDLE: the provider. ENDED: the connection. */
+    uint64_t first;
+    /** RELEASE: what is released. LET_GO: the reference. */
+    uint64_t second;
+    /** LET_GO: the generation. */
+    uint64_t third;
+    char detail[256];
+} lane_item;
+
+#define LANE_SLOTS 256u
 
 typedef struct driver_worker {
     struct driver_worker *next;
@@ -92,20 +111,26 @@ struct weivel_standard_wire_driver {
     int woken;
     int drain_stopping;
     weivel_standard_thread *timer;
-    /**
-     * The pool: an idle worker takes each job at once; past the ceiling `submit` answers 0. A RELEASE or LET_GO past
-     * the ceiling waits in `deferred` for the next worker to finish, since the engine never refuses a release.
-     */
+    /** The pool: an idle worker takes each job at once; past the ceiling `submit` answers 0. */
     weivel_standard_lock *pool_lock;
     driver_job *jobs;
     driver_job *jobs_tail;
-    driver_job *deferred;
-    driver_job *deferred_tail;
     driver_worker *workers;
     uint32_t worker_count;
     uint32_t idle;
     uint32_t ceiling;
     int pool_stopping;
+    /**
+     * The release lane: one thread running RELEASE, LET_GO, PROVIDER_IDLE and ENDED in the order the engine queued
+     * them, so a drop never overtakes the release it follows and a plugin is never deactivated before its releases
+     * ran. A ring of fixed slots, so a release once drained is never dropped for want of memory.
+     */
+    weivel_standard_thread *lane;
+    weivel_standard_lock *lane_lock;
+    lane_item *lane_slots;
+    uint32_t lane_head;
+    uint32_t lane_count;
+    int lane_stopping;
 };
 
 /* The pool. */
@@ -144,12 +169,6 @@ static void do_job(weivel_standard_wire_driver *driver, const driver_job *job) {
         callbacks->serve(callbacks->context, job->id, job->subject, job->operation, job->blocking,
                          (void *)(uintptr_t)job->extra, job->inputs, job->inputs_length);
         break;
-    case JOB_RELEASE:
-        callbacks->release(callbacks->context, job->id, job->operation, job->subject);
-        break;
-    case JOB_LET_GO:
-        callbacks->let_go(callbacks->context, job->id, job->subject, job->extra);
-        break;
     }
 }
 
@@ -163,20 +182,11 @@ static void append_job(driver_job **head, driver_job **tail, driver_job *job) {
     *tail = job;
 }
 
-/** A worker done with its job takes a deferred one, keeping its place, or goes idle. */
+/** A worker done with its job goes idle, waking a destroy that waits for the pool to quiesce. */
 static void finish_job(weivel_standard_wire_driver *driver) {
     weivel_standard_lock_acquire(driver->pool_lock);
-    if (driver->deferred != NULL && !driver->pool_stopping) {
-        driver_job *job = driver->deferred;
-        driver->deferred = job->next;
-        if (driver->deferred == NULL) {
-            driver->deferred_tail = NULL;
-        }
-        append_job(&driver->jobs, &driver->jobs_tail, job);
-        weivel_standard_lock_wake_waiters(driver->pool_lock);
-    } else {
-        driver->idle++;
-    }
+    driver->idle++;
+    weivel_standard_lock_wake_waiters(driver->pool_lock);
     weivel_standard_lock_release(driver->pool_lock);
 }
 
@@ -218,20 +228,14 @@ static int take_worker(weivel_standard_wire_driver *driver) {
     return 1;
 }
 
-/**
- * Hands the job to a worker at once; past the ceiling a deferrable job waits for the next worker to finish. Answers 1
- * when the job is the pool's, which frees it; 0 when it is still the caller's.
- */
-static int submit_job(weivel_standard_wire_driver *driver, driver_job *job, int deferrable) {
+/** Hands the job to a worker at once; answers 1 when the job is the pool's, which frees it, 0 past the ceiling. */
+static int submit_job(weivel_standard_wire_driver *driver, driver_job *job) {
     int taken;
     weivel_standard_lock_acquire(driver->pool_lock);
     taken = !driver->pool_stopping && take_worker(driver);
     if (taken) {
         append_job(&driver->jobs, &driver->jobs_tail, job);
         weivel_standard_lock_wake_waiters(driver->pool_lock);
-    } else if (deferrable && !driver->pool_stopping && driver->worker_count > 0) {
-        append_job(&driver->deferred, &driver->deferred_tail, job);
-        taken = 1;
     }
     weivel_standard_lock_release(driver->pool_lock);
     return taken;
@@ -246,11 +250,69 @@ static int submit(void *context, uint64_t run, uint32_t blocking) {
     }
     job->kind = JOB_RUN;
     job->id = run;
-    if (!submit_job(driver, job, 0)) {
+    if (!submit_job(driver, job)) {
         free_job(job);
         return 0;
     }
     return 1;
+}
+
+/* The release lane. */
+
+/** Takes the lane's next item into `item`, freeing its slot; 0 once the lane is stopping and empty. */
+static int next_lane_item(weivel_standard_wire_driver *driver, lane_item *item) {
+    int taken = 0;
+    weivel_standard_lock_acquire(driver->lane_lock);
+    while (driver->lane_count == 0 && !driver->lane_stopping) {
+        weivel_standard_lock_wait(driver->lane_lock);
+    }
+    if (driver->lane_count > 0) {
+        *item = driver->lane_slots[driver->lane_head];
+        driver->lane_head = (driver->lane_head + 1) % LANE_SLOTS;
+        driver->lane_count--;
+        weivel_standard_lock_wake_waiters(driver->lane_lock);
+        taken = 1;
+    }
+    weivel_standard_lock_release(driver->lane_lock);
+    return taken;
+}
+
+static void run_lane_item(weivel_standard_wire_driver *driver, const lane_item *item) {
+    const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
+    switch (item->kind) {
+    case LANE_RELEASE:
+        callbacks->release(callbacks->context, item->first, item->number, item->second);
+        break;
+    case LANE_LET_GO:
+        callbacks->let_go(callbacks->context, item->first, item->second, item->third);
+        break;
+    case LANE_PROVIDER_IDLE:
+        callbacks->provider_idle(callbacks->context, item->first);
+        break;
+    case LANE_ENDED:
+        callbacks->ended(callbacks->context, item->first, item->number, item->detail);
+        break;
+    }
+}
+
+static void run_lane(void *argument) {
+    weivel_standard_wire_driver *driver = argument;
+    lane_item item;
+    while (next_lane_item(driver, &item)) {
+        run_lane_item(driver, &item);
+    }
+}
+
+/** Queues an item behind every earlier one, waiting while every slot is full; allocates nothing. */
+static void lane_push(weivel_standard_wire_driver *driver, const lane_item *item) {
+    weivel_standard_lock_acquire(driver->lane_lock);
+    while (driver->lane_count == LANE_SLOTS) {
+        weivel_standard_lock_wait(driver->lane_lock);
+    }
+    driver->lane_slots[(driver->lane_head + driver->lane_count) % LANE_SLOTS] = *item;
+    driver->lane_count++;
+    weivel_standard_lock_wake_waiters(driver->lane_lock);
+    weivel_standard_lock_release(driver->lane_lock);
 }
 
 /* Connections. */
@@ -596,19 +658,25 @@ static void close_connection(driver_connection *connection) {
     weivel_standard_memory_release(connection);
 }
 
+/** Closes the connection's transport at once; the host hears ENDED on the release lane, after the releases. */
 static void act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
     driver_connection *connection = unlist_connection(driver, wire_get_u64(record + 8));
-    char detail[256];
+    lane_item item;
     record_reader reader;
     if (connection != NULL) {
         close_connection(connection);
     }
+    if (driver->callbacks.ended == NULL) {
+        return;
+    }
+    memset(&item, 0, sizeof item);
+    item.kind = LANE_ENDED;
+    item.first = wire_get_u64(record + 8);
+    item.number = wire_get_u32(record + 16);
     reader.at = record + 20;
     reader.left = length - 20;
-    if (driver->callbacks.ended != NULL) {
-        driver->callbacks.ended(driver->callbacks.context, wire_get_u64(record + 8), wire_get_u32(record + 16),
-                                read_text(&reader, detail, sizeof detail));
-    }
+    read_text(&reader, item.detail, sizeof item.detail);
+    lane_push(driver, &item);
 }
 
 static void act_on_log(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
@@ -647,6 +715,8 @@ static void act_on_connection(weivel_standard_wire_driver *driver, uint32_t kind
 
 static const char NO_SERVE_REFUSAL[] = "this program gave its driver no serve, so it serves none of its providers";
 static const char POOL_REFUSAL[] = "this program's threads are all in use";
+static const char MEMORY_REFUSAL[] = "this program had no memory to hand the call to its serve";
+static const char SHORT_REFUSAL[] = "the driver could not read the call whole";
 
 /** The bytes of a SERVE record before its staged inputs. */
 #define SERVE_INPUTS 40u
@@ -686,51 +756,49 @@ static driver_job *serve_job(const uint8_t *record, size_t length) {
  * thread for it, since the engine holds every SERVE until it is answered.
  */
 static void act_on_serve(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
-    driver_job *job;
+    driver_job *job = NULL;
     const char *refusal = NULL;
-    if (length < SERVE_INPUTS) {
+    if (length < 16) {
+        warn(driver, "a SERVE record too short to name its call was ignored");
         return;
     }
-    if (driver->callbacks.serve == NULL) {
+    if (length < SERVE_INPUTS) {
+        refusal = SHORT_REFUSAL;
+    } else if (driver->callbacks.serve == NULL) {
         refusal = NO_SERVE_REFUSAL;
-    } else {
-        job = serve_job(record, length);
-        if (job == NULL || !submit_job(driver, job, 0)) {
-            free_job(job);
-            refusal = POOL_REFUSAL;
-        }
+    } else if ((job = serve_job(record, length)) == NULL) {
+        refusal = MEMORY_REFUSAL;
+    } else if (!submit_job(driver, job)) {
+        free_job(job);
+        refusal = POOL_REFUSAL;
     }
     if (refusal != NULL) {
         engine_host_refuse(driver->engine, wire_get_u64(record + 8), refusal);
     }
 }
 
-/** Hands a RELEASE or LET_GO record to its callback on a pool thread; ignored when the host gave none. */
-static void act_on_release(weivel_standard_wire_driver *driver, uint32_t kind, const uint8_t *record, size_t length) {
-    int releases = kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE;
-    driver_job *job;
-    if ((releases ? driver->callbacks.release == NULL : driver->callbacks.let_go == NULL) ||
-        length < (releases ? 28u : 32u)) {
-        return;
-    }
-    job = weivel_standard_memory_allocate_zeroed(1, sizeof *job);
-    if (job == NULL) {
-        warn(driver, "a release the driver had no memory to hand the host was dropped");
-        return;
-    }
-    job->kind = releases ? JOB_RELEASE : JOB_LET_GO;
-    job->id = wire_get_u64(record + 8);
-    if (releases) {
-        job->operation = wire_get_u32(record + 16);
-        job->subject = wire_get_u64(record + 20);
+/** Queues a RELEASE, LET_GO or PROVIDER_IDLE record on the release lane; ignored when the host gave no callback. */
+static void act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind, const uint8_t *record,
+                               size_t length) {
+    const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
+    lane_item item;
+    memset(&item, 0, sizeof item);
+    item.first = length >= 16 ? wire_get_u64(record + 8) : 0;
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE && callbacks->release != NULL && length >= 28) {
+        item.kind = LANE_RELEASE;
+        item.number = wire_get_u32(record + 16);
+        item.second = wire_get_u64(record + 20);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO && callbacks->let_go != NULL && length >= 32) {
+        item.kind = LANE_LET_GO;
+        item.second = wire_get_u64(record + 16);
+        item.third = wire_get_u64(record + 24);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE && callbacks->provider_idle != NULL &&
+               length >= 16) {
+        item.kind = LANE_PROVIDER_IDLE;
     } else {
-        job->subject = wire_get_u64(record + 16);
-        job->extra = wire_get_u64(record + 24);
+        return;
     }
-    if (!submit_job(driver, job, 1)) {
-        free_job(job);
-        warn(driver, "a release the driver had no thread to hand the host was dropped");
-    }
+    lane_push(driver, &item);
 }
 
 static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
@@ -745,9 +813,9 @@ static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *re
         }
         break;
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE:
-        if (driver->callbacks.provider_idle != NULL) {
-            driver->callbacks.provider_idle(driver->callbacks.context, wire_get_u64(record + 8));
-        }
+    case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE:
+    case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO:
+        act_on_lane_record(driver, kind, record, length);
         break;
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED:
         act_on_ended(driver, record, length);
@@ -762,10 +830,6 @@ static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *re
         break;
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE:
         act_on_serve(driver, record, length);
-        break;
-    case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE:
-    case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO:
-        act_on_release(driver, kind, record, length);
         break;
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING:
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME:
@@ -798,16 +862,72 @@ static int await_wake(weivel_standard_wire_driver *driver) {
     return running;
 }
 
-static void drain_records(weivel_standard_wire_driver *driver, weivel_standard_wire_engine_area *area) {
-    uint32_t count = 0;
-    uint32_t pending = 0;
-    while (driver->api->records(driver->engine, area, &count, &pending) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
-        size_t at = 0;
-        while (at + 8 <= area->out_length) {
-            size_t length = wire_get_u32(area->out + at + 4);
-            act_on_record(driver, area->out + at, length);
-            at += length;
+/**
+ * The most bytes one record can take. A SERVE or ANSWERED record is staged into a buffer reserved under the frame
+ * limit, and a MIRROR record is never longer than the list frame it came from, so the frame limit holds every record.
+ */
+static size_t record_limit(const weivel_standard_wire_driver *driver) {
+    return ENGINE_OF(driver->engine)->limits.frame_bytes;
+}
+
+/** Replaces the area's out region with one of `capacity` bytes; 0 when there was no memory, the old one kept. */
+static int resize_area(weivel_standard_wire_engine_area *area, size_t capacity) {
+    uint8_t *out = weivel_standard_memory_allocate(capacity);
+    if (out == NULL) {
+        return 0;
+    }
+    weivel_standard_memory_release(area->out);
+    area->out = out;
+    area->out_capacity = capacity;
+    return 1;
+}
+
+static int drain_is_stopping(weivel_standard_wire_driver *driver) {
+    int stopping;
+    weivel_standard_lock_acquire(driver->drain_lock);
+    stopping = driver->drain_stopping;
+    weivel_standard_lock_release(driver->drain_lock);
+    return stopping;
+}
+
+/**
+ * Makes room for a record the area cannot hold, which the engine keeps at the head of its queue meanwhile; while there
+ * is no memory for it, waits a tick and tries again, so nothing behind it is ever skipped. Answers 0 only once the
+ * driver is stopping.
+ */
+static int make_room(weivel_standard_wire_driver *driver, weivel_standard_wire_engine_area *area, size_t needed) {
+    int warned = 0;
+    while (needed > record_limit(driver) || !resize_area(area, needed)) {
+        if (!warned) {
+            warn(driver, "a record the driver had no room for waits until there is");
+            warned = 1;
         }
+        if (drain_is_stopping(driver)) {
+            return 0;
+        }
+        weivel_standard_thread_sleep(TIMER_TICK);
+    }
+    return 1;
+}
+
+static void drain_records(weivel_standard_wire_driver *driver, weivel_standard_wire_engine_area *area) {
+    for (;;) {
+        uint32_t count = 0;
+        uint32_t pending = 0;
+        weivel_standard_wire_engine_outcome outcome = driver->api->records(driver->engine, area, &count, &pending);
+        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            size_t at = 0;
+            while (at + 8 <= area->out_length) {
+                size_t length = wire_get_u32(area->out + at + 4);
+                act_on_record(driver, area->out + at, length);
+                at += length;
+            }
+        } else if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_SPACE || !make_room(driver, area, count)) {
+            break;
+        }
+    }
+    if (area->out_capacity > RECORD_AREA) {
+        resize_area(area, RECORD_AREA);
     }
 }
 
@@ -849,6 +969,8 @@ static void free_driver(weivel_standard_wire_driver *driver) {
     weivel_standard_lock_destroy(driver->lock);
     weivel_standard_lock_destroy(driver->drain_lock);
     weivel_standard_lock_destroy(driver->pool_lock);
+    weivel_standard_lock_destroy(driver->lane_lock);
+    weivel_standard_memory_release(driver->lane_slots);
     weivel_standard_memory_release(driver);
 }
 
@@ -894,7 +1016,10 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_create(
     driver->lock = weivel_standard_lock_create();
     driver->drain_lock = weivel_standard_lock_create();
     driver->pool_lock = weivel_standard_lock_create();
-    if (driver->lock == NULL || driver->drain_lock == NULL || driver->pool_lock == NULL) {
+    driver->lane_lock = weivel_standard_lock_create();
+    driver->lane_slots = weivel_standard_memory_allocate_zeroed(LANE_SLOTS, sizeof *driver->lane_slots);
+    if (driver->lock == NULL || driver->drain_lock == NULL || driver->pool_lock == NULL || driver->lane_lock == NULL ||
+        driver->lane_slots == NULL) {
         free_driver(driver);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
@@ -903,9 +1028,10 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_create(
         free_driver(driver);
         return outcome;
     }
+    driver->lane = weivel_standard_thread_start(run_lane, driver, WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES);
     driver->drain = weivel_standard_thread_start(drain, driver, 0);
     driver->timer = weivel_standard_thread_start(tick, driver, 0);
-    if (driver->drain == NULL || driver->timer == NULL) {
+    if (driver->lane == NULL || driver->drain == NULL || driver->timer == NULL) {
         weivel_standard_wire_driver_destroy(driver);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
@@ -1071,11 +1197,29 @@ static void stop_pool(weivel_standard_wire_driver *driver) {
         driver->jobs = job->next;
         free_job(job);
     }
-    while (driver->deferred != NULL) {
-        driver_job *job = driver->deferred;
-        driver->deferred = job->next;
-        free_job(job);
+}
+
+/**
+ * Waits until every job handed to the pool has finished, so a release the ending of the connections submitted has
+ * queued its record before the drain stops.
+ */
+static void quiesce_pool(weivel_standard_wire_driver *driver) {
+    weivel_standard_lock_acquire(driver->pool_lock);
+    while (driver->jobs != NULL || driver->idle != driver->worker_count) {
+        weivel_standard_lock_wait(driver->pool_lock);
     }
+    weivel_standard_lock_release(driver->pool_lock);
+}
+
+static void stop_lane(weivel_standard_wire_driver *driver) {
+    if (driver->lane_lock == NULL) {
+        return;
+    }
+    weivel_standard_lock_acquire(driver->lane_lock);
+    driver->lane_stopping = 1;
+    weivel_standard_lock_wake_waiters(driver->lane_lock);
+    weivel_standard_lock_release(driver->lane_lock);
+    weivel_standard_thread_join(driver->lane);
 }
 
 void weivel_standard_wire_driver_destroy(weivel_standard_wire_driver *driver) {
@@ -1087,13 +1231,15 @@ void weivel_standard_wire_driver_destroy(weivel_standard_wire_driver *driver) {
     weivel_standard_lock_release(driver->lock);
     stop_listeners(driver);
     stop_connections(driver);
-    stop_pool(driver);
     weivel_standard_thread_join(driver->timer);
+    quiesce_pool(driver);
+    stop_pool(driver);
     weivel_standard_lock_acquire(driver->drain_lock);
     driver->drain_stopping = 1;
     weivel_standard_lock_wake_waiters(driver->drain_lock);
     weivel_standard_lock_release(driver->drain_lock);
     weivel_standard_thread_join(driver->drain);
+    stop_lane(driver);
     free_connections(driver);
     if (driver->engine != NULL) {
         driver->api->destroy(driver->engine);
