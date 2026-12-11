@@ -185,6 +185,9 @@ static int write_handle(wire_writer *writer, const wire_field *field, void *hand
     if (handles == NULL || handles->size < WIRE_HANDLES_FIRST_SHAPE || handles->identify == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "a handle crosses and no handles were given");
     }
+    if (writer->measuring) {
+        return count_nodes(writer, 1, path) && write_u64(writer, 1, path);
+    }
     status = handles->identify(handles->context, field->handle_type, handle, &id);
     if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
         return weivel_standard_wire_fail_memory(&writer->failure);

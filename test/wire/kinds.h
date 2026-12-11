@@ -94,6 +94,22 @@ typedef struct carries_description {
     void (*release_offer_list)(void *context, offer_list *answer);
 } carries_description;
 
+/** A subscription a provider answers for a listener it was handed, which it may call until the handle's release. */
+typedef struct subscription subscription;
+
+/** Takes a listener and answers a handle, so the listener is held until that handle is released. First shape ends at `release_subscription`. */
+typedef struct subscriptions {
+    uint32_t size;
+    void *context;
+    /**
+     * Subscribes `heard`.
+     *
+     * @param answered the consumer's empty handle, freed by `release_subscription`. Required.
+     */
+    weivel_status (*subscribe)(void *context, const listener *heard, subscription **answered);
+    void (*release_subscription)(void *context, subscription *answered);
+} subscriptions;
+
 /** A definition of nine operations, so what it offers spans two bytes. First shape ends at `ninth`. */
 typedef struct ninefold {
     uint32_t size;
@@ -114,5 +130,6 @@ WIRE_PROBE_API const weivel_standard_description *wire_answers_definition_descri
 WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_carries_description_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_ninefold_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_subscriptions_description(void);
 
 #endif
