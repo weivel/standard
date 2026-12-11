@@ -1,0 +1,105 @@
+#ifndef WEIVEL_STANDARD_WIRE_DRIVER_H
+#define WEIVEL_STANDARD_WIRE_DRIVER_H
+
+/**
+ * @file
+ * The standard's blocking driver of the wire engine (`weivel/wire_engine.h`) for a C host program, over the default
+ * transport (`weivel/wire_endpoint.h`), so a C program writes no wire code of its own. It runs, per connection, a
+ * reader that blocks in a read and feeds the engine and a writer an OUTGOING record wakes; per listen, an accepting
+ * thread; and one drain thread, one timer thread and the pool every call the engine makes runs on. The host hands
+ * it a callback table the drain thread calls for the only records a C host acts on: MIRROR, WITHDRAWN, PROVIDER_IDLE,
+ * ENDED and LOG. Every C provider is served by the engine and every C consumer calls the engine's stand-ins.
+ *
+ * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
+ * through the engine's table, which a callback may call. A callback never waits for another record, a call's answer
+ * or a plugin's outcome (the engine's rule for a record handler).
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "weivel/standard.h"
+#include "weivel/standard_api.h"
+#include "weivel/wire_engine.h"
+
+typedef struct weivel_standard_wire_driver weivel_standard_wire_driver;
+
+/** What the drain thread calls. A NULL function ignores its record. First shape ends at `log`. */
+typedef struct weivel_standard_wire_driver_callbacks {
+    uint32_t size;
+    void *context;
+    /** A list entry the import side stood a mirror for: register it, start activating it, report through `mirrored`. */
+    void (*mirror)(void *context, uint64_t connection, uint64_t mirror, uint32_t verdict, const char *capability,
+                   const char *import_name, const char *identity);
+    /** The export withdrew a mirror, or its connection ended: release the mirror plugin, then `forget`. */
+    void (*withdrawn)(void *context, uint64_t mirror);
+    /** A withdrawn provider is idle: deactivate its plugin. */
+    void (*provider_idle)(void *context, uint64_t provider);
+    /** A connection ended; the driver already closed its transport. */
+    void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
+    void (*log)(void *context, uint32_t level, const char *text);
+} weivel_standard_wire_driver_callbacks;
+
+/** What create takes. First shape ends at `callbacks`. */
+typedef struct weivel_standard_wire_driver_options {
+    uint32_t size;
+    /** Copied. */
+    const weivel_standard_wire_driver_callbacks *callbacks;
+    /** The engine's limits and bounds, NULL for every default; copied. */
+    const weivel_standard_wire_limits *limits;
+    const weivel_standard_wire_engine_bounds *bounds;
+    /** As the engine's option; 0 for 30000, UINT32_MAX for none. */
+    uint32_t withdrawal_milliseconds;
+    /** The pool's thread ceiling; 0 for 1024 in a 64-bit process and 256 in a 32-bit one. */
+    uint32_t thread_ceiling;
+} weivel_standard_wire_driver_options;
+
+/** The pool thread's stack: four times what the deepest part needs (spec 10.6). */
+#define WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES (1024u * 1024u)
+
+/**
+ * Makes a driver and its engine, the engine's seed from the system's secure source.
+ *
+ * @return DONE; MALFORMED for NULL or a size below the first shape; BROKEN when the system gave no random bytes or no
+ * thread; OUT_OF_MEMORY.
+ */
+WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_create(
+    const weivel_standard_wire_driver_options *options, weivel_standard_wire_driver **driver);
+
+/** The engine the driver drives, for its contracts, exports, providers, stand-ins and mirrors; NULL for NULL. */
+WEIVEL_STANDARD_API weivel_standard_wire_engine *weivel_standard_wire_driver_engine(weivel_standard_wire_driver *driver);
+
+/** The engine's calls, the table the driver uses. */
+WEIVEL_STANDARD_API const weivel_standard_wire_engine_functions *weivel_standard_wire_driver_api(void);
+
+/**
+ * Listens at `endpoint` and serves `export_id` on every connection accepted, each proving `secret`.
+ *
+ * @return DONE; the engine's MALFORMED for a NULL argument or a secret not 32 to 256 bytes; REFUSED with `refusal`
+ * filled when the transport refused the listen; OUT_OF_MEMORY.
+ */
+WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_listen(
+    weivel_standard_wire_driver *driver, uint64_t export_id, const char *endpoint, const uint8_t *secret,
+    size_t secret_length, weivel_standard_refusal *refusal);
+
+/**
+ * Connects to `endpoint` as an import proving `secret`; the handshake and the list follow on the driver's threads,
+ * and each entry listed reaches `mirror`.
+ *
+ * @return DONE with `*connection`; MALFORMED; REFUSED with `refusal` filled when the transport refused; OUT_OF_MEMORY.
+ */
+WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_connect(
+    weivel_standard_wire_driver *driver, const char *endpoint, const uint8_t *secret, size_t secret_length,
+    uint64_t *connection, weivel_standard_refusal *refusal);
+
+/** Ends a connection: its transport is closed and the engine ends it in spec 9.6's order. */
+WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(
+    weivel_standard_wire_driver *driver, uint64_t connection);
+
+/**
+ * Stops listening, ends every connection, waits for every thread and destroys the engine. Every provider must have
+ * been withdrawn and every mirror forgotten first; no call may be in flight. A no-op for NULL.
+ */
+WEIVEL_STANDARD_API void weivel_standard_wire_driver_destroy(weivel_standard_wire_driver *driver);
+
+#endif

@@ -744,6 +744,51 @@ weivel_standard_wire_outcome weivel_standard_wire_connect(const char *endpoint,
                                                  refusal);
 }
 
+weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *endpoint, uint32_t milliseconds,
+                                                                   weivel_standard_wire_connection **connection,
+                                                                   weivel_standard_refusal *refusal) {
+    wire_stream_error error = {NULL, 0};
+    wire_stream *stream = NULL;
+    weivel_standard_wire_outcome outcome;
+    if (refusal_is_unusable(refusal)) {
+        return WEIVEL_STANDARD_WIRE_MALFORMED;
+    }
+    if (endpoint == NULL || connection == NULL) {
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_MALFORMED, "the endpoint or the connection is NULL", 0);
+    }
+    *connection = NULL;
+    outcome = weivel_standard_wire_stream_connect(
+        endpoint, milliseconds == 0 ? WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE : milliseconds, &stream, &error);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        return refuse_stream(refusal, outcome == WIRE_STREAM_TIMED_OUT ? WEIVEL_STANDARD_WIRE_REFUSED : outcome,
+                             &error);
+    }
+    return make_connection(stream, SIDE_CONNECTED, connection);
+}
+
+void weivel_standard_wire_proven(weivel_standard_wire_connection *connection) {
+    if (connection != NULL && connection->awaiting_handshake) {
+        end_awaiting(connection);
+    }
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_receive(weivel_standard_wire_connection *connection, void *bytes,
+                                                          size_t length) {
+    size_t received = 0;
+    if (connection == NULL || (bytes == NULL && length > 0)) {
+        return WEIVEL_STANDARD_WIRE_MALFORMED;
+    }
+    return weivel_standard_wire_stream_receive(connection->stream, bytes, length, &received, WIRE_STREAM_FOREVER);
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_send(weivel_standard_wire_connection *connection,
+                                                       const void *bytes, size_t length) {
+    if (connection == NULL || (bytes == NULL && length > 0)) {
+        return WEIVEL_STANDARD_WIRE_MALFORMED;
+    }
+    return write_whole(connection, bytes, length);
+}
+
 void weivel_standard_wire_connection_retain(weivel_standard_wire_connection *connection) {
     if (connection != NULL) {
         weivel_standard_lock_acquire(connection->reference_lock);

@@ -59,6 +59,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_fingerprint.c
     src/wire_offered.c
     src/wire_reader.c
+    src/wire_driver.c
     src/wire_endpoint.c
     src/wire_engine.c
     src/wire_engine_api.c
@@ -77,9 +78,10 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_frame.c
     src/wire_walk.c)
 if(WIN32)
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c src/wire_stream_windows.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_windows.c src/lock_windows.c src/thread_windows.c
+        src/wire_stream_windows.c)
 else()
-    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c src/wire_stream_posix.c)
+    list(APPEND WEIVEL_STANDARD_SOURCES src/files_posix.c src/lock_posix.c src/thread_posix.c src/wire_stream_posix.c)
 endif()
 
 function(standard_target target)
