@@ -1221,7 +1221,8 @@ static void a_handle_is_named_once_however_the_part_is_walked(void) {
     weivel_standard_wire_buffer buffer = empty_buffer();
     weivel_standard_wire_handles handles;
     int subscribed = 1;
-    void *answered = &subscribed;
+    void *handle = &subscribed;
+    void **answered = &handle;
     void *arguments[2] = {NULL, &answered};
     memset(&handles, 0, sizeof handles);
     handles.size = (uint32_t)sizeof handles;
