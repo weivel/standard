@@ -60,6 +60,20 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_offered.c
     src/wire_reader.c
     src/wire_endpoint.c
+    src/wire_engine.c
+    src/wire_engine_api.c
+    src/wire_engine_calls.c
+    src/wire_engine_connection.c
+    src/wire_engine_copy.c
+    src/wire_engine_export.c
+    src/wire_engine_import.c
+    src/wire_engine_records.c
+    src/wire_engine_serve.c
+    src/wire_engine_shape.c
+    src/wire_engine_staged.c
+    src/wire_engine_stand_in.c
+    src/wire_engine_tables.c
+    src/wire_engine_write.c
     src/wire_frame.c
     src/wire_walk.c)
 if(WIN32)

@@ -1,0 +1,673 @@
+#include "check.h"
+#include "test_threads.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "lock.h"
+#include "weivel/wire_engine.h"
+#include "wire/engine_pair.h"
+#include "wire/kinds.h"
+#include "wire/probe.h"
+
+/* The probe's provider, in the exporting program. */
+
+typedef struct probe_cursor {
+    double position;
+} probe_cursor;
+
+static weivel_standard_lock *counter_lock;
+static int live_cursors;
+
+/** Adds to a counter the providers move on pool threads while the test reads it on its own. */
+static void count_by(int *counter, int change) {
+    weivel_standard_lock_acquire(counter_lock);
+    *counter += change;
+    weivel_standard_lock_release(counter_lock);
+}
+
+static int counted(int *counter) {
+    int value;
+    weivel_standard_lock_acquire(counter_lock);
+    value = *counter;
+    weivel_standard_lock_release(counter_lock);
+    return value;
+}
+
+static weivel_status probe_scalars(void *context, uint32_t flags, uint64_t big, int64_t delta, double ratio,
+                                   size_t amount, uint32_t *inverted, uint64_t *doubled, int64_t *negated,
+                                   double *half, size_t *grown) {
+    (void)context;
+    *inverted = ~flags;
+    *doubled = big * 2;
+    *negated = -delta;
+    *half = ratio / 2;
+    *grown = amount + 1;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status probe_find(void *context, const char *key, const char *const *keys, size_t key_count,
+                                const uint8_t *bytes, size_t length, const char **found,
+                                weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)bytes;
+    (void)length;
+    if (strcmp(key, "missing") == 0) {
+        if (refusal != NULL) {
+            refusal->detail = "no such key";
+            refusal->fix = "ask for another";
+        }
+        return WEIVEL_STATUS_REFUSED;
+    }
+    *found = key_count > 1 ? keys[1] : "none";
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status probe_open(void *context, const char *label, probe_cursor **cursor,
+                                weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)label;
+    (void)refusal;
+    *cursor = calloc(1, sizeof **cursor);
+    count_by(&live_cursors, 1);
+    return *cursor == NULL ? WEIVEL_STATUS_OUT_OF_MEMORY : WEIVEL_STATUS_OK;
+}
+
+static weivel_status probe_step(void *context, probe_cursor *cursor, const probe_point *points, size_t point_count,
+                                double *position) {
+    size_t at;
+    (void)context;
+    for (at = 0; at < point_count; at++) {
+        cursor->position += points[at].y;
+    }
+    *position = cursor->position;
+    return WEIVEL_STATUS_OK;
+}
+
+static void probe_release_cursor(void *context, probe_cursor *cursor) {
+    (void)context;
+    free(cursor);
+    count_by(&live_cursors, -1);
+}
+
+static void probe_release_nothing(void *context, void *answer) {
+    (void)context;
+    (void)answer;
+}
+
+static probe probe_provider(void) {
+    probe made;
+    memset(&made, 0, sizeof made);
+    made.size = (uint32_t)sizeof made;
+    made.find = probe_find;
+    made.scalars = probe_scalars;
+    made.open = probe_open;
+    made.step = probe_step;
+    made.release_reflection = (void (*)(void *, probe_reflection *))probe_release_nothing;
+    made.release_tree = (void (*)(void *, weivel_standard_value_tree *))probe_release_nothing;
+    made.release_outline = (void (*)(void *, probe_outline *))probe_release_nothing;
+    made.release_cursor = probe_release_cursor;
+    made.release_refusal = (void (*)(void *, weivel_standard_service_refusal *))probe_release_nothing;
+    return made;
+}
+
+/* The listener-taking provider, in the exporting program. */
+
+static const listener *subscribed;
+static uint64_t heard_back_in_subscribe;
+static guarded_flag visited;
+
+static weivel_status takes_subscribe(void *context, uint64_t topic, const listener *heard) {
+    (void)context;
+    subscribed = heard;
+    heard_back_in_subscribe = heard->hear(heard->context, topic) == WEIVEL_STATUS_OK ? topic : 0;
+    return WEIVEL_STATUS_OK;
+}
+
+static const listener *visitor_kept;
+
+static weivel_status takes_visit(void *context, uint64_t values, const listener *visitor) {
+    uint64_t at;
+    (void)context;
+    visitor_kept = visitor;
+    for (at = 0; at < values; at++) {
+        if (visitor->hear(visitor->context, at) != WEIVEL_STATUS_OK) {
+            return WEIVEL_STATUS_REFUSED;
+        }
+    }
+    flag_set(&visited);
+    return WEIVEL_STATUS_OK;
+}
+
+/* The importing program's listener. */
+
+typedef struct heard_values {
+    uint64_t total;
+    uint32_t calls;
+} heard_values;
+
+static heard_values heard_by_importer;
+
+static weivel_status listener_hear(void *context, uint64_t value) {
+    heard_values *values = context;
+    values->total += value;
+    values->calls++;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status listener_wake(void *context) {
+    (void)context;
+    return WEIVEL_STATUS_OK;
+}
+
+/* The exporting program's own listener, answered across and handed back. */
+
+static uint64_t exported_heard;
+static int loans_released;
+
+static weivel_status exported_hear(void *context, uint64_t value) {
+    (void)context;
+    exported_heard += value;
+    return WEIVEL_STATUS_OK;
+}
+
+static const listener EXPORTED_LISTENER = {(uint32_t)sizeof(listener), NULL, exported_hear, listener_wake};
+
+static weivel_status answers_lend(void *context, const listener **lent) {
+    (void)context;
+    *lent = &EXPORTED_LISTENER;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status carries_borrow(void *context, uint64_t amount, loan *answer) {
+    (void)context;
+    answer->lent = &EXPORTED_LISTENER;
+    answer->amount = amount;
+    return WEIVEL_STATUS_OK;
+}
+
+static void carries_release_loan(void *context, loan *answer) {
+    (void)context;
+    (void)answer;
+    count_by(&loans_released, 1);
+}
+
+/* A provider that waits inside a call until the test lets it go. */
+
+static guarded_flag blocked_entered;
+static guarded_flag blocked_released;
+
+static weivel_status blocking_subscribe(void *context, uint64_t topic, const listener *heard) {
+    (void)context;
+    (void)topic;
+    (void)heard;
+    flag_set(&blocked_entered);
+    wait_for(&blocked_released);
+    return WEIVEL_STATUS_OK;
+}
+
+typedef struct subscribing {
+    const takes_definition *mirror;
+    const listener *heard;
+    weivel_status status;
+} subscribing;
+
+static void subscribe_on_thread(void *argument) {
+    subscribing *call = argument;
+    call->status = call->mirror->subscribe(call->mirror->context, 1, call->heard);
+}
+
+/* Setting a pair up. */
+
+/** What a pair's exporter provides. */
+typedef struct provided {
+    const char *capability;
+    const weivel_standard_description *description;
+    const void *definition;
+    uint64_t id;
+} provided;
+
+static int stand_providers(pair *made, provided *providers, size_t count) {
+    const char *capabilities[4];
+    weivel_standard_host_export planned;
+    size_t at;
+    made->importer.forgets = 1;
+    for (at = 0; at < count; at++) {
+        capabilities[at] = providers[at].capability;
+        CHECK(made->exporter.api->contract(made->exporter.engine, providers[at].capability,
+                                           providers[at].description, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(made->importer.api->contract(made->importer.engine, providers[at].capability,
+                                           providers[at].description, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capabilities;
+    planned.capability_count = count;
+    CHECK(made->exporter.api->export_capabilities(made->exporter.engine, &planned, &made->exporter.export_id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    for (at = 0; at < count; at++) {
+        weivel_standard_wire_engine_provider provider;
+        memset(&provider, 0, sizeof provider);
+        provider.size = (uint32_t)sizeof provider;
+        provider.capability = providers[at].capability;
+        provider.import_name = "fixture";
+        provider.identity = "fixture.identity";
+        provider.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+        provider.definition = providers[at].definition;
+        CHECK(made->exporter.api->provide(made->exporter.engine, made->exporter.export_id, &provider,
+                                          &providers[at].id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    return pair_open(made, PAIR_SECRET, PAIR_SECRET);
+}
+
+static int stand_pair(pair *made, const char *capability, const weivel_standard_description *description,
+                      const void *definition, uint64_t *provider_id) {
+    provided one;
+    one.capability = capability;
+    one.description = description;
+    one.definition = definition;
+    one.id = 0;
+    if (!pair_make(made, NULL) || !stand_providers(made, &one, 1)) {
+        return 0;
+    }
+    *provider_id = one.id;
+    return 1;
+}
+
+/** The stand-in for the mirror of `capability`, once the importer stood it. */
+static const void *mirror_named(pair *made, const char *capability, uint32_t expected) {
+    const void *definition = NULL;
+    uint64_t mirror;
+    if (!pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, expected)) {
+        return NULL;
+    }
+    mirror = pair_mirror_named(&made->importer, capability);
+    if (mirror == 0) {
+        return NULL;
+    }
+    made->importer.api->stand_in(made->importer.engine, mirror, &definition);
+    return definition;
+}
+
+static const void *mirror_definition(pair *made) {
+    const void *definition = NULL;
+    if (!pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1)) {
+        return NULL;
+    }
+    made->importer.api->stand_in(made->importer.engine, made->importer.mirrors[0], &definition);
+    return definition;
+}
+
+/* Tests. */
+
+static void check_scalars_texts_and_handles_cross(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    const probe *mirror;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    const char *keys[2] = {"first", "second"};
+    const char *found = NULL;
+    weivel_standard_service_refusal refusal;
+    probe_cursor *cursor = NULL;
+    probe_point points[2] = {{"a", 1, 0.25}, {"b", 2, 0.5}};
+    double position = 0;
+    CHECK(stand_pair(&made, "probe", wire_probe_description(), &provider, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(made.importer.api->is_stand_in(made.importer.engine, mirror) == 1);
+        CHECK(mirror->scalars(mirror->context, 0x0F, 21, -5, 3.5, 9, &inverted, &doubled, &negated, &half, &grown) ==
+              WEIVEL_STATUS_OK);
+        CHECK(inverted == ~0x0Fu && doubled == 42 && negated == 5 && half == 1.75 && grown == 10);
+        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
+        CHECK(found != NULL && strcmp(found, "second") == 0);
+        memset(&refusal, 0, sizeof refusal);
+        refusal.size = (uint32_t)sizeof refusal;
+        CHECK(mirror->find(mirror->context, "missing", keys, 2, NULL, 0, &found, &refusal) == WEIVEL_STATUS_REFUSED);
+        CHECK(refusal.detail != NULL && strcmp(refusal.detail, "no such key") == 0);
+        mirror->release_refusal(mirror->context, &refusal);
+        CHECK(mirror->open(mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        CHECK(mirror->step(mirror->context, cursor, points, 2, &position) == WEIVEL_STATUS_OK && position == 0.75);
+        CHECK(mirror->step(mirror->context, cursor, points, 1, &position) == WEIVEL_STATUS_OK && position == 1.0);
+        CHECK(counted(&live_cursors) == 1);
+        mirror->release_cursor(mirror->context, cursor);
+        {
+            unsigned waited;
+            for (waited = 0; waited < 5000 && counted(&live_cursors) != 0; waited++) {
+                sleep_milliseconds(1);
+            }
+        }
+        CHECK(counted(&live_cursors) == 0);
+    }
+    pair_free(&made);
+}
+
+static void check_a_listener_is_called_back_across(void) {
+    pair made;
+    takes_definition provider;
+    listener local;
+    listener visiting;
+    uint64_t provider_id = 0;
+    const takes_definition *mirror;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = takes_subscribe;
+    provider.visit = takes_visit;
+    memset(&local, 0, sizeof local);
+    local.size = (uint32_t)sizeof local;
+    local.context = &heard_by_importer;
+    local.hear = listener_hear;
+    local.wake = listener_wake;
+    visiting = local;
+    memset(&heard_by_importer, 0, sizeof heard_by_importer);
+    flag_initialise(&visited);
+    CHECK(stand_pair(&made, "takes", wire_takes_definition_description(), &provider, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->subscribe(mirror->context, 7, &local) == WEIVEL_STATUS_OK);
+        CHECK(heard_back_in_subscribe == 7 && heard_by_importer.total == 7 && heard_by_importer.calls == 1);
+        CHECK(made.exporter.api->is_stand_in(made.exporter.engine, subscribed) == 1);
+        CHECK(subscribed->hear(subscribed->context, 100) == WEIVEL_STATUS_OK);
+        CHECK(heard_by_importer.total == 107 && heard_by_importer.calls == 2);
+        CHECK(mirror->visit(mirror->context, 4, &visiting) == WEIVEL_STATUS_OK);
+        CHECK(flag_read(&visited));
+        CHECK(heard_by_importer.total == 113 && heard_by_importer.calls == 6);
+        CHECK(visitor_kept != NULL && visitor_kept->hear(visitor_kept->context, 1) == WEIVEL_STATUS_REFUSED);
+        CHECK(heard_by_importer.calls == 6);
+    }
+    pair_end(&made);
+    CHECK(subscribed->hear(subscribed->context, 1) == WEIVEL_STATUS_REFUSED);
+    pair_free(&made);
+    flag_destroy(&visited);
+}
+
+static void check_a_withdrawn_provider_goes_idle_once_released(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    const probe *mirror;
+    probe_cursor *cursor = NULL;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    CHECK(stand_pair(&made, "probe", wire_probe_description(), &provider, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        CHECK(mirror->open(mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK);
+        CHECK(made.exporter.api->withdraw(made.exporter.engine, provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, 1));
+        CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, 1));
+        CHECK(made.exporter.idle_provider == provider_id);
+        CHECK(counted(&live_cursors) == 0);
+        CHECK(mirror->scalars(mirror->context, 1, 1, 1, 1, 1, &inverted, &doubled, &negated, &half, &grown) ==
+              WEIVEL_STATUS_REFUSED);
+    }
+    pair_free(&made);
+}
+
+static void check_a_wrong_secret_is_refused(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    uint8_t other[32];
+    memset(other, 9, sizeof other);
+    if (!pair_make(&made, NULL)) {
+        CHECK(0);
+        return;
+    }
+    {
+        const char *capabilities[1] = {"probe"};
+        weivel_standard_host_export planned;
+        weivel_standard_wire_engine_provider described;
+        memset(&planned, 0, sizeof planned);
+        planned.capabilities = capabilities;
+        planned.capability_count = 1;
+        made.exporter.api->contract(made.exporter.engine, "probe", wire_probe_description(), NULL);
+        made.exporter.api->export_capabilities(made.exporter.engine, &planned, &made.exporter.export_id);
+        memset(&described, 0, sizeof described);
+        described.size = (uint32_t)sizeof described;
+        described.capability = "probe";
+        described.import_name = "fixture";
+        described.identity = "fixture.identity";
+        described.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+        described.definition = &provider;
+        made.exporter.api->provide(made.exporter.engine, made.exporter.export_id, &described, &provider_id);
+    }
+    CHECK(pair_open(&made, PAIR_SECRET, other));
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
+    CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
+    CHECK(made.importer.ended_why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE);
+    pair_free(&made);
+}
+
+static size_t sink(void *context, const uint8_t *bytes, size_t length) {
+    (void)context;
+    (void)bytes;
+    return length;
+}
+
+static weivel_standard_wire_engine_outcome open_with_nonce(pair *made, const uint8_t *nonce) {
+    weivel_standard_wire_engine_opening opening;
+    uint64_t connection = 0;
+    memset(&opening, 0, sizeof opening);
+    opening.size = (uint32_t)sizeof opening;
+    opening.role = WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED;
+    opening.secret = PAIR_SECRET;
+    opening.secret_length = 32;
+    opening.nonce = nonce;
+    opening.try_write = sink;
+    return made->exporter.api->open(made->exporter.engine, &opening, &connection);
+}
+
+static void check_nonces_are_refused_when_zero_or_repeated(void) {
+    pair made;
+    uint8_t zero[32];
+    uint8_t nonce[32];
+    if (!pair_make(&made, NULL)) {
+        CHECK(0);
+        return;
+    }
+    memset(zero, 0, sizeof zero);
+    memset(nonce, 0x5A, sizeof nonce);
+    CHECK(open_with_nonce(&made, zero) == WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+    CHECK(open_with_nonce(&made, nonce) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(open_with_nonce(&made, nonce) == WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+    made.exporter.api->end(made.exporter.engine, 0, 0, NULL);
+    {
+        uint64_t connection;
+        for (connection = 1; connection < 64; connection++) {
+            made.exporter.api->end(made.exporter.engine, connection, 0, NULL);
+        }
+    }
+    pair_free(&made);
+    CHECK(weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION + 1) == NULL);
+}
+
+static listener local_listener(void) {
+    listener local;
+    memset(&local, 0, sizeof local);
+    local.size = (uint32_t)sizeof local;
+    local.context = &heard_by_importer;
+    local.hear = listener_hear;
+    local.wake = listener_wake;
+    return local;
+}
+
+static void check_an_answered_definition_is_called_and_handed_back(void) {
+    pair made;
+    takes_definition takes;
+    answers_definition answers;
+    provided providers[2];
+    const takes_definition *taking;
+    const answers_definition *answering;
+    const listener *lent = NULL;
+    memset(&takes, 0, sizeof takes);
+    takes.size = (uint32_t)sizeof takes;
+    takes.subscribe = takes_subscribe;
+    takes.visit = takes_visit;
+    memset(&answers, 0, sizeof answers);
+    answers.size = (uint32_t)sizeof answers;
+    answers.lend = answers_lend;
+    providers[0].capability = "takes";
+    providers[0].description = wire_takes_definition_description();
+    providers[0].definition = &takes;
+    providers[1].capability = "answers";
+    providers[1].description = wire_answers_definition_description();
+    providers[1].definition = &answers;
+    exported_heard = 0;
+    subscribed = NULL;
+    CHECK(pair_make(&made, NULL) && stand_providers(&made, providers, 2));
+    taking = mirror_named(&made, "takes", 2);
+    answering = mirror_named(&made, "answers", 2);
+    CHECK(taking != NULL && answering != NULL);
+    if (taking != NULL && answering != NULL) {
+        CHECK(answering->lend(answering->context, &lent) == WEIVEL_STATUS_OK && lent != NULL);
+        CHECK(lent != &EXPORTED_LISTENER && made.importer.api->is_stand_in(made.importer.engine, lent) == 1);
+        CHECK(lent->hear(lent->context, 5) == WEIVEL_STATUS_OK && exported_heard == 5);
+        CHECK(taking->subscribe(taking->context, 2, lent) == WEIVEL_STATUS_OK);
+        CHECK(subscribed == &EXPORTED_LISTENER);
+        CHECK(exported_heard == 7);
+    }
+    pair_free(&made);
+}
+
+static void check_a_held_answer_releases_its_definition_across(void) {
+    pair made;
+    carries_definition carries;
+    const carries_definition *mirror;
+    uint64_t provider_id = 0;
+    loan answer;
+    memset(&carries, 0, sizeof carries);
+    carries.size = (uint32_t)sizeof carries;
+    carries.borrow = carries_borrow;
+    carries.release_loan = carries_release_loan;
+    exported_heard = 0;
+    count_by(&loans_released, -counted(&loans_released));
+    CHECK(stand_pair(&made, "carries", wire_carries_definition_description(), &carries, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        unsigned waited;
+        const listener *lent;
+        memset(&answer, 0, sizeof answer);
+        answer.size = (uint32_t)sizeof answer;
+        CHECK(mirror->borrow(mirror->context, 9, &answer) == WEIVEL_STATUS_OK);
+        CHECK(answer.amount == 9 && answer.lent != NULL);
+        lent = answer.lent;
+        CHECK(lent->hear(lent->context, 3) == WEIVEL_STATUS_OK && exported_heard == 3);
+        CHECK(counted(&loans_released) == 0);
+        mirror->release_loan(mirror->context, &answer);
+        for (waited = 0; waited < 5000 && counted(&loans_released) == 0; waited++) {
+            sleep_milliseconds(1);
+        }
+        CHECK(counted(&loans_released) == 1);
+        CHECK(lent->hear(lent->context, 3) == WEIVEL_STATUS_REFUSED && exported_heard == 3);
+    }
+    pair_free(&made);
+}
+
+static void check_a_drop_fails_the_call_waiting_on_it(void) {
+    pair made;
+    takes_definition takes;
+    listener local = local_listener();
+    uint64_t provider_id = 0;
+    started_thread caller;
+    subscribing call;
+    memset(&takes, 0, sizeof takes);
+    takes.size = (uint32_t)sizeof takes;
+    takes.subscribe = blocking_subscribe;
+    takes.visit = takes_visit;
+    flag_initialise(&blocked_entered);
+    flag_initialise(&blocked_released);
+    CHECK(stand_pair(&made, "takes", wire_takes_definition_description(), &takes, &provider_id));
+    call.mirror = mirror_definition(&made);
+    call.heard = &local;
+    call.status = WEIVEL_STATUS_OK;
+    CHECK(call.mirror != NULL);
+    if (call.mirror != NULL && thread_start(&caller, subscribe_on_thread, &call)) {
+        CHECK(wait_for(&blocked_entered));
+        pair_cut(&made);
+        CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
+        thread_join(&caller);
+        CHECK(call.status == WEIVEL_STATUS_REFUSED);
+        CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 0);
+        flag_set(&blocked_released);
+        CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
+    }
+    flag_set(&blocked_released);
+    pair_free(&made);
+    flag_destroy(&blocked_entered);
+    flag_destroy(&blocked_released);
+}
+
+static void check_a_call_past_the_served_cap_is_refused(void) {
+    pair made;
+    weivel_standard_wire_engine_bounds narrow;
+    takes_definition takes;
+    provided one;
+    listener local = local_listener();
+    started_thread caller;
+    subscribing first;
+    subscribing second;
+    memset(&narrow, 0, sizeof narrow);
+    narrow.size = (uint32_t)sizeof narrow;
+    narrow.blocking_per_connection = 1;
+    memset(&takes, 0, sizeof takes);
+    takes.size = (uint32_t)sizeof takes;
+    takes.subscribe = blocking_subscribe;
+    takes.visit = takes_visit;
+    flag_initialise(&blocked_entered);
+    flag_initialise(&blocked_released);
+    one.capability = "takes";
+    one.description = wire_takes_definition_description();
+    one.definition = &takes;
+    CHECK(pair_make_bounded(&made, &narrow, NULL) && stand_providers(&made, &one, 1));
+    first.mirror = mirror_definition(&made);
+    first.heard = &local;
+    second = first;
+    if (first.mirror != NULL && thread_start(&caller, subscribe_on_thread, &first)) {
+        CHECK(wait_for(&blocked_entered));
+        subscribe_on_thread(&second);
+        CHECK(second.status == WEIVEL_STATUS_REFUSED);
+        flag_set(&blocked_released);
+        thread_join(&caller);
+        CHECK(first.status == WEIVEL_STATUS_OK);
+    }
+    flag_set(&blocked_released);
+    pair_free(&made);
+    flag_destroy(&blocked_entered);
+    flag_destroy(&blocked_released);
+}
+
+/** Runs one test, naming it first, so a test that hangs is named by the last line printed. */
+#define RUN(test)                \
+    do {                         \
+        printf("%s\n", #test);   \
+        fflush(stdout);          \
+        test();                  \
+    } while (0)
+
+int main(void) {
+    counter_lock = weivel_standard_lock_create();
+    RUN(check_scalars_texts_and_handles_cross);
+    RUN(check_a_listener_is_called_back_across);
+    RUN(check_a_withdrawn_provider_goes_idle_once_released);
+    RUN(check_a_wrong_secret_is_refused);
+    RUN(check_nonces_are_refused_when_zero_or_repeated);
+    RUN(check_an_answered_definition_is_called_and_handed_back);
+    RUN(check_a_held_answer_releases_its_definition_across);
+    RUN(check_a_drop_fails_the_call_waiting_on_it);
+    RUN(check_a_call_past_the_served_cap_is_refused);
+    weivel_standard_lock_destroy(counter_lock);
+    return check_summary("wire_engine_test");
+}
