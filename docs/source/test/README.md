@@ -63,8 +63,9 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [wire_engine_test.c](../../../test/wire_engine_test.c) - the engine: calls, callbacks, releases, withdrawals, bounds, backpressure, the end of a connection, and lists and updates refused whole
 - [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close
 - [wire_kinds_test.c](../../../test/wire_kinds_test.c) - definitions handed in, answered, handed back and described beside a description laid out here, held answers, the description limits, and mutated bytes
+- [wire_lane_test.c](../../../test/wire_lane_test.c) - the driver's release lane fed records directly: a LET_GO, PROVIDER_IDLE and ENDED waiting only for earlier releases and tied LET_GOs, one provider's releases side by side, thousands of held items drained in bounded time, and signals delivered while the lane holds work or finds no memory
 - [wire_lock_test.c](../../../test/wire_lock_test.c) - Linux only: the endpoint lock counts only on the file at its path, and the lock file is unlinked while its lock is held
 - [wire_memory_test.c](../../../test/wire_memory_test.c) - the codec, a described definition crossing included, with each allocation failing in turn
 - [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
-- [wire_staged_test.c](../../../test/wire_staged_test.c) - the staged form's bytes, HOST and HOST_NATIVE providers over an engine pair, a binding's own calls, and a version 2 binding handed no staged record
+- [wire_staged_test.c](../../../test/wire_staged_test.c) - the staged form's bytes, HOST and HOST_NATIVE providers over an engine pair, a binding's own calls, a release naming its capability and connection, and a binding older than the release record refused
 <!-- end generated -->
