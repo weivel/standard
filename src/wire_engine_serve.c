@@ -1219,6 +1219,7 @@ static void record_host_release(engine_run *run, size_t release, void *released)
     }
     engine_record_begin(&record, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE);
     engine_put_u64(&record, run->provider->token);
+    engine_put_u32(&record, run->provider->capability_index);
     engine_put_u32(&record, (uint32_t)release);
     engine_put_u64(&record, token);
     engine_record_finish(engine, &record, run->connection);

@@ -7,20 +7,26 @@
  * transport (`weivel/wire_endpoint.h`), so a C program writes no wire code of its own. It runs, per connection, a
  * reader that blocks in a read and feeds the engine and a writer an OUTGOING record wakes; per listen, an accepting
  * thread; one drain thread, one timer thread, one release thread and the pool every call the engine makes runs on.
- * The host hands it a callback table: the drain thread calls it for MIRROR, LISTED, WITHDRAWN, LOG and CONNECTED; the
- * release thread, one at a time in the order the engine queued them, for RELEASE, LET_GO, PROVIDER_IDLE and ENDED, so
- * a drop never overtakes its release and a plugin is deactivated, or a connection reported ended, only after the
- * releases queued before; and a pool thread of its own for each SERVE. SERVE, RELEASE and LET_GO are the records of a
- * provider the host serves HOST or HOST_NATIVE (`weivel_standard_wire_engine_serving`); a C provider served by the
- * engine never reaches the host.
+ * The host hands it a callback table, each callback's thread named on it: the drain thread calls MIRROR, LISTED,
+ * WITHDRAWN, LOG and CONNECTED's; a pool thread SERVE's and RELEASE's; and the release thread LET_GO, PROVIDER_IDLE
+ * and ENDED's. SERVE, RELEASE and LET_GO are the records of a provider the host serves HOST or HOST_NATIVE
+ * (`weivel_standard_wire_engine_serving`); a C provider served by the engine never reaches the host.
+ *
+ * Order. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED in the order the engine queued them and
+ * never blocks: it hands each RELEASE to the pool and holds back each later record of the same provider (the
+ * RELEASE's token) until that provider's releases queued before it returned: a LET_GO behind the release of what it
+ * drops, a PROVIDER_IDLE behind its provider's, and an ENDED behind every release queued before it, since a RELEASE
+ * names no connection. So a drop never comes before or during its release, and a plugin is deactivated, or a
+ * connection reported ended, only after the releases queued before; the records of other providers keep flowing, and
+ * a provider's releases may run alongside each other.
  *
  * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
  * through the engine's table, which a callback may call. A drain-thread or release-thread callback never blocks: it
  * never waits for another record, a call's answer or a plugin's outcome (the engine's rule for a record handler). The
  * release thread is marked as the engine's (`mark_thread`), so a handle it releases through a stand-in is released
  * without waiting for the peer, and a stand-in call it makes anyway is a marked thread's wait (spec 10.7). A `serve`
- * may block, since each has a thread of its own and holds no record behind it, but one blocked on something only a
- * later SERVE can provide waits on the pool's ceiling.
+ * or `release` may block (spec 9.5), since each has a thread of its own and holds no record of another provider behind
+ * it, but one blocked on something only a later SERVE can provide waits on the pool's ceiling.
  */
 
 #include <stddef.h>
@@ -43,28 +49,38 @@ typedef struct weivel_standard_wire_driver_callbacks {
     uint32_t size;
     void *context;
     /**
-     * A provider another program lists, with every capability of it whose contract this side holds alike: register
-     * one mirror plugin providing them all, start activating it, and report through `mirrored`. A refused mirror is
-     * forgotten by that report.
+     * On the drain thread: a provider another program lists, with every capability of it whose contract this side
+     * holds alike: register one mirror plugin providing them all, start activating it, and report through `mirrored`.
+     * A refused mirror is forgotten by that report.
      */
     void (*mirror)(void *context, uint64_t connection, uint64_t mirror, const char *import_name, const char *identity,
                    size_t count, const weivel_standard_wire_driver_capability *capabilities);
-    /** The export withdrew a mirror, or its connection ended: release the mirror plugin, then `forget`. */
+    /**
+     * On the drain thread: the export withdrew a mirror, or its connection ended: release the mirror plugin, then
+     * `forget`.
+     */
     void (*withdrawn)(void *context, uint64_t mirror);
     /**
-     * A withdrawn provider is idle and every release queued before this has run: deactivate its plugin, on the release
-     * thread, without blocking.
+     * On the release thread, without blocking: a withdrawn provider is idle and every release of it queued before this
+     * has returned: deactivate its plugin.
      */
     void (*provider_idle)(void *context, uint64_t provider);
     /**
-     * A connection ended, after the releases queued before it; the driver already closed its transport. On the release
-     * thread, without blocking.
+     * On the release thread, without blocking: a connection ended, after every release queued before it returned; the
+     * driver already closed its transport.
      */
     void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
+    /** On the drain thread, or on any thread of the driver's for what the driver itself warns of. */
     void (*log)(void *context, uint32_t level, const char *text);
-    /** An import's list was read whole, after the `mirror` call of each of its `providers`; 0 for an empty list. */
+    /**
+     * On the drain thread: an import's list was read whole, after the `mirror` call of each of its `providers`; 0 for
+     * an empty list.
+     */
     void (*listed)(void *context, uint64_t connection, uint32_t providers);
-    /** A connection passed its handshake: an accepted one with the export it serves, an import with 0. */
+    /**
+     * On the drain thread: a connection passed its handshake: an accepted one with the export it serves, an import
+     * with 0.
+     */
     void (*connected)(void *context, uint64_t connection, uint64_t export_id);
     /**
      * A call into a HOST or HOST_NATIVE provider, on a pool thread of its own: make it, then answer `call` once with
@@ -79,16 +95,19 @@ typedef struct weivel_standard_wire_driver_callbacks {
     void (*serve)(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
                   uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length);
     /**
-     * Run the release `operation` of the provider `token` on what it answered, `released` (HOST's adopted handle's
-     * token, HOST_NATIVE's answer pointer), on the release thread, without blocking. A release once drained is never
-     * dropped. A call made from a release-thread callback into this program's own HOST provider is refused as a
-     * marked thread's wait (spec 10.7), and a release on that thread does not wait for calls still running into
-     * ENGINE-served definitions lent with the handle.
+     * On a pool thread, which it may block (spec 9.5): run the release `operation` of the capability at `capability`
+     * in the provider `token`'s list on what it answered, `released` (HOST's adopted handle's token, HOST_NATIVE's
+     * answer pointer). Past the pool's ceiling it runs on the next pool thread that comes free; a release once drained
+     * is never dropped. Releases of one provider may run at the same time, and while one runs, that provider's later
+     * LET_GO, PROVIDER_IDLE and every later ENDED wait for it.
      */
-    void (*release)(void *context, uint64_t token, uint32_t operation, uint64_t released);
+    void (*release)(void *context, uint64_t token, uint32_t capability, uint32_t operation, uint64_t released);
     /**
-     * Drop the object adopted as `token` when `reference` and `generation` are still its own, on the release thread,
-     * after every release queued before it has returned, without blocking.
+     * On the release thread, without blocking: drop the object adopted as `token` when `reference` and `generation`
+     * are still its own, once every release of it queued before this returned. A call made from it into this
+     * program's own HOST provider is refused as a marked thread's wait (spec 10.7), and a release on that thread does
+     * not wait for calls still running into ENGINE-served definitions lent with the handle; the same holds for
+     * `provider_idle` and `ended`.
      */
     void (*let_go)(void *context, uint64_t token, uint64_t reference, uint64_t generation);
 } weivel_standard_wire_driver_callbacks;

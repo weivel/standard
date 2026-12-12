@@ -46,10 +46,11 @@
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
  * field, record kind, staged kind or outcome appended, and with each record that changes shape. Version 5 put the
- * capability a call is for into the SERVE record; while the engine is pre-release a reshape serves only the version it
- * lands in (spec 10.10), so no binding below version 5 is served.
+ * capability a call is for into the SERVE record, and version 6 the capability a release is for into the RELEASE
+ * record; while the engine is pre-release a reshape serves only the version it lands in (spec 10.10), so no binding
+ * below version 6 is served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 5u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 6u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -279,8 +280,10 @@ typedef enum weivel_standard_wire_engine_record_kind {
      */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
     /**
-     * `u64` token, `u32` operation, `u64` token released: run the provider's release `operation` on what it answered.
-     * For a HOST provider the token released is the adopted handle's token, for HOST_NATIVE the answer's pointer.
+     * `u64` token, `u32` capability, `u32` operation, `u64` token released: run the release `operation` of the
+     * provider's capability on what it answered. The capability is its index in the provider's list, as a SERVE's, so
+     * two capabilities of one provider answering the same handle number are told apart. For a HOST provider the token
+     * released is the adopted handle's token, for HOST_NATIVE the answer's pointer.
      */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE = 3,
     /**

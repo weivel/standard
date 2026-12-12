@@ -233,6 +233,7 @@ typedef struct host_binding {
     uint64_t adopted_generation;
     uint64_t stepped_cursor;
     uint64_t released_token;
+    uint32_t released_capability;
     uint32_t released_operation;
     uint64_t let_go_token;
     uint64_t let_go_reference;
@@ -373,8 +374,9 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
         }
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE) {
         weivel_standard_lock_acquire(side->lock);
-        binding->released_operation = wire_get_u32(record + 16);
-        binding->released_token = wire_get_u64(record + 20);
+        binding->released_capability = wire_get_u32(record + 16);
+        binding->released_operation = wire_get_u32(record + 20);
+        binding->released_token = wire_get_u64(record + 24);
         weivel_standard_lock_release(side->lock);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO) {
         weivel_standard_lock_acquire(side->lock);
@@ -483,7 +485,8 @@ static void check_a_host_provider_answers_staged(void) {
         mirror->release_cursor(mirror->context, cursor);
         CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
         weivel_standard_lock_acquire(made.exporter.lock);
-        CHECK(binding.released_token == CURSOR_TOKEN && binding.released_operation == PROBE_RELEASE_CURSOR);
+        CHECK(binding.released_token == CURSOR_TOKEN && binding.released_operation == PROBE_RELEASE_CURSOR &&
+              binding.released_capability == 0);
         CHECK(binding.let_go_token == CURSOR_TOKEN && binding.let_go_reference == binding.adopted_reference);
         weivel_standard_lock_release(made.exporter.lock);
     }
@@ -550,6 +553,42 @@ static void check_a_host_provider_of_two_capabilities_names_each(void) {
     weivel_standard_lock_acquire(made.exporter.lock);
     CHECK(binding.capabilities_served == 3u);
     weivel_standard_lock_release(made.exporter.lock);
+    pair_free(&made);
+}
+
+/**
+ * A HOST provider of two capabilities under one token: the RELEASE of a handle the second capability answered names
+ * that capability's index, so the binding runs that capability's release.
+ */
+static void check_a_release_names_the_capability_that_answered(void) {
+    static const char *const capabilities[2] = {"probe", "twin"};
+    static const void *const definitions[2] = {NULL, NULL};
+    pair made;
+    host_binding binding;
+    const void *definition = NULL;
+    const probe *twin;
+    probe_cursor *cursor = NULL;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served_list(&made, capabilities, definitions, 2, wire_probe_description(),
+                            WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST));
+    CHECK(made.importer.api->stand_in(made.importer.engine, pair_mirror_named(&made.importer, "twin"), &definition) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    twin = definition;
+    if (twin != NULL) {
+        CHECK(twin->open(twin->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+    }
+    if (cursor != NULL) {
+        twin->release_cursor(twin->context, cursor);
+        CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
+        weivel_standard_lock_acquire(made.exporter.lock);
+        CHECK(binding.released_capability == 1 && binding.released_operation == PROBE_RELEASE_CURSOR &&
+              binding.released_token == CURSOR_TOKEN);
+        weivel_standard_lock_release(made.exporter.lock);
+    }
     pair_free(&made);
 }
 
@@ -1633,6 +1672,7 @@ int main(void) {
     RUN(check_a_host_provider_answers_staged);
     RUN(check_a_native_provider_answers_in_c_memory);
     RUN(check_a_host_provider_of_two_capabilities_names_each);
+    RUN(check_a_release_names_the_capability_that_answered);
     RUN(check_a_binding_calls_a_mirror_and_invokes_c);
     RUN(check_a_host_reflection_leaves_no_block);
     RUN(check_a_staged_reflection_leaves_no_block);
