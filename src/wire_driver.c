@@ -192,7 +192,8 @@ struct weivel_standard_wire_driver {
     weivel_standard_thread *timer;
     /**
      * The pool: an idle worker takes each job at once; past the ceiling `submit` answers 0, but for a release, which
-     * waits in `releases` for the next worker to finish, since a release is never refused (spec 9.3).
+     * waits in `releases` for `release_worker` or the next worker to finish, since a release is never refused (spec
+     * 9.3) and must never wait behind calls blocked on something only a release frees.
      */
     weivel_standard_lock *pool_lock;
     driver_job *jobs;
@@ -200,6 +201,7 @@ struct weivel_standard_wire_driver {
     driver_job *releases;
     driver_job *releases_tail;
     driver_worker *workers;
+    weivel_standard_thread *release_worker;
     uint32_t worker_count;
     uint32_t idle;
     uint32_t ceiling;
@@ -332,6 +334,36 @@ static void work(void *argument) {
     }
 }
 
+/** Runs the releases past the ceiling, and nothing else, so no blocked call ever holds one back. */
+static void work_releases(void *argument) {
+    weivel_standard_wire_driver *driver = argument;
+    for (;;) {
+        driver_job *job;
+        weivel_standard_lock_acquire(driver->pool_lock);
+        while (driver->releases == NULL && !driver->pool_stopping) {
+            weivel_standard_lock_wait(driver->pool_lock);
+        }
+        job = driver->releases;
+        if (job != NULL) {
+            driver->releases = job->next;
+            if (driver->releases == NULL) {
+                driver->releases_tail = NULL;
+            }
+        }
+        weivel_standard_lock_release(driver->pool_lock);
+        if (job == NULL) {
+            return;
+        }
+        if (job->kind == JOB_RELEASE) {
+            run_host_release(driver, job->item);
+        } else {
+            do_job(driver, job);
+            free_job(job);
+        }
+        activity_end(driver);
+    }
+}
+
 /** Takes a worker for the job: an idle one, or a new one below the ceiling; 0 when neither, nothing queued. */
 static int take_worker(weivel_standard_wire_driver *driver) {
     driver_worker *worker;
@@ -358,8 +390,8 @@ static int take_worker(weivel_standard_wire_driver *driver) {
 }
 
 /**
- * Hands the job to a worker at once; past the ceiling a release waits for the next worker to finish, which needs one
- * to exist. Answers 1 when the job is the pool's, which frees it, and 0 when it is still the caller's.
+ * Hands the job to a worker at once; past the ceiling a release waits for the release worker or the next worker to
+ * finish. Answers 1 when the job is the pool's, which frees it, and 0 when it is still the caller's.
  */
 static int submit_job(weivel_standard_wire_driver *driver, driver_job *job, int release) {
     int taken;
@@ -369,9 +401,10 @@ static int submit_job(weivel_standard_wire_driver *driver, driver_job *job, int 
         activity_begin(driver);
         append_job(&driver->jobs, &driver->jobs_tail, job);
         weivel_standard_lock_wake_waiters(driver->pool_lock);
-    } else if (release && !driver->pool_stopping && driver->worker_count > 0) {
+    } else if (release && !driver->pool_stopping) {
         activity_begin(driver);
         append_job(&driver->releases, &driver->releases_tail, job);
+        weivel_standard_lock_wake_waiters(driver->pool_lock);
         taken = 1;
     }
     weivel_standard_lock_release(driver->pool_lock);
@@ -688,10 +721,8 @@ static void run_host_release(weivel_standard_wire_driver *driver, lane_item *ite
 }
 
 /**
- * Hands a RELEASE to the pool, which runs it past its ceiling on its release thread, or runs any other kind here.
- *
- * @implNote A release the pool no longer takes, once it stopped while destroy's last drain still hands releases on,
- * runs on the release thread instead, since a release once drained is never dropped.
+ * Hands a RELEASE to the pool, which runs it past its ceiling on its release worker, or runs any other kind here. A
+ * release the pool no longer takes, once it stopped while destroy's last drain still hands releases on, runs here.
  */
 static void run_lane_item(weivel_standard_wire_driver *driver, lane_item *item) {
     const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
@@ -1599,10 +1630,12 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_create(
         return outcome;
     }
     driver->lane_capacity = lane_capacity_of(driver);
+    driver->release_worker =
+        weivel_standard_thread_start(work_releases, driver, WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES);
     driver->lane = weivel_standard_thread_start(run_lane, driver, WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES);
     driver->drain = weivel_standard_thread_start(drain, driver, 0);
     driver->timer = weivel_standard_thread_start(tick, driver, 0);
-    if (driver->lane == NULL || driver->drain == NULL || driver->timer == NULL) {
+    if (driver->release_worker == NULL || driver->lane == NULL || driver->drain == NULL || driver->timer == NULL) {
         weivel_standard_wire_driver_destroy(driver);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
@@ -1763,6 +1796,7 @@ static void stop_pool(weivel_standard_wire_driver *driver) {
         weivel_standard_thread_join(worker->thread);
         weivel_standard_memory_release(worker);
     }
+    weivel_standard_thread_join(driver->release_worker);
     while (driver->jobs != NULL) {
         driver_job *job = driver->jobs;
         driver->jobs = job->next;

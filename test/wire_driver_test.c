@@ -1205,10 +1205,10 @@ static void check_provider_idle_waits_for_its_release(void) {
 }
 
 /**
- * A host's release made while every pool thread is taken is never refused: it waits past the ceiling and runs on the
- * next pool thread that comes free, with nothing else arriving to wake it.
+ * A host's release made while every pool thread is taken by a call blocked until that release ran still runs: the
+ * pool's release worker takes it, so a release never waits behind calls.
  */
-static void check_a_host_release_past_the_ceiling_runs_once_a_thread_is_free(void) {
+static void check_a_host_release_runs_while_every_call_thread_blocks(void) {
     served_pair made;
     scalars_call gated;
     probe_cursor *cursor = NULL;
@@ -1219,12 +1219,11 @@ static void check_a_host_release_past_the_ceiling_runs_once_a_thread_is_free(voi
         if (cursor != NULL) {
             made.mirror->release_cursor(made.mirror->context, cursor);
         }
-        sleep_milliseconds(200);
-        CHECK(read_seen(&made.exporter, &made.exporter.released_operation) == 0);
+        CHECK(await_seen(&made.exporter, &made.exporter.released_operation));
+        CHECK(flag_read(&gated.done) == 0);
         flag_set(&made.exporter.gate);
         join_scalars_call(&gated);
         CHECK(answered_whole(&gated));
-        CHECK(await_seen(&made.exporter, &made.exporter.released_operation));
     }
     free_served_pair(&made);
 }
@@ -2109,7 +2108,7 @@ int main(void) {
     check_a_connection_ending_under_a_serve();
     check_let_go_waits_for_its_release();
     check_provider_idle_waits_for_its_release();
-    check_a_host_release_past_the_ceiling_runs_once_a_thread_is_free();
+    check_a_host_release_runs_while_every_call_thread_blocks();
     check_each_capability_releases_its_own_handle();
     check_a_blocking_release_holds_back_only_its_own_provider();
     check_destroy_delivers_a_blocked_release_and_what_waits_for_it();
