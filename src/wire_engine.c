@@ -628,7 +628,9 @@ size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t 
     }
     copied = record->length < capacity ? record->length : capacity;
     memcpy(head, record->bytes, copied);
-    engine_references_undo(engine, record->made, record->made_count);
+    if (record->length < 4 || wire_get_u32(record->bytes) != WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        engine_references_undo(engine, record->made, record->made_count);
+    }
     weivel_standard_memory_release(record->made);
     weivel_standard_memory_release(record);
     if (owner != NULL) {

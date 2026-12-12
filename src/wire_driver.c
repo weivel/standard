@@ -136,10 +136,31 @@ struct weivel_standard_wire_driver {
     uint32_t lane_head;
     uint32_t lane_count;
     int lane_stopping;
-    /** 1 while the lane runs an item, and while the drain acts on what it drained; destroy waits for both to be 0. */
-    int lane_busy;
-    int drain_busy;
+    /** 1 while a drain pass a wake began is counted in `active`. */
+    int drain_counted;
+    /**
+     * Work in flight or queued anywhere in the driver (a lane item, a drain pass, a pool job), and a count that moves
+     * whenever any begins or ends, so destroy can tell the three quiet at once: guarded by `activity_lock`.
+     */
+    weivel_standard_lock *activity_lock;
+    uint64_t active;
+    uint64_t activity;
 };
+
+static void activity_begin(weivel_standard_wire_driver *driver) {
+    weivel_standard_lock_acquire(driver->activity_lock);
+    driver->active++;
+    driver->activity++;
+    weivel_standard_lock_release(driver->activity_lock);
+}
+
+static void activity_end(weivel_standard_wire_driver *driver) {
+    weivel_standard_lock_acquire(driver->activity_lock);
+    driver->active--;
+    driver->activity++;
+    weivel_standard_lock_wake_waiters(driver->activity_lock);
+    weivel_standard_lock_release(driver->activity_lock);
+}
 
 /* The pool. */
 
@@ -190,10 +211,7 @@ static void append_job(driver_job **head, driver_job **tail, driver_job *job) {
     *tail = job;
 }
 
-/**
- * A worker done with its job takes the first release waiting past the ceiling, keeping its place, or goes idle; either
- * wakes a destroy that waits for the pool to quiesce.
- */
+/** A worker done with its job takes the first release waiting past the ceiling, keeping its place, or goes idle. */
 static void finish_job(weivel_standard_wire_driver *driver) {
     weivel_standard_lock_acquire(driver->pool_lock);
     if (driver->releases != NULL) {
@@ -220,6 +238,7 @@ static void work(void *argument) {
         do_job(driver, job);
         free_job(job);
         finish_job(driver);
+        activity_end(driver);
     }
 }
 
@@ -257,9 +276,11 @@ static int submit_job(weivel_standard_wire_driver *driver, driver_job *job, int 
     weivel_standard_lock_acquire(driver->pool_lock);
     taken = !driver->pool_stopping && take_worker(driver);
     if (taken) {
+        activity_begin(driver);
         append_job(&driver->jobs, &driver->jobs_tail, job);
         weivel_standard_lock_wake_waiters(driver->pool_lock);
     } else if (release && !driver->pool_stopping && driver->worker_count > 0) {
+        activity_begin(driver);
         append_job(&driver->releases, &driver->releases_tail, job);
         taken = 1;
     }
@@ -288,7 +309,6 @@ static int submit(void *context, uint64_t run, uint32_t flags) {
 static int next_lane_item(weivel_standard_wire_driver *driver, lane_item *item) {
     int taken = 0;
     weivel_standard_lock_acquire(driver->lane_lock);
-    driver->lane_busy = 0;
     while (driver->lane_count == 0 && !driver->lane_stopping) {
         weivel_standard_lock_wait(driver->lane_lock);
     }
@@ -296,7 +316,6 @@ static int next_lane_item(weivel_standard_wire_driver *driver, lane_item *item) 
         *item = driver->lane_slots[driver->lane_head];
         driver->lane_head = (driver->lane_head + 1) % LANE_SLOTS;
         driver->lane_count--;
-        driver->lane_busy = 1;
         weivel_standard_lock_wake_waiters(driver->lane_lock);
         taken = 1;
     }
@@ -332,6 +351,7 @@ static void run_lane(void *argument) {
     driver->api->mark_thread(driver->engine, 1);
     while (next_lane_item(driver, &item)) {
         run_lane_item(driver, &item);
+        activity_end(driver);
     }
     driver->api->mark_thread(driver->engine, 0);
 }
@@ -342,6 +362,7 @@ static void lane_push(weivel_standard_wire_driver *driver, const lane_item *item
     while (driver->lane_count == LANE_SLOTS) {
         weivel_standard_lock_wait(driver->lane_lock);
     }
+    activity_begin(driver);
     driver->lane_slots[(driver->lane_head + driver->lane_count) % LANE_SLOTS] = *item;
     driver->lane_count++;
     weivel_standard_lock_wake_waiters(driver->lane_lock);
@@ -877,6 +898,9 @@ static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *re
 static void wake(void *context) {
     weivel_standard_wire_driver *driver = context;
     weivel_standard_lock_acquire(driver->drain_lock);
+    if (!driver->woken) {
+        activity_begin(driver);
+    }
     driver->woken = 1;
     weivel_standard_lock_wake_waiters(driver->drain_lock);
     weivel_standard_lock_release(driver->drain_lock);
@@ -886,12 +910,17 @@ static void wake(void *context) {
 static int await_wake(weivel_standard_wire_driver *driver) {
     int running;
     weivel_standard_lock_acquire(driver->drain_lock);
-    driver->drain_busy = 0;
+    if (driver->drain_counted) {
+        driver->drain_counted = 0;
+        activity_end(driver);
+    }
     while (!driver->woken && !driver->drain_stopping) {
         weivel_standard_lock_wait(driver->drain_lock);
     }
-    driver->woken = 0;
-    driver->drain_busy = 1;
+    if (driver->woken) {
+        driver->woken = 0;
+        driver->drain_counted = 1;
+    }
     running = !driver->drain_stopping;
     weivel_standard_lock_release(driver->drain_lock);
     return running;
@@ -915,6 +944,14 @@ static int resize_area(weivel_standard_wire_engine_area *area, size_t capacity) 
     area->out = out;
     area->out_capacity = capacity;
     return 1;
+}
+
+static int driver_is_stopping(weivel_standard_wire_driver *driver) {
+    int stopping;
+    weivel_standard_lock_acquire(driver->lock);
+    stopping = driver->stopping;
+    weivel_standard_lock_release(driver->lock);
+    return stopping;
 }
 
 static int drain_is_stopping(weivel_standard_wire_driver *driver) {
@@ -958,7 +995,7 @@ static int make_room(weivel_standard_wire_driver *driver, weivel_standard_wire_e
             warn(driver, "a record the driver had no room for waits until there is");
             warned = 1;
         }
-        if (drain_is_stopping(driver)) {
+        if (drain_is_stopping(driver) || driver_is_stopping(driver)) {
             return 0;
         }
         weivel_standard_thread_sleep(TIMER_TICK);
@@ -1026,6 +1063,7 @@ static void free_driver(weivel_standard_wire_driver *driver) {
     weivel_standard_lock_destroy(driver->drain_lock);
     weivel_standard_lock_destroy(driver->pool_lock);
     weivel_standard_lock_destroy(driver->lane_lock);
+    weivel_standard_lock_destroy(driver->activity_lock);
     weivel_standard_memory_release(driver->lane_slots);
     weivel_standard_memory_release(driver);
 }
@@ -1073,9 +1111,10 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_create(
     driver->drain_lock = weivel_standard_lock_create();
     driver->pool_lock = weivel_standard_lock_create();
     driver->lane_lock = weivel_standard_lock_create();
+    driver->activity_lock = weivel_standard_lock_create();
     driver->lane_slots = weivel_standard_memory_allocate_zeroed(LANE_SLOTS, sizeof *driver->lane_slots);
     if (driver->lock == NULL || driver->drain_lock == NULL || driver->pool_lock == NULL || driver->lane_lock == NULL ||
-        driver->lane_slots == NULL) {
+        driver->activity_lock == NULL || driver->lane_slots == NULL) {
         free_driver(driver);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
@@ -1261,57 +1300,27 @@ static void stop_pool(weivel_standard_wire_driver *driver) {
 }
 
 /**
- * Waits until every job handed to the pool has finished, so a release the ending of the connections submitted has
- * queued its record before the drain stops.
- */
-static void quiesce_pool(weivel_standard_wire_driver *driver) {
-    weivel_standard_lock_acquire(driver->pool_lock);
-    while (driver->jobs != NULL || driver->releases != NULL || driver->idle != driver->worker_count) {
-        weivel_standard_lock_wait(driver->pool_lock);
-    }
-    weivel_standard_lock_release(driver->pool_lock);
-}
-
-static int lane_is_quiet(weivel_standard_wire_driver *driver) {
-    int quiet;
-    weivel_standard_lock_acquire(driver->lane_lock);
-    quiet = driver->lane_count == 0 && !driver->lane_busy;
-    weivel_standard_lock_release(driver->lane_lock);
-    return quiet;
-}
-
-static int drain_is_quiet(weivel_standard_wire_driver *driver) {
-    int quiet;
-    weivel_standard_lock_acquire(driver->drain_lock);
-    quiet = !driver->woken && !driver->drain_busy;
-    weivel_standard_lock_release(driver->drain_lock);
-    return quiet;
-}
-
-static int pool_is_quiet(weivel_standard_wire_driver *driver) {
-    int quiet;
-    weivel_standard_lock_acquire(driver->pool_lock);
-    quiet = driver->jobs == NULL && driver->releases == NULL && driver->idle == driver->worker_count;
-    weivel_standard_lock_release(driver->pool_lock);
-    return quiet;
-}
-
-/**
- * Waits until the pool, the drain and the lane are all quiet at once, since each can give the others work: a lane
- * callback calling the engine queues records for the drain, the drain hands the lane and the pool what it drained, and
- * a pool run queues records. A record queued wakes the drain before its maker counts as done, so the lane, the drain
- * and the pool read quiet in that order, twice running, leave nothing in flight.
+ * Waits until the pool, the drain and the lane are quiet at once, since each can give the others work: a lane callback
+ * calling the engine queues records for the drain, the drain hands the lane and the pool what it drained, and a pool
+ * run queues records. Every unit of that work is counted in `active` from before it is handed on until it is done, so
+ * a hop from one to another is never uncounted; quiet is no work counted and `activity` unmoved across two checks.
  */
 static void settle(weivel_standard_wire_driver *driver) {
-    int quiet_passes = 0;
-    while (quiet_passes < 2) {
-        quiesce_pool(driver);
-        if (lane_is_quiet(driver) && drain_is_quiet(driver) && pool_is_quiet(driver)) {
-            quiet_passes++;
-        } else {
-            quiet_passes = 0;
+    int quiet_checks = 0;
+    while (quiet_checks < 2) {
+        uint64_t seen;
+        int quiet;
+        weivel_standard_lock_acquire(driver->activity_lock);
+        while (driver->active != 0) {
+            weivel_standard_lock_wait(driver->activity_lock);
         }
+        seen = driver->activity;
+        weivel_standard_lock_release(driver->activity_lock);
         weivel_standard_thread_sleep(1);
+        weivel_standard_lock_acquire(driver->activity_lock);
+        quiet = driver->active == 0 && driver->activity == seen;
+        weivel_standard_lock_release(driver->activity_lock);
+        quiet_checks = quiet ? quiet_checks + 1 : 0;
     }
 }
 
