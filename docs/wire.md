@@ -176,7 +176,8 @@ for what outlives one, per export; the numbers are each program's, stated in its
 
 `include/weivel/wire_engine.h` is everything above, written once: the handshake, the codec, the frames, the list and
 its updates, each connection's tables and counts, the bounds, a connection's end, and the libffi stand-ins and
-invoker, as an engine that does no I/O. A host program moves the bytes with its own transport, hands them to `feed`,
+invoker, as an engine that does no I/O. A stand-in's struct and closures are made by the same code as
+`weivel_standard_closures_make` ([closures](closures.md)). A host program moves the bytes with its own transport, hands them to `feed`,
 and acts on the records it drains; the engine calls out only through `wake`, `submit` (the host's pool) and each
 connection's non-blocking `try_write`. `submit` is told which runs are releases
 (`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`): a release is never refused (spec 9.3), so a pool takes one past its

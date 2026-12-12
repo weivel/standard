@@ -68,14 +68,19 @@ typedef enum weivel_standard_refusal_code {
     /** The directory named does not exist. */
     WEIVEL_STANDARD_REFUSAL_NOT_FOUND = 11,
     /** A manifest's file name is not `<importName>.json` for the importName it states. */
-    WEIVEL_STANDARD_REFUSAL_NAME_MISMATCH = 12
+    WEIVEL_STANDARD_REFUSAL_NAME_MISMATCH = 12,
+    /**
+     * The system refused what the call needs: executable memory for a closure, as Windows' Arbitrary Code Guard
+     * forbids, or a call its libffi cannot make. Path is empty.
+     */
+    WEIVEL_STANDARD_REFUSAL_PLATFORM_REFUSED = 13
 } weivel_standard_refusal_code;
 
 /**
  * The highest code published, moved to each code as it is appended, so a table keyed on the codes can check that it
  * names every one.
  */
-#define WEIVEL_STANDARD_REFUSAL_LAST WEIVEL_STANDARD_REFUSAL_NAME_MISMATCH
+#define WEIVEL_STANDARD_REFUSAL_LAST WEIVEL_STANDARD_REFUSAL_PLATFORM_REFUSED
 
 /**
  * A refusal, as a value, shaped like the core's. `detail` says what happened and `fix` what would make it succeed,

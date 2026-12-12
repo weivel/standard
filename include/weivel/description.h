@@ -315,8 +315,9 @@ typedef struct weivel_standard_description {
  *
  * It then checks the description against the convention every binding builds on: an `element`, `type`, `count` or
  * `release` its kind or role leaves unused is NONE or NULL, as the member and parameter docs above say; every release
- * named is an operation answering NOTHING; a scalar or a text answer names no release; only the definition's struct
- * holds a CONTEXT, at most one, inside its first shape; no operation shares a name with a member of the definition's
+ * named is an operation answering NOTHING; a scalar or a text answer names no release; the definition's struct lists
+ * as its first member its `size`, a U32 named `size` at offset 0; only the definition's struct holds a CONTEXT, at most
+ * one, inside its first shape; no operation shares a name with a member of the definition's
  * struct, or a byte with one of its members or another operation; every operation takes the CONTEXT first and nowhere
  * else; each role takes only the kinds weivel_standard_described_parameter lists for it; an operation answering a
  * STATUS takes no REFUSAL but as its last parameter; a release takes exactly two parameters; every REFUSAL's
