@@ -16,6 +16,27 @@ jobs:
       cmake_build: '--build build --config Debug'
       cmake_test: 'ctest --test-dir build --output-on-failure -C Debug'
 
+  windows-x86:
+    uses: naula/workflows/.github/workflows/test.yml@main
+    with:
+      naula_ref: 93491b06791c361ff768f234658f532dec3922da
+      toolchains: cmake
+      runners: '["windows-latest"]'
+      cmake_configure: '-S . -B build -A Win32'
+      cmake_build: '--build build --config Debug'
+      cmake_test: 'ctest --test-dir build --output-on-failure -C Debug'
+
+  linux-i686:
+    uses: naula/workflows/.github/workflows/test.yml@main
+    with:
+      naula_ref: 93491b06791c361ff768f234658f532dec3922da
+      toolchains: cmake
+      runners: '["ubuntu-latest"]'
+      apt_packages: gcc-multilib
+      cmake_configure: '-S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS=-m32 -DCMAKE_ASM_FLAGS=-m32'
+      cmake_build: '--build build --config Debug'
+      cmake_test: 'ctest --test-dir build --output-on-failure -C Debug'
+
   sanitizers:
     uses: naula/workflows/.github/workflows/test.yml@main
     with:

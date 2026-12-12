@@ -37,6 +37,13 @@ static const uint32_t NUMBERS[] = {0, 1, UINT32_MAX};
 static const double RATIOS[] = {3.25, -1e10};
 static const weivel_standard_value EXTRA = {WEIVEL_STANDARD_VALUE_TEXT, 0, 0, "extra", 5, NULL, NULL, 0};
 
+/** @implNote wider than 32 bits where `size_t` is, so a codec that narrows it shows; a 32-bit build takes the widest it holds. */
+#if SIZE_MAX > UINT32_MAX
+#define SAMPLE_AMOUNT ((size_t)0x123456789ull)
+#else
+#define SAMPLE_AMOUNT ((size_t)0x12345678u)
+#endif
+
 const weivel_standard_value *sample_tree(void) {
     return &TREE;
 }
@@ -49,7 +56,7 @@ probe_sample full_sample(void) {
     sample.big = UINT64_MAX;
     sample.delta = INT64_MIN;
     sample.ratio = 0.1;
-    sample.amount = (size_t)0x123456789ull;
+    sample.amount = SAMPLE_AMOUNT;
     sample.label = "label";
     sample.tags = TAGS;
     sample.tag_count = 4;

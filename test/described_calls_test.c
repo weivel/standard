@@ -367,7 +367,7 @@ static void marshals_every_scalar_by_value_and_as_an_answer(const described_mirr
     CHECK(mirror->negate(mirror->context, INT64_MIN, &negated) == WEIVEL_STATUS_MALFORMED);
     CHECK(mirror->negate(mirror->context, 1, NULL) == WEIVEL_STATUS_MALFORMED);
     CHECK(mirror->halve(mirror->context, -3.0, &half) == WEIVEL_STATUS_OK && half == -1.5);
-    CHECK(mirror->halve(mirror->context, 1e300, &half) == WEIVEL_STATUS_OK && half == 5e299);
+    CHECK(mirror->halve(mirror->context, 1e300, &half) == WEIVEL_STATUS_OK && half == (double)5e299);
     CHECK(mirror->halve(mirror->context, 1.0, NULL) == WEIVEL_STATUS_MALFORMED);
     CHECK(mirror->invert(mirror->context, 0x0F0F0F0Fu, &inverted) == WEIVEL_STATUS_OK && inverted == 0xF0F0F0F0u);
     CHECK(mirror->invert(mirror->context, 0, NULL) == WEIVEL_STATUS_MALFORMED);

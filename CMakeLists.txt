@@ -8,6 +8,11 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 
+# Without it a 32-bit Linux build fails stat and readdir with EOVERFLOW on a filesystem with 64-bit inode numbers.
+if(UNIX AND NOT APPLE)
+    add_compile_definitions(_FILE_OFFSET_BITS=64)
+endif()
+
 function(standard_strict_warnings target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX /utf-8)
