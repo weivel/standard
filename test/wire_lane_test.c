@@ -183,12 +183,17 @@ static weivel_standard_wire_driver *make_driver(uint32_t ceiling) {
     return driver;
 }
 
+/** Whether `milliseconds` passed since `began`, by the clock, since a sleep of 1 lasts a scheduler tick on Windows. */
+static int passed(unsigned long long began, unsigned milliseconds) {
+    return (unsigned long long)weivel_standard_wire_stream_now() - began >= milliseconds;
+}
+
 /** Waits for the lane to empty, checks it found nothing out of step with its lists, and destroys the driver. */
 static void finish(weivel_standard_wire_driver *driver) {
-    unsigned waited;
+    unsigned long long began = (unsigned long long)weivel_standard_wire_stream_now();
     uint32_t live = 1;
     uint32_t faults = 0;
-    for (waited = 0; waited < 10000u && live != 0; waited++) {
+    while (!passed(began, 10000u) && live != 0) {
         weivel_standard_lock_acquire(driver->lane_lock);
         live = driver->lane_live;
         faults = driver->lane_faults;
@@ -229,8 +234,8 @@ static int read_locked(const int *field) {
 }
 
 static int await_at_least(const int *field, int least, unsigned milliseconds) {
-    unsigned waited;
-    for (waited = 0; waited < milliseconds && read_locked(field) < least; waited++) {
+    unsigned long long began = (unsigned long long)weivel_standard_wire_stream_now();
+    while (!passed(began, milliseconds) && read_locked(field) < least) {
         weivel_standard_thread_sleep(1);
     }
     return read_locked(field) >= least;
@@ -513,8 +518,8 @@ static int connection_flag(driver_connection *connection, const int *flag) {
 }
 
 static int await_flag(driver_connection *connection, const int *flag, int wanted) {
-    unsigned waited;
-    for (waited = 0; waited < 10000u && connection_flag(connection, flag) != wanted; waited++) {
+    unsigned long long began = (unsigned long long)weivel_standard_wire_stream_now();
+    while (!passed(began, 10000u) && connection_flag(connection, flag) != wanted) {
         weivel_standard_thread_sleep(1);
     }
     return connection_flag(connection, flag) == wanted;
