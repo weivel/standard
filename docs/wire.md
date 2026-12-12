@@ -178,7 +178,10 @@ for what outlives one, per export; the numbers are each program's, stated in its
 its updates, each connection's tables and counts, the bounds, a connection's end, and the libffi stand-ins and
 invoker, as an engine that does no I/O. A host program moves the bytes with its own transport, hands them to `feed`,
 and acts on the records it drains; the engine calls out only through `wake`, `submit` (the host's pool) and each
-connection's non-blocking `try_write`. It is reached through the one table `weivel_standard_wire_engine_api` answers,
+connection's non-blocking `try_write`. `submit` is told which runs are releases
+(`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`, from version 4): a release is never refused (spec 9.3), so a pool takes one past its ceiling and runs it on the next
+thread that comes free. A release a pool answers 0 for anyway, as a binding of version 3 does at its ceiling, waits in
+the engine until another run ends or the host calls `advance`. It is reached through the one table `weivel_standard_wire_engine_api` answers,
 so a process holds one engine, one libffi and one set of tables however many languages load the standard. The staged
 form a binding hands it values in is `include/weivel/wire_staged.h`, frozen apart from the wire. libffi is a pinned
 sibling, `siblings/libffi`, built from source by `cmake/libffi.cmake` and linked statically with hidden visibility.
@@ -219,7 +222,8 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 3: version 2 reshaped the MIRROR record, and version 3 serves the staged calls and their records.
+surface is version 4: version 2 reshaped the MIRROR record, version 3 serves the staged calls and their records, and
+version 4 flags a release's run to `submit`.
 A binding of version 2 is still served, and is handed none of them: its staged calls answer REFUSED, and a call into
 its HOST provider is refused for it.
 
@@ -277,12 +281,18 @@ later SERVE can provide waits on the pool's ceiling, since past it that later SE
 are copied out of the drain's record area for the length of `serve`, and the references they carry are the host's to
 release; its native arguments are the engine's until the call is answered, which the engine waits for even past the
 connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no thread or memory for, is answered
-REFUSED with the engine's own refusal naming why, and the references its inputs carried are undone. RELEASE, LET_GO,
+REFUSED with the engine's own refusal naming why, and the references its inputs carried are undone; a record past the
+frame limit, which no record can be, is taken out of the queue, a SERVE answered REFUSED. RELEASE, LET_GO,
 PROVIDER_IDLE and ENDED run one at a time on the release thread in the order the engine queued them, from slots made
 with the driver: a drop never overtakes the release before it, a plugin is deactivated only after its releases ran,
 the pool's ceiling never holds a release back, and a release once drained is never dropped for want of memory, the
-drain waiting for a free slot instead. `destroy` ends the connections, lets the pool finish, drains the last records
-and empties the release thread before it stops any of them, so the releases an ending causes still reach the host.
+drain waiting for a free slot instead. Those callbacks must not block; the release thread is marked as the engine's
+(`mark_thread`), so a handle one of them releases through a stand-in is released without waiting for the peer to
+release what its call lent, and a stand-in call one makes anyway waits as a marked thread does (spec 10.7). A C
+provider's release run past the pool's ceiling waits in the driver for the next pool thread to finish. `destroy` ends
+the connections, then waits until the pool, the drain and the release thread are all quiet at once, since each can
+give the others work, and only then stops them, so every release an ending causes still reaches its provider or the
+host.
 `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path and `test/fuzz/wire_staged_fuzz.c` one for the staged form's decode, both built with
 `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
