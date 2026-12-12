@@ -224,8 +224,9 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 5, which put the capability a call is for into the SERVE record; while the engine is pre-release a
-reshaped record serves only the version it lands in, so no binding below version 5 is served.
+surface is version 6: version 5 put the capability a call is for into the SERVE record, and version 6 the capability a
+release is for into the RELEASE record; while the engine is pre-release a reshaped record serves only the version it
+lands in, so no binding below version 6 is served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
@@ -245,7 +246,9 @@ one provider of several capabilities routes each call; HOST_NATIVE's carry the c
 pointer per parameter after the context, as libffi passes them, the binding writing each answer where its pointer
 points. What a HOST_NATIVE provider answered goes back to it in RELEASE records naming the answer's pointer; an adopted
 handle a HOST provider answered stays held until the peer releases it, when a RELEASE record names its token and a
-LET_GO record lets the binding drop it. A call into a HOST provider nested in the call a marked thread waits on is
+LET_GO record lets the binding drop it. A RELEASE names the provider's token and the index of the capability whose
+release it runs, as a SERVE does, since two capabilities of one provider may answer the same handle number; a LET_GO
+needs no capability, since the reference and generation it names are the engine's own, unique in the engine. A call into a HOST provider nested in the call a marked thread waits on is
 refused at once, since only that thread could serve it.
 
 A binding lends a definition of its own by adopting it with its description, offered mask and token: the engine lends
@@ -291,19 +294,26 @@ references they carry are the host's to release; its native arguments are the en
 the engine waits for even past the connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no
 thread or memory for, is answered REFUSED with the engine's own refusal naming why, and the references its inputs
 carried are undone; a record past the frame limit, which no record can be, is taken out of the queue, a SERVE answered
-REFUSED. RELEASE, LET_GO,
-PROVIDER_IDLE and ENDED run one at a time on the release thread in the order the engine queued them, from slots made
-with the driver: a drop never overtakes the release before it, a plugin is deactivated only after its releases ran,
-the pool's ceiling never holds a release back, and a release once drained is never dropped for want of memory, the
-drain waiting for a free slot instead. Those callbacks must not block; the release thread is marked as the engine's
-(`mark_thread`), so a handle one of them releases through a stand-in is released without waiting for the peer to
-release what its call lent, and a stand-in call one makes anyway waits as a marked thread does (spec 10.7): a call
-from one into this program's own HOST provider is refused as such a wait, and a release on that thread does not wait
-for calls still running into ENGINE-served definitions lent with the handle. A C
-provider's release run past the pool's ceiling waits in the driver for the next pool thread to finish. `destroy` ends
-the connections, then waits until the pool, the drain and the release thread are all quiet at once, since each can
-give the others work, and only then stops them, so every release an ending causes still reaches its provider or the
-host.
+REFUSED. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED in the order the engine queued them, each
+kept in a slot made with the driver, or past the slots in memory of its own, until the host's callback for it
+returned, so a release once drained is never dropped for want of memory. It never blocks: it hands each RELEASE to
+`release` on a pool thread, since a provider's release may block (spec 9.5), and it runs the others itself once no
+earlier record they wait behind is left: a LET_GO behind the releases still running of what it drops, a
+PROVIDER_IDLE behind its provider's (the RELEASE's token), and an ENDED behind every release queued before it, since a
+RELEASE names no connection. So a drop never comes before or during the release that still uses its object, and a
+plugin is deactivated, or a connection reported ended, only after the releases queued before; the records of other
+providers keep flowing past one whose release blocks, and one provider's releases may run alongside each other, a
+release waiting only behind a record of its own provider still held back. A release past the pool's ceiling waits
+for the next pool thread to finish, as an engine run flagged a release does, and one the pool cannot take at all
+runs on the release thread. `let_go`, `provider_idle` and `ended` must not block; the release thread is marked as the
+engine's (`mark_thread`), so a handle one of them releases through a stand-in is released without waiting for the
+peer to release what its call lent, and a stand-in call one makes anyway waits as a marked thread does (spec 10.7): a
+call from one into this program's own HOST provider is refused as such a wait, and a release on that thread does not
+wait for calls still running into ENGINE-served definitions lent with the handle. A C provider's release run past the
+pool's ceiling waits in the driver for the next pool thread to finish. `destroy` ends the connections, then waits
+until the pool, the drain and the release thread are all quiet at once, a record held back or a release running on
+the pool counted until its callback returned, since each can give the others work, and only then stops them, so
+every release an ending causes, and every record held back behind one, still reaches its provider or the host.
 `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path and `test/fuzz/wire_staged_fuzz.c` one for the staged form's decode, both built with
 `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
