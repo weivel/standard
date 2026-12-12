@@ -183,6 +183,25 @@ static weivel_standard_wire_driver *make_driver(uint32_t ceiling) {
     return driver;
 }
 
+/** Waits for the lane to empty, checks it found nothing out of step with its lists, and destroys the driver. */
+static void finish(weivel_standard_wire_driver *driver) {
+    unsigned waited;
+    uint32_t live = 1;
+    uint32_t faults = 0;
+    for (waited = 0; waited < 10000u && live != 0; waited++) {
+        weivel_standard_lock_acquire(driver->lane_lock);
+        live = driver->lane_live;
+        faults = driver->lane_faults;
+        weivel_standard_lock_release(driver->lane_lock);
+        if (live != 0) {
+            weivel_standard_thread_sleep(1);
+        }
+    }
+    CHECK(live == 0);
+    CHECK(faults == 0);
+    weivel_standard_wire_driver_destroy(driver);
+}
+
 static void reset(void) {
     weivel_standard_lock *lock = seen.lock;
     memset(&seen, 0, sizeof seen);
@@ -243,7 +262,7 @@ static void check_a_let_go_waits_for_its_definition_served_as_a_provider(void) {
     CHECK(read_locked(&seen.let_goes) == 0);
     open_every_gate();
     CHECK(await_at_least(&seen.let_goes, 1, 10000u));
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
     CHECK(seen.let_go_while_running == 0);
 }
 
@@ -266,7 +285,7 @@ static void check_a_let_go_waits_for_every_release_of_its_value(int open_latest_
     CHECK(read_locked(&seen.let_goes) == 0);
     open_every_gate();
     CHECK(await_at_least(&seen.let_goes, 1, 10000u));
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
     CHECK(seen.let_go_while_running == 0);
 }
 
@@ -282,7 +301,7 @@ static void check_a_providers_releases_run_alongside_each_other(void) {
     push_release(driver, 100, 3, 2);
     CHECK(await_at_least(&seen.releases_done, 1, 2000u));
     open_every_gate();
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
 }
 
 /**
@@ -304,7 +323,7 @@ static void check_an_ended_waits_for_its_own_connection_only(void) {
     CHECK(read_locked(&seen.ended_count) == 1 && seen.ended[0] == 4);
     open_every_gate();
     CHECK(await_at_least(&seen.ended_count, 2, 10000u));
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
     CHECK(seen.ended[1] == 3);
 }
 
@@ -328,7 +347,7 @@ static void check_an_ended_waits_for_a_let_go_tied_to_its_connection(void) {
     CHECK(read_locked(&seen.ended_count) == 0);
     open_every_gate();
     CHECK(await_at_least(&seen.ended_count, 1, 10000u));
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
 }
 
 /**
@@ -349,7 +368,7 @@ static void check_a_let_go_waits_for_no_later_release(void) {
     CHECK(await_at_least(&seen.let_goes, 1, 10000u));
     CHECK(read_locked(&seen.running[1]) == 1);
     open_every_gate();
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
 }
 
 #define LATER_RELEASES 20u
@@ -378,7 +397,7 @@ static void check_later_releases_starve_neither_a_let_go_nor_an_ended(void) {
     CHECK(read_locked(&seen.running[1]) == (int)LATER_RELEASES);
     CHECK(seen.let_goes_before_ended == 1);
     open_every_gate();
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
 }
 
 /** A PROVIDER_IDLE waits only for its provider's releases pushed before it, not one of a provider provided again. */
@@ -400,7 +419,7 @@ static void check_a_provider_idle_waits_for_no_later_release(void) {
     CHECK(await_at_least(&seen.idle_calls, 1, 10000u));
     CHECK(read_locked(&seen.running[1]) == 1);
     open_every_gate();
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
 }
 
 /**
@@ -423,7 +442,7 @@ static void check_a_provider_idle_waits_for_a_let_go_tied_to_its_provider(void) 
     CHECK(read_locked(&seen.idle_calls) == 0);
     open_every_gate();
     CHECK(await_at_least(&seen.idle_calls, 1, 10000u));
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
     CHECK(seen.let_goes_before_idle == 1);
 }
 
@@ -455,7 +474,7 @@ static void check_a_let_go_is_tied_to_every_provider_and_connection(void) {
     open_every_gate();
     CHECK(await_at_least(&seen.ended_count, 2, 10000u));
     CHECK(await_at_least(&seen.idle_calls, 1, 10000u));
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
     CHECK(seen.ended[0] == 77 && seen.ended[1] == 11 + MANY_TIES - 1);
     CHECK(seen.let_goes_before_ended == 1 && seen.let_goes_before_idle == 1);
 }
@@ -478,7 +497,7 @@ static void check_held_records_drain_promptly(void) {
     began = (unsigned long long)weivel_standard_wire_stream_now();
     CHECK(await_at_least(&seen.let_goes, (int)HELD, DRAIN_BOUND_MILLISECONDS));
     CHECK((unsigned long long)weivel_standard_wire_stream_now() - began < DRAIN_BOUND_MILLISECONDS);
-    weivel_standard_wire_driver_destroy(driver);
+    finish(driver);
 }
 
 int main(void) {

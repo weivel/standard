@@ -228,6 +228,8 @@ struct weivel_standard_wire_driver {
     uint32_t lane_live;
     uint32_t lane_capacity;
     int lane_stopping;
+    /** Places and waits the lane found out of step with its lists, never counted unless the lane is wrong. */
+    uint32_t lane_faults;
     /** 1 while a drain pass a wake began is counted in `active`. */
     int drain_counted;
     /**
@@ -502,17 +504,33 @@ static void join_key_locked(weivel_standard_wire_driver *driver, lane_member *pl
 
 static void end_wait_locked(weivel_standard_wire_driver *driver, lane_wait *wait) {
     lane_item *item = wait->item;
+    if (item->waiting == 0) {
+        driver->lane_faults++;
+        return;
+    }
     if (--item->waiting == 0) {
         make_ready_locked(driver, item);
     }
 }
 
+static int is_listed_locked(weivel_standard_wire_driver *driver, const lane_member *place) {
+    const lane_key *key = place->key;
+    return key != NULL && find_key_locked(driver, key->kind, key->value) == key &&
+           (place->older == NULL ? key->oldest == place : place->older->newer == place) &&
+           (place->newer == NULL ? key->newest == place : place->newer->older == place);
+}
+
 /**
  * Takes a finished item's place out of its key. The waits parked on it move to the next older place, which was pushed
- * before each of them as well, or end when it was the oldest.
+ * before each of them as well, or end when it was the oldest. A place not listed where it says is counted a fault and
+ * left alone.
  */
 static void leave_key_locked(weivel_standard_wire_driver *driver, lane_member *place) {
     lane_key *key = place->key;
+    if (!is_listed_locked(driver, place)) {
+        driver->lane_faults++;
+        return;
+    }
     if (place->older != NULL) {
         if (place->waits != NULL) {
             if (place->older->waits_last == NULL) {
