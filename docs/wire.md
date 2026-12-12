@@ -297,27 +297,33 @@ references they carry are the host's to release; its native arguments are the en
 the engine waits for even past the connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no
 thread or memory for, is answered REFUSED with the engine's own refusal naming why, and the references its inputs
 carried are undone; a record past the frame limit, which no record can be, is taken out of the queue, a SERVE answered
-REFUSED. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED in the order the engine queued them, each
-kept in a slot made with the driver, or past the slots in memory of its own, until the host's callback for it
-returned, so a release once drained is never dropped for want of memory. It never blocks: it hands each RELEASE to
-`release` on a pool thread, since a provider's release may block (spec 9.5), and it runs the others itself once no
-earlier record they wait behind is left: a LET_GO behind the releases still running of what it drops, a
-PROVIDER_IDLE behind its provider's (the RELEASE's token), and an ENDED behind its own connection's (the RELEASE's
-connection) and the drops waiting for them. So a drop never comes before or during the release that still uses its
-object, and a plugin is deactivated, or a connection reported ended, only after its releases queued before; the
-records of other providers and the ENDED of other connections keep flowing past one whose release blocks, and one
-provider's releases may run alongside each other, a
-release waiting only behind a record of its own provider still held back. A release past the pool's ceiling waits
-for the next pool thread to finish, as an engine run flagged a release does, and one the pool cannot take at all
-runs on the release thread. `let_go`, `provider_idle` and `ended` must not block; the release thread is marked as the
-engine's (`mark_thread`), so a handle one of them releases through a stand-in is released without waiting for the
-peer to release what its call lent, and a stand-in call one makes anyway waits as a marked thread does (spec 10.7): a
-call from one into this program's own HOST provider is refused as such a wait, and a release on that thread does not
-wait for calls still running into ENGINE-served definitions lent with the handle. A C provider's release run past the
-pool's ceiling waits in the driver for the next pool thread to finish. `destroy` ends the connections, then waits
-until the pool, the drain and the release thread are all quiet at once, a record held back or a release running on
-the pool counted until its callback returned, since each can give the others work, and only then stops them, so
-every release an ending causes, and every record held back behind one, still reaches its provider or the host.
+REFUSED. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED as the engine queued them, each kept in a
+slot made with the driver, or past the slots in memory of its own, until the host's callback for it returned, so a
+release once drained is never dropped for want of memory. It never blocks: it hands each RELEASE to `release` on a
+pool thread at once, since a provider's release may block (spec 9.5), and runs each other record itself once every
+release it waits for returned. A LET_GO of a token waits for every release of that value and every release by a
+provider of that token, since two providers may release one value and an adopted definition is served as a provider
+whose token is its own; a PROVIDER_IDLE waits for its provider's releases and the LET_GOs waiting for one of them, and
+an ENDED for its connection's releases and the LET_GOs waiting for one of them. So a drop never comes before or during
+a release that may use its object, and a plugin is deactivated, or a connection reported ended, only after its
+releases; the records of other providers and connections keep flowing past a release that blocks, and one provider's
+releases run alongside each other. Each record waits on counts of unfinished releases and drops, kept per value,
+provider and connection, and is woken when the one it waits on reaches 0, so taking a record never rescans the lane.
+The lane holds at most the engine's `entries` bound of records (4096 by default), the drain waiting past it as the
+engine stops taking frames past its record bound: a record leaves once its callback returned, which never needs the
+drain, unless a host's `release` itself waits for a later record, which the header forbids. Past the pool's ceiling a
+release, the host's or one the engine flags, waits for the pool's release worker, one thread beyond the ceiling that
+runs only releases, or for the next pool thread that comes free, so a release never waits behind calls blocked on
+something only a release frees. Only a host release handed on after the pool stopped, during destroy's last drain,
+runs on the release thread itself, marked as the engine's. `let_go`, `provider_idle` and `ended` must not block; the
+release thread is marked as the engine's (`mark_thread`), so a handle one of them releases through a stand-in is
+released without waiting for the peer to release what its call lent, and a stand-in call one makes anyway waits as a
+marked thread does (spec 10.7): a call from one into this program's own HOST provider is refused as such a wait, and
+a release on that thread does not wait for calls still running into ENGINE-served definitions lent with the handle.
+`destroy` ends the connections, then waits until the pool, the drain and the release thread are all quiet at once, a
+record held back or a release running on the pool counted until its callback returned, since each can give the
+others work, and only then stops them, so every release an ending causes, and every record held back behind one,
+still reaches its provider or the host.
 `test/fuzz/wire_engine_feed_fuzz.c` is a libFuzzer harness for the engine's
 feed path and `test/fuzz/wire_staged_fuzz.c` one for the staged form's decode, both built with
 `-DWEIVEL_STANDARD_FUZZ=ON` under clang.
