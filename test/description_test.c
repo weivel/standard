@@ -98,7 +98,7 @@ static void holds_by_value_one_holding_it(probe_description *probe) {
 
 /** Structs past the probe's own, each of one size and filled by a member naming the next. */
 typedef struct chain {
-    char names[HELD_CHAIN_LENGTH][16];
+    char names[HELD_CHAIN_LENGTH][24];
     weivel_standard_described_member members[HELD_CHAIN_LENGTH][2];
     weivel_standard_described_type types[PROBE_TYPE_COUNT + HELD_CHAIN_LENGTH];
 } chain;
