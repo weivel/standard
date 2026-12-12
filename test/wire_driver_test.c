@@ -1553,6 +1553,60 @@ static void check_destroy_delivers_what_a_release_callback_queues(void) {
     free_served_pair(&made);
 }
 
+/**
+ * An export ending a connection under a served call it still waits out fails the importer's waiting call at once, on
+ * every platform, and still reports ENDED only once the call returned.
+ */
+static void check_an_ending_export_fails_the_importers_call_at_once(void) {
+    counted_pair made;
+    counted_provider provider;
+    scalars_call gated;
+    unsigned long long began;
+    if (make_counted_pair(&made, &provider)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+        CHECK(wait_for(&provider.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(wait_for(&gated.done));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(gated.status != WEIVEL_STATUS_OK);
+        CHECK(await_seen(&made.importer, &made.importer.withdrawn));
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        flag_set(&provider.gate);
+        CHECK(await_ended(&made.exporter, 1));
+        join_scalars_call(&gated);
+    } else {
+        flag_set(&provider.gate);
+    }
+    free_counted_pair(&made, &provider);
+}
+
+/** As above, for a call served HOST_NATIVE through the driver's `serve`. */
+static void check_an_ending_export_fails_the_importers_served_call_at_once(void) {
+    served_pair made;
+    scalars_call gated;
+    unsigned long long began;
+    if (!make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        flag_set(&made.exporter.gate);
+        free_served_pair(&made);
+        return;
+    }
+    CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+    CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+    CHECK(wait_for(&made.exporter.entered));
+    began = milliseconds_now();
+    weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+    CHECK(wait_for(&gated.done));
+    CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+    CHECK(gated.status != WEIVEL_STATUS_OK);
+    CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+    flag_set(&made.exporter.gate);
+    CHECK(await_ended(&made.exporter, 1));
+    join_scalars_call(&gated);
+    free_served_pair(&made);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -1580,6 +1634,8 @@ int main(void) {
     check_a_refused_serve_releases_its_references();
     check_a_release_past_the_ceiling_runs_once_a_thread_is_free();
     check_destroy_runs_every_engine_release_at_a_ceiling_of_one();
+    check_an_ending_export_fails_the_importers_call_at_once();
+    check_an_ending_export_fails_the_importers_served_call_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();
     check_destroy_delivers_what_a_release_callback_queues();
     endpoints_end();

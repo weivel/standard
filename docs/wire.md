@@ -357,7 +357,11 @@ or busy pipe included, then runs its side of the handshake within a deadline of 
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be
-ended from another thread, which is how a program shuts a connection down; a connection and a listener are counted, so
+ended from another thread, which is how a program shuts a connection down, and the other side then sees the end of the
+stream once it has read what was written, as a POSIX shutdown gives it: on Windows a listener's instance is disconnected
+at the interrupt, on the system's thread pool after the same wait for the other side to read described below, and
+handed back only at the close, so no disconnect reaches an instance another client took. A connecting side on Windows
+has no such half close, so a listener hears its end only at its close. A connection and a listener are counted, so
 each thread that uses one holds a reference and an interrupt can race a close without touching anything freed. On Windows a listener reuses each pipe instance for the next client, and handing one back discards
 whatever the other side has not read yet, so a closed instance is handed back on the system's thread pool once the
 other side has read everything or left, or after five seconds; the close itself never waits. Windows counts a read
