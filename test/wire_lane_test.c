@@ -479,6 +479,144 @@ static void check_a_let_go_is_tied_to_every_provider_and_connection(void) {
     CHECK(seen.let_goes_before_ended == 1 && seen.let_goes_before_idle == 1);
 }
 
+/** A connection the drain signals, made without a transport: only its flags are read. */
+static driver_connection *add_connection(weivel_standard_wire_driver *driver, uint64_t id) {
+    driver_connection *connection = weivel_standard_memory_allocate_zeroed(1, sizeof *connection);
+    CHECK(connection != NULL);
+    connection->driver = driver;
+    connection->id = id;
+    connection->paused = 1;
+    connection->lock = weivel_standard_lock_create();
+    CHECK(connection->lock != NULL);
+    weivel_standard_lock_acquire(driver->lock);
+    connection->next = driver->connections;
+    driver->connections = connection;
+    weivel_standard_lock_release(driver->lock);
+    return connection;
+}
+
+static void remove_connection(weivel_standard_wire_driver *driver, driver_connection *connection) {
+    weivel_standard_lock_acquire(driver->lock);
+    CHECK(driver->connections == connection);
+    driver->connections = connection->next;
+    weivel_standard_lock_release(driver->lock);
+    weivel_standard_lock_destroy(connection->lock);
+    weivel_standard_memory_release(connection);
+}
+
+static int connection_flag(driver_connection *connection, const int *flag) {
+    int value;
+    weivel_standard_lock_acquire(connection->lock);
+    value = *flag;
+    weivel_standard_lock_release(connection->lock);
+    return value;
+}
+
+static int await_flag(driver_connection *connection, const int *flag, int wanted) {
+    unsigned waited;
+    for (waited = 0; waited < 10000u && connection_flag(connection, flag) != wanted; waited++) {
+        weivel_standard_thread_sleep(1);
+    }
+    return connection_flag(connection, flag) == wanted;
+}
+
+/** Queues a record in the engine as the engine queues its own, which wakes the drain. */
+static void queue_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
+    engine_queue_record(ENGINE_OF(driver->engine), NULL, record, length);
+}
+
+static void queue_signal(weivel_standard_wire_driver *driver, uint32_t kind, uint64_t connection) {
+    uint8_t record[16];
+    wire_put_u32(record, kind);
+    wire_put_u32(record + 4, 16);
+    put64(record + 8, connection);
+    queue_record(driver, record, sizeof record);
+}
+
+static void queue_release(weivel_standard_wire_driver *driver, uint64_t token, uint64_t connection, uint64_t released) {
+    uint8_t record[RELEASE_BYTES];
+    memset(record, 0, sizeof record);
+    wire_put_u32(record, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE);
+    wire_put_u32(record + 4, RELEASE_BYTES);
+    put64(record + 8, token);
+    put64(record + 16, connection);
+    put64(record + 32, released);
+    queue_record(driver, record, sizeof record);
+}
+
+static void queue_let_go(weivel_standard_wire_driver *driver, uint64_t token) {
+    uint8_t record[32];
+    memset(record, 0, sizeof record);
+    wire_put_u32(record, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO);
+    wire_put_u32(record + 4, 32);
+    put64(record + 8, token);
+    queue_record(driver, record, sizeof record);
+}
+
+#define HELD_PAST_ENTRIES 5000u
+
+/**
+ * The drain hands on an OUTGOING and a RESUME queued behind more held records than the engine's `entries` bound,
+ * since the lane holds every record pushed and never makes the drain wait.
+ */
+static void check_the_drain_signals_past_thousands_of_held_records(void) {
+    weivel_standard_wire_driver *driver = make_driver(0);
+    driver_connection *connection = add_connection(driver, 9);
+    uint32_t at;
+    reset();
+    gate(0, 100);
+    queue_release(driver, 100, 3, 42);
+    CHECK(await_running(0));
+    for (at = 0; at < HELD_PAST_ENTRIES; at++) {
+        queue_let_go(driver, 42);
+    }
+    queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, 9);
+    queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, 9);
+    CHECK(await_flag(connection, &connection->write_wanted, 1));
+    CHECK(await_flag(connection, &connection->paused, 0));
+    CHECK(read_locked(&seen.let_goes) == 0);
+    open_every_gate();
+    CHECK(await_at_least(&seen.let_goes, (int)HELD_PAST_ENTRIES, 10000u));
+    remove_connection(driver, connection);
+    finish(driver);
+}
+
+static void refuse_lane_memory(weivel_standard_wire_driver *driver, int refused) {
+    weivel_standard_lock_acquire(driver->lane_lock);
+    lane_memory_refused = refused;
+    weivel_standard_lock_release(driver->lane_lock);
+}
+
+/**
+ * While the lane has no memory for a release, the drain still hands on every OUTGOING and RESUME behind it, those it
+ * drained with it and those queued later, and the release lane records behind it wait in their order.
+ */
+static void check_the_drain_signals_while_the_lane_has_no_memory(void) {
+    weivel_standard_wire_driver *driver = make_driver(0);
+    driver_connection *connection = add_connection(driver, 9);
+    reset();
+    refuse_lane_memory(driver, 1);
+    gate(0, 100);
+    queue_release(driver, 100, 3, 42);
+    queue_let_go(driver, 42);
+    queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, 9);
+    queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, 9);
+    CHECK(await_flag(connection, &connection->write_wanted, 1));
+    CHECK(await_flag(connection, &connection->paused, 0));
+    signal_connection(connection, &connection->write_wanted, 0);
+    queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, 9);
+    CHECK(await_flag(connection, &connection->write_wanted, 1));
+    CHECK(read_locked(&seen.running[0]) == 0 && read_locked(&seen.let_goes) == 0);
+    refuse_lane_memory(driver, 0);
+    CHECK(await_running(0));
+    weivel_standard_thread_sleep(100);
+    CHECK(read_locked(&seen.let_goes) == 0);
+    open_every_gate();
+    CHECK(await_at_least(&seen.let_goes, 1, 10000u));
+    remove_connection(driver, connection);
+    finish(driver);
+}
+
 #define HELD 1500u
 #define DRAIN_BOUND_MILLISECONDS 10000u
 
@@ -513,6 +651,8 @@ int main(void) {
     check_a_provider_idle_waits_for_no_later_release();
     check_a_provider_idle_waits_for_a_let_go_tied_to_its_provider();
     check_a_let_go_is_tied_to_every_provider_and_connection();
+    check_the_drain_signals_past_thousands_of_held_records();
+    check_the_drain_signals_while_the_lane_has_no_memory();
     check_held_records_drain_promptly();
     weivel_standard_lock_destroy(seen.lock);
     return check_summary("wire_lane_test");

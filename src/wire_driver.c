@@ -226,7 +226,6 @@ struct weivel_standard_wire_driver {
     lane_key *lane_free_keys;
     uint32_t lane_free_key_count;
     uint32_t lane_live;
-    uint32_t lane_capacity;
     int lane_stopping;
     /** Places and waits the lane found out of step with its lists, never counted unless the lane is wrong. */
     uint32_t lane_faults;
@@ -832,26 +831,34 @@ static void run_lane(void *argument) {
     driver->api->mark_thread(driver->engine, 0);
 }
 
+#ifdef WEIVEL_STANDARD_WIRE_LANE_TEST
 /**
- * Queues an item in the engine's order. While the lane holds `lane_capacity` items, or there is no memory for the
- * item or its keys, the drain waits here for an item to finish, as the engine stops taking records past its bound.
- *
- * @implNote The wait cannot deadlock on the lane: an item finishes once its callback returns, a LET_GO, PROVIDER_IDLE
- * or ENDED's on the release thread without blocking and once the releases it waits for returned, a RELEASE's on the
- * pool's release thread, which no serve holds; none of them needs a record the drain has yet to hand on, unless a
- * host's `release` itself waits for one, which `wire_driver.h` forbids as it does for a `serve`.
+ * Set by the lane's test, under the lane's lock, to make the lane find no memory: the testing allocator counts on one
+ * thread only, and the lane allocates while the driver's other threads do.
  */
-static void lane_push(weivel_standard_wire_driver *driver, const lane_item *made) {
+static int lane_memory_refused;
+#endif
+
+/**
+ * Queues an item in the engine's order, never waiting: the lane holds as many items as are pushed, bounded per
+ * connection by the holdings the engine lets one side hand across (spec 9.7). Answers 0, nothing queued, when there was
+ * no memory for the item.
+ */
+static int lane_push(weivel_standard_wire_driver *driver, const lane_item *made) {
     lane_item *item = NULL;
     weivel_standard_lock_acquire(driver->lane_lock);
-    while (driver->lane_live >= driver->lane_capacity || (item = reserve_locked(driver, made)) == NULL) {
-        weivel_standard_lock_wait(driver->lane_lock);
+#ifdef WEIVEL_STANDARD_WIRE_LANE_TEST
+    if (!lane_memory_refused)
+#endif
+        item = reserve_locked(driver, made);
+    if (item != NULL) {
+        driver->lane_live++;
+        activity_begin(driver);
+        enter_locked(driver, item);
+        weivel_standard_lock_wake_waiters(driver->lane_lock);
     }
-    driver->lane_live++;
-    activity_begin(driver);
-    enter_locked(driver, item);
-    weivel_standard_lock_wake_waiters(driver->lane_lock);
     weivel_standard_lock_release(driver->lane_lock);
+    return item != NULL;
 }
 
 /* Connections. */
@@ -1237,8 +1244,11 @@ static void close_connection(driver_connection *connection) {
     weivel_standard_memory_release(connection);
 }
 
-/** Closes the connection's transport at once; the host hears ENDED on the release lane, after the releases. */
-static void act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
+/**
+ * Closes the connection's transport at once; the host hears ENDED on the release lane, after the releases. Answers 0
+ * when the lane had no memory for it, the transport closed all the same, so acting on it again only queues it.
+ */
+static int act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
     driver_connection *connection = unlist_connection(driver, wire_get_u64(record + 8));
     lane_item item;
     record_reader reader;
@@ -1246,7 +1256,7 @@ static void act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *rec
         close_connection(connection);
     }
     if (driver->callbacks.ended == NULL) {
-        return;
+        return 1;
     }
     memset(&item, 0, sizeof item);
     item.kind = LANE_ENDED;
@@ -1256,7 +1266,7 @@ static void act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *rec
     reader.at = record + 20;
     reader.left = length - 20;
     read_text(&reader, item.detail, sizeof item.detail);
-    lane_push(driver, &item);
+    return lane_push(driver, &item);
 }
 
 static void act_on_log(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
@@ -1361,8 +1371,11 @@ static void act_on_serve(weivel_standard_wire_driver *driver, const uint8_t *rec
 /** The bytes of a RELEASE record: its token, connection, capability, operation and what is released. */
 #define RELEASE_BYTES 40u
 
-/** Queues a RELEASE, LET_GO or PROVIDER_IDLE record on the release lane; ignored when the host gave no callback. */
-static void act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind, const uint8_t *record,
+/**
+ * Queues a RELEASE, LET_GO or PROVIDER_IDLE record on the release lane; ignored when the host gave no callback. Answers
+ * 0 when the lane had no memory for it.
+ */
+static int act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind, const uint8_t *record,
                                size_t length) {
     const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
     lane_item item;
@@ -1388,12 +1401,13 @@ static void act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kin
         item.kind = LANE_PROVIDER_IDLE;
         item.has_provider = engine_provider_token(driver->engine, item.first, &item.provider);
     } else {
-        return;
+        return 1;
     }
-    lane_push(driver, &item);
+    return lane_push(driver, &item);
 }
 
-static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
+/** Acts on one record; answers 0 only for a release lane record the lane had no memory for, which waits to be retried. */
+static int act_on_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
     uint32_t kind = wire_get_u32(record);
     switch (kind) {
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR:
@@ -1407,11 +1421,9 @@ static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *re
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE:
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE:
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO:
-        act_on_lane_record(driver, kind, record, length);
-        break;
+        return act_on_lane_record(driver, kind, record, length);
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED:
-        act_on_ended(driver, record, length);
-        break;
+        return act_on_ended(driver, record, length);
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG:
         act_on_log(driver, record, length);
         break;
@@ -1430,6 +1442,58 @@ static void act_on_record(weivel_standard_wire_driver *driver, const uint8_t *re
         break;
     default:
         break;
+    }
+    return 1;
+}
+
+/** A kind no record has, which marks a signal in the area as acted on early. */
+#define RECORD_ACTED_ON 0xFFFFFFFFu
+#define SIGNALS_PER_TAKE 64u
+
+static int is_signal(uint32_t kind) {
+    return kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING || kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME;
+}
+
+/**
+ * Acts on every OUTGOING and RESUME in the area from `from` on, marking each acted on, and on every one still in the
+ * engine's queue, while a record ahead of them waits: each only wakes a connection's writer or reader to look at what
+ * the engine already holds, so acting on one early reorders nothing the host sees.
+ */
+static void deliver_signals(weivel_standard_wire_driver *driver, weivel_standard_wire_engine_area *area, size_t from) {
+    uint32_t kinds[SIGNALS_PER_TAKE];
+    uint64_t connections[SIGNALS_PER_TAKE];
+    size_t taken;
+    size_t at;
+    for (at = from; at + 16 <= area->out_length; at += wire_get_u32(area->out + at + 4)) {
+        uint32_t kind = wire_get_u32(area->out + at);
+        if (is_signal(kind)) {
+            act_on_connection(driver, kind, wire_get_u64(area->out + at + 8));
+            wire_put_u32(area->out + at, RECORD_ACTED_ON);
+        }
+    }
+    do {
+        taken = engine_take_signals(driver->engine, kinds, connections, SIGNALS_PER_TAKE);
+        for (at = 0; at < taken; at++) {
+            act_on_connection(driver, kinds[at], connections[at]);
+        }
+    } while (taken == SIGNALS_PER_TAKE);
+}
+
+/**
+ * Acts on the record at `at`. While the lane has no memory for it, every OUTGOING and RESUME behind it is still acted
+ * on and it is tried again each tick, so a host's release making a stand-in call, which needs its frames written and
+ * its answer read, never waits on the lane; the records behind it otherwise wait, so the lane's order holds.
+ */
+static void act_until_taken(weivel_standard_wire_driver *driver, weivel_standard_wire_engine_area *area, size_t at,
+                            size_t length) {
+    int warned = 0;
+    while (!act_on_record(driver, area->out + at, length)) {
+        if (!warned) {
+            warn(driver, "a record the release lane had no memory for waits until there is");
+            warned = 1;
+        }
+        deliver_signals(driver, area, at + length);
+        weivel_standard_thread_sleep(TIMER_TICK);
     }
 }
 
@@ -1536,6 +1600,7 @@ static int make_room(weivel_standard_wire_driver *driver, weivel_standard_wire_e
         if (drain_is_stopping(driver) || driver_is_stopping(driver)) {
             return 0;
         }
+        deliver_signals(driver, area, area->out_length);
         weivel_standard_thread_sleep(TIMER_TICK);
     }
     return 1;
@@ -1550,7 +1615,7 @@ static void drain_records(weivel_standard_wire_driver *driver, weivel_standard_w
             size_t at = 0;
             while (at + 8 <= area->out_length) {
                 size_t length = wire_get_u32(area->out + at + 4);
-                act_on_record(driver, area->out + at, length);
+                act_until_taken(driver, area, at, length);
                 at += length;
             }
         } else if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_SPACE || !make_room(driver, area, count)) {
@@ -1595,15 +1660,6 @@ static void tick(void *argument) {
 }
 
 /* Making and freeing. */
-
-/**
- * The most items the lane holds: the holdings one side hands across on a connection (spec 9.7's `entries`), since
- * each RELEASE ends one, and never fewer than the slots made with the driver.
- */
-static uint32_t lane_capacity_of(const weivel_standard_wire_driver *driver) {
-    uint32_t entries = ENGINE_OF(driver->engine)->bounds.entries;
-    return entries > LANE_SLOTS ? entries : LANE_SLOTS;
-}
 
 static void free_driver(weivel_standard_wire_driver *driver) {
     weivel_standard_lock_destroy(driver->lock);
@@ -1676,7 +1732,6 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_create(
         free_driver(driver);
         return outcome;
     }
-    driver->lane_capacity = lane_capacity_of(driver);
     driver->release_worker =
         weivel_standard_thread_start(work_releases, driver, WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES);
     driver->lane = weivel_standard_thread_start(run_lane, driver, WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES);

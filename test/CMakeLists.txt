@@ -246,6 +246,7 @@ target_include_directories(wire_driver_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(wire_driver_test PRIVATE weivel_standard_libffi)
 standard_test(wire_lane_test wire_lane_test weivel_standard)
 target_include_directories(wire_lane_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_definitions(wire_lane_test PRIVATE WEIVEL_STANDARD_WIRE_LANE_TEST)
 target_link_libraries(wire_lane_test PRIVATE weivel_standard_libffi)
 
 if(WEIVEL_STANDARD_FUZZ)
