@@ -360,7 +360,11 @@ number: each frame is written whole under the connection's lock. A read or an ac
 ended from another thread, which is how a program shuts a connection down; a connection and a listener are counted, so
 each thread that uses one holds a reference and an interrupt can race a close without touching anything freed. On Windows a listener reuses each pipe instance for the next client, and handing one back discards
 whatever the other side has not read yet, so a closed instance is handed back on the system's thread pool once the
-other side has read everything or left, or after five seconds; the close itself never waits. A write
+other side has read everything or left, or after five seconds; the close itself never waits. Windows counts a read
+still waiting on the other side against what the listener's side may write, as though that many bytes were unread, so
+the standard's reader waits for bytes with a read of none and only then reads them, and an ended connection's
+instance is handed back as soon as the reader has read what was written; a program reading the pipe handle with its
+own threads does the same, or each close of its connection waits out the five seconds. A write
 has no deadline: a peer that stops reading makes its writer wait, so a program never answers a call on the thread that
 reads the connection. The other side closing is read as the end
 of the stream, after which the import side fails every call still waiting.

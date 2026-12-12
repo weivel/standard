@@ -355,9 +355,13 @@ static void check_a_call_crosses_two_drivers_over_the_transport(void) {
     free_host(&exporter);
 }
 
+/** Well under the transport's drain deadline and a served call's bound alike, and far above a loaded runner's jitter. */
+#define PROMPTLY_MILLISECONDS 2000u
+
 /**
  * An export is told each connection it accepted, with the export it serves, and ends it at once: the importer's
- * connection ends, and the withdrawn provider is idle without waiting for its importer.
+ * connection ends, its mirror withdrawn well within the transport's drain deadline, and the withdrawn provider is
+ * idle without waiting for its importer.
  */
 static void check_an_export_ends_a_connection_it_accepted(void) {
     host exporter;
@@ -366,6 +370,7 @@ static void check_an_export_ends_a_connection_it_accepted(void) {
     char endpoint[512];
     uint64_t provider_id;
     uint64_t connection = 0;
+    unsigned long long began;
     weivel_standard_wire_engine_outcome ending;
     memset(&provider, 0, sizeof provider);
     provider.size = (uint32_t)sizeof provider;
@@ -388,9 +393,11 @@ static void check_an_export_ends_a_connection_it_accepted(void) {
     CHECK(read_seen(&importer, &importer.listed) == 2);
     CHECK(await_seen(&exporter, &exporter.accepted));
     CHECK(read_seen(&exporter, &exporter.accepted_export) != 0);
+    began = milliseconds_now();
     ending = weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted));
     CHECK(ending == WEIVEL_STANDARD_WIRE_ENGINE_DONE || ending == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
     CHECK(await_seen(&importer, &importer.withdrawn));
+    CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
     CHECK(weivel_standard_wire_driver_api()->withdraw(weivel_standard_wire_driver_engine(exporter.driver),
                                                       provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_seen(&exporter, &exporter.idle));

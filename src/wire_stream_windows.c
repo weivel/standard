@@ -599,6 +599,23 @@ static int move_some(wire_stream *stream, int reading, void *bytes, DWORD length
     return await_overlapped(stream->pipe, &overlapped, stream->stop_event, milliseconds, moved, reason);
 }
 
+/**
+ * Waits until the pipe holds a byte to read, or the other end left, by a read of no bytes.
+ *
+ * @implNote A pending read counts against the other end's write quota, so a reader blocked in a read of `n` bytes reads
+ * to a listener's close as `n` bytes still unread and holds it for the whole WEIVEL_STANDARD_WIRE_DRAIN_DEADLINE; a
+ * read of no bytes takes none of the quota.
+ */
+static int await_readable(wire_stream *stream, DWORD milliseconds, DWORD *reason) {
+    char none;
+    DWORD available = 0;
+    DWORD moved = 0;
+    if (PeekNamedPipe(stream->pipe, NULL, 0, NULL, &available, NULL) && available > 0) {
+        return 1;
+    }
+    return move_some(stream, 1, &none, 0, milliseconds, &moved, reason);
+}
+
 static DWORD chunk_of(size_t left) {
     return left > (size_t)MAXDWORD ? MAXDWORD : (DWORD)left;
 }
@@ -611,7 +628,8 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *st
     while (*received < length) {
         DWORD moved = 0;
         DWORD reason = 0;
-        if (!move_some(stream, 1, at + *received, chunk_of(length - *received), wait, &moved, &reason)) {
+        if (!await_readable(stream, wait, &reason) ||
+            !move_some(stream, 1, at + *received, chunk_of(length - *received), wait, &moved, &reason)) {
             if (reason == WAIT_TIMEOUT) {
                 return WIRE_STREAM_TIMED_OUT;
             }

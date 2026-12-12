@@ -33,6 +33,8 @@ void flag_set(guarded_flag *flag);
 int flag_read(guarded_flag *flag);
 void flag_destroy(guarded_flag *flag);
 void sleep_milliseconds(unsigned milliseconds);
+/** A monotonic clock in milliseconds, for timing how long something took. */
+unsigned long long milliseconds_now(void);
 
 /** Waits up to ten seconds for a flag another thread sets; 0 when it never was, so a test fails rather than hangs. */
 int wait_for(guarded_flag *flag);
