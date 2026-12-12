@@ -80,7 +80,9 @@ typedef struct weivel_standard_wire_driver_callbacks {
     /**
      * Run the release `operation` of the provider `token` on what it answered, `released` (HOST's adopted handle's
      * token, HOST_NATIVE's answer pointer), on the release thread, without blocking. A release once drained is never
-     * dropped.
+     * dropped. A call made from a release-thread callback into this program's own HOST provider is refused as a
+     * marked thread's wait (spec 10.7), and a release on that thread does not wait for calls still running into
+     * ENGINE-served definitions lent with the handle.
      */
     void (*release)(void *context, uint64_t token, uint32_t operation, uint64_t released);
     /**

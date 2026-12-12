@@ -289,7 +289,9 @@ with the driver: a drop never overtakes the release before it, a plugin is deact
 the pool's ceiling never holds a release back, and a release once drained is never dropped for want of memory, the
 drain waiting for a free slot instead. Those callbacks must not block; the release thread is marked as the engine's
 (`mark_thread`), so a handle one of them releases through a stand-in is released without waiting for the peer to
-release what its call lent, and a stand-in call one makes anyway waits as a marked thread does (spec 10.7). A C
+release what its call lent, and a stand-in call one makes anyway waits as a marked thread does (spec 10.7): a call
+from one into this program's own HOST provider is refused as such a wait, and a release on that thread does not wait
+for calls still running into ENGINE-served definitions lent with the handle. A C
 provider's release run past the pool's ceiling waits in the driver for the next pool thread to finish. `destroy` ends
 the connections, then waits until the pool, the drain and the release thread are all quiet at once, since each can
 give the others work, and only then stops them, so every release an ending causes still reaches its provider or the

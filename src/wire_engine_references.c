@@ -259,15 +259,13 @@ static engine_reference *make_reference(engine *engine, uint32_t kind, void *poi
 
 /* What a staging handed, undone when its part or its record does not reach the binding. */
 
-/** Undoes one handing of `id`: a description or a received handle handed more than once keeps its other handings. */
+/** Undoes one handing of `id`: a description handed more than once keeps its other handings. */
 static void undo_handing(engine *engine, uint64_t id) {
     engine_reference *reference;
     engine_reference *gone = NULL;
     weivel_standard_lock_acquire(engine->references_lock);
     reference = reference_of_id_locked(engine, id);
-    if (reference != NULL &&
-        !((reference->kind == REFERENCE_DESCRIPTION || reference->kind == REFERENCE_HANDLE) &&
-          --reference->handings > 0)) {
+    if (reference != NULL && !(reference->kind == REFERENCE_DESCRIPTION && --reference->handings > 0)) {
         unlink_locked(engine, reference);
         gone = reference;
     }
@@ -353,18 +351,14 @@ static weivel_status identify_received(engine_staging *staging, const char *type
         if (received->reference != 0) {
             named = reference_of_id_locked(engine, received->reference);
         }
-        if (named != NULL) {
-            named->handings++;
-            *id = named->id;
-        }
         weivel_standard_lock_release(engine->references_lock);
         if (named != NULL) {
+            *id = named->id;
             status = WEIVEL_STATUS_OK;
         } else {
             made = new_reference(engine, REFERENCE_HANDLE, handle, type);
             if (made != NULL) {
                 made->answered_by = received->target;
-                made->handings = 1;
             }
             if (made != NULL && !link_reference(engine, made, connection)) {
                 made = NULL;
@@ -377,10 +371,7 @@ static weivel_status identify_received(engine_staging *staging, const char *type
         }
     }
     weivel_standard_lock_release(connection->lock);
-    if (made != NULL) {
-        return note_made(staging, made->id);
-    }
-    return status == WEIVEL_STATUS_OK ? note_made(staging, *id) : status;
+    return made == NULL ? status : note_made(staging, made->id);
 }
 
 static weivel_status identify_handle(void *context, const char *type, void *handle, uint64_t *id) {

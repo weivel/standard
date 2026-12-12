@@ -41,6 +41,8 @@ typedef struct host {
     /** What each natively served `open` answers as its cursor, one byte apart, and how many it answered. */
     char cursor[64];
     size_t opened;
+    /** A reference the next `release` releases through the engine, which queues its LET_GO from the release thread. */
+    uint64_t release_on_release;
     /** How many releases reached `release`, and how long `ended` takes. */
     uint64_t releases;
     unsigned ended_milliseconds;
@@ -674,11 +676,17 @@ static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t oper
 static void on_release(void *context, uint64_t token, uint32_t operation, uint64_t released) {
     host *seen = context;
     unsigned milliseconds;
+    uint64_t releasing;
     weivel_standard_lock_acquire(seen->lock);
     milliseconds = seen->release_milliseconds;
+    releasing = seen->release_on_release;
+    seen->release_on_release = 0;
     weivel_standard_lock_release(seen->lock);
     if (milliseconds > 0) {
         sleep_milliseconds(milliseconds);
+    }
+    if (releasing != 0) {
+        weivel_standard_wire_driver_api()->release(weivel_standard_wire_driver_engine(seen->driver), releasing, NULL);
     }
     weivel_standard_lock_acquire(seen->lock);
     seen->release_done = 1;
@@ -1426,6 +1434,37 @@ static void check_the_release_thread_never_waits_on_a_dropped_handle(void) {
     flag_destroy(&provider.gate);
 }
 
+/**
+ * A slow release callback that then releases an adopted handle while destroy runs queues that handle's LET_GO from
+ * the release thread, after the drain had drained everything; destroy still hands it to the host before it returns.
+ */
+static void check_destroy_delivers_what_a_release_callback_queues(void) {
+    served_pair made;
+    weivel_standard_wire_engine_adoption adoption;
+    probe_cursor *cursor = NULL;
+    uint64_t adopted = 0;
+    uint64_t generation = 0;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        memset(&adoption, 0, sizeof adoption);
+        adoption.size = (uint32_t)sizeof adoption;
+        adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_HANDLE;
+        adoption.token = CURSOR_TOKEN;
+        adoption.handle_type = "probe_cursor";
+        CHECK(weivel_standard_wire_driver_api()->adopt(weivel_standard_wire_driver_engine(made.exporter.driver),
+                                                       &adoption, &adopted, &generation) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        weivel_standard_lock_acquire(made.exporter.lock);
+        made.exporter.release_on_release = adopted;
+        made.exporter.release_milliseconds = 300;
+        weivel_standard_lock_release(made.exporter.lock);
+    }
+    weivel_standard_wire_driver_destroy(made.exporter.driver);
+    made.exporter.driver = NULL;
+    CHECK(adopted != 0 && made.exporter.let_go_reference == adopted);
+    free_served_pair(&made);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -1453,6 +1492,7 @@ int main(void) {
     check_a_release_past_the_ceiling_runs_once_a_thread_is_free();
     check_destroy_runs_every_engine_release_at_a_ceiling_of_one();
     check_the_release_thread_never_waits_on_a_dropped_handle();
+    check_destroy_delivers_what_a_release_callback_queues();
     endpoints_end();
     return check_summary("wire_driver_test");
 }
