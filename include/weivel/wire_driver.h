@@ -68,15 +68,16 @@ typedef struct weivel_standard_wire_driver_callbacks {
     void (*connected)(void *context, uint64_t connection, uint64_t export_id);
     /**
      * A call into a HOST or HOST_NATIVE provider, on a pool thread of its own: make it, then answer `call` once with
-     * the engine's `answer`, on this thread or any other, a connection's end included. `native` is HOST_NATIVE's
+     * the engine's `answer`, on this thread or any other, a connection's end included. `capability` is the index of the
+     * capability called in the provider's list, and `operation` is that capability's. `native` is HOST_NATIVE's
      * arguments, the engine's until that `answer` returns; `inputs` is HOST's staged inputs, the driver's copy until
      * this returns. Every reference those inputs carry (a received handle, definition or description) is the host's
      * from here on, which ends its holding of each with the engine's `release`, as for any reference it is handed.
      * With no `serve`, no thread left under the ceiling or no memory, the driver answers REFUSED, naming why, and
      * the references the inputs carried are undone with it.
      */
-    void (*serve)(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking, void *native,
-                  const uint8_t *inputs, size_t inputs_length);
+    void (*serve)(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
+                  uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length);
     /**
      * Run the release `operation` of the provider `token` on what it answered, `released` (HOST's adopted handle's
      * token, HOST_NATIVE's answer pointer), on the release thread, without blocking. A release once drained is never

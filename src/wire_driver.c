@@ -67,6 +67,7 @@ typedef struct driver_job {
     uint64_t subject;
     /** SERVE: the native arguments. */
     uint64_t extra;
+    uint32_t capability;
     uint32_t operation;
     uint32_t blocking;
     uint8_t *inputs;
@@ -195,7 +196,7 @@ static void do_job(weivel_standard_wire_driver *driver, const driver_job *job) {
         driver->api->run(driver->engine, job->id, NULL, NULL);
         break;
     case JOB_SERVE:
-        callbacks->serve(callbacks->context, job->id, job->subject, job->operation, job->blocking,
+        callbacks->serve(callbacks->context, job->id, job->subject, job->capability, job->operation, job->blocking,
                          (void *)(uintptr_t)job->extra, job->inputs, job->inputs_length);
         break;
     }
@@ -773,7 +774,7 @@ static const char MEMORY_REFUSAL[] = "this program had no memory to hand the cal
 static const char SHORT_REFUSAL[] = "the driver could not read the call whole";
 
 /** The bytes of a SERVE record before its staged inputs. */
-#define SERVE_INPUTS 40u
+#define SERVE_INPUTS 44u
 
 static void warn(weivel_standard_wire_driver *driver, const char *text) {
     if (driver->callbacks.log != NULL) {
@@ -790,9 +791,10 @@ static driver_job *serve_job(const uint8_t *record, size_t length) {
     job->kind = JOB_SERVE;
     job->id = wire_get_u64(record + 8);
     job->subject = wire_get_u64(record + 16);
-    job->operation = wire_get_u32(record + 24);
-    job->blocking = wire_get_u32(record + 28);
-    job->extra = wire_get_u64(record + 32);
+    job->capability = wire_get_u32(record + 24);
+    job->operation = wire_get_u32(record + 28);
+    job->blocking = wire_get_u32(record + 32);
+    job->extra = wire_get_u64(record + 36);
     job->inputs_length = length - SERVE_INPUTS;
     if (job->inputs_length > 0) {
         job->inputs = weivel_standard_memory_allocate(job->inputs_length);

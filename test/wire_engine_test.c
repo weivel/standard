@@ -845,6 +845,20 @@ static weivel_standard_wire_engine *bare_engine(const weivel_standard_wire_engin
     return engine;
 }
 
+/** A binding built before the SERVE record was reshaped is served no table and no engine. */
+static void check_a_binding_older_than_the_serve_record_is_refused(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine_options options;
+    weivel_standard_wire_engine *engine = NULL;
+    CHECK(weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1) == NULL);
+    memset(&options, 0, sizeof options);
+    options.size = (uint32_t)sizeof options;
+    options.version = WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1;
+    options.submit = refuse_runs;
+    CHECK(api->create(&options, &engine) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED && engine == NULL);
+}
+
 static uint64_t open_bare(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
                           uint32_t role, uint64_t export_id, uint8_t seed, held_bytes *written) {
     weivel_standard_wire_engine_opening opening;
@@ -2088,6 +2102,7 @@ int main(void) {
     RUN(check_a_second_provider_of_one_name_is_refused);
     RUN(check_a_wrong_secret_is_refused);
     RUN(check_nonces_are_refused_when_zero_or_repeated);
+    RUN(check_a_binding_older_than_the_serve_record_is_refused);
     RUN(check_an_answered_definition_is_called_and_handed_back);
     RUN(check_a_held_answer_releases_its_definition_across);
     RUN(check_a_drop_fails_the_call_waiting_on_it);

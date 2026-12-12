@@ -239,13 +239,15 @@ typedef struct host_binding {
     uint8_t answered[512];
     size_t answered_length;
     uint32_t adopted_served;
+    /** A bit per capability index a SERVE of HOST_TOKEN named. */
+    uint32_t capabilities_served;
     guarded_flag gated_seen;
     guarded_flag gate;
 } host_binding;
 
 #define HOST_TOKEN 77u
 #define CURSOR_TOKEN 900u
-#define SERVE_INPUTS 40u
+#define SERVE_INPUTS 44u
 #define ADOPTED_TOKEN 55u
 #define GATED_TOKEN 56u
 
@@ -258,14 +260,15 @@ static void answer_staged(pair_side *side, uint64_t call, uint32_t status, const
     CHECK(side->api->answer(side->engine, &area, call, status) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
 }
 
-static void serve_scalars_staged(pair_side *side, uint64_t call, const uint8_t *inputs) {
+/** Answers `scalars`, its `grown` 10 higher per capability index, so a caller sees which capability answered. */
+static void serve_scalars_staged(pair_side *side, uint64_t call, uint32_t capability, const uint8_t *inputs) {
     staged_bytes answers;
     answers.length = 0;
     put_u32(&answers, ~wire_get_u32(inputs));
     put_u64(&answers, wire_get_u64(inputs + 4) * 2);
     put_u64(&answers, (uint64_t)(-(int64_t)wire_get_u64(inputs + 12)));
     put_f64(&answers, get_f64(inputs + 20) / 2);
-    put_u64(&answers, wire_get_u64(inputs + 28) + 1);
+    put_u64(&answers, wire_get_u64(inputs + 28) + 1 + 10u * capability);
     answer_staged(side, call, WEIVEL_STATUS_OK, &answers);
 }
 
@@ -332,7 +335,8 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
     if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE && wire_get_u64(record + 16) == ADOPTED_TOKEN) {
         staged_bytes nothing;
         nothing.length = 0;
-        CHECK(wire_get_u32(record + 24) == 0 && wire_get_u64(record + SERVE_INPUTS) == 3);
+        CHECK(wire_get_u32(record + 24) == 0 && wire_get_u32(record + 28) == 0);
+        CHECK(wire_get_u64(record + SERVE_INPUTS) == 3);
         weivel_standard_lock_acquire(side->lock);
         binding->adopted_served++;
         weivel_standard_lock_release(side->lock);
@@ -348,14 +352,18 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
         answer_staged(side, wire_get_u64(record + 8), WEIVEL_STATUS_OK, &nothing);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
         uint64_t call = wire_get_u64(record + 8);
-        uint32_t operation = wire_get_u32(record + 24);
-        uint64_t native = wire_get_u64(record + 32);
-        CHECK(wire_get_u64(record + 16) == HOST_TOKEN);
+        uint32_t capability = wire_get_u32(record + 24);
+        uint32_t operation = wire_get_u32(record + 28);
+        uint64_t native = wire_get_u64(record + 36);
+        CHECK(wire_get_u64(record + 16) == HOST_TOKEN && capability < 32);
+        weivel_standard_lock_acquire(side->lock);
+        binding->capabilities_served |= 1u << (capability % 32);
+        weivel_standard_lock_release(side->lock);
         CHECK((native != 0) == (binding->serving == WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE));
         if (operation == PROBE_SCALARS && native != 0) {
             serve_scalars_natively(side, call, (void **)(uintptr_t)native);
         } else if (operation == PROBE_SCALARS) {
-            serve_scalars_staged(side, call, record + SERVE_INPUTS);
+            serve_scalars_staged(side, call, capability, record + SERVE_INPUTS);
         } else if (operation == PROBE_OPEN) {
             serve_open(side, binding, call);
         } else if (operation == PROBE_STEP) {
@@ -384,24 +392,26 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
     }
 }
 
-/** Stands `capability` as one provider of the exporter, served `serving`; the importer holds its contract too. */
-static int stand_served_as(pair *made, const char *capability, const weivel_standard_description *description,
-                           uint32_t serving, const void *definition) {
-    const char *capabilities[1];
-    const void *definitions[1];
+/**
+ * Stands `count` capabilities, each described by `description`, as one provider of the exporter served `serving`;
+ * the importer holds their contracts too.
+ */
+static int stand_served_list(pair *made, const char *const *capabilities, const void *const *definitions,
+                             size_t count, const weivel_standard_description *description, uint32_t serving) {
     weivel_standard_host_export planned;
     weivel_standard_wire_engine_provider provider;
     uint64_t id = 0;
-    capabilities[0] = capability;
-    definitions[0] = definition;
+    size_t at;
     made->importer.forgets = 1;
-    CHECK(made->exporter.api->contract(made->exporter.engine, capability, description, NULL) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    CHECK(made->importer.api->contract(made->importer.engine, capability, description, NULL) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    for (at = 0; at < count; at++) {
+        CHECK(made->exporter.api->contract(made->exporter.engine, capabilities[at], description, NULL) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(made->importer.api->contract(made->importer.engine, capabilities[at], description, NULL) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
     memset(&planned, 0, sizeof planned);
     planned.capabilities = capabilities;
-    planned.capability_count = 1;
+    planned.capability_count = count;
     CHECK(made->exporter.api->export_capabilities(made->exporter.engine, &planned, &made->exporter.export_id) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     memset(&provider, 0, sizeof provider);
@@ -412,11 +422,21 @@ static int stand_served_as(pair *made, const char *capability, const weivel_stan
     provider.token = HOST_TOKEN;
     provider.capabilities = capabilities;
     provider.definitions = definitions;
-    provider.capability_count = 1;
+    provider.capability_count = count;
     CHECK(made->exporter.api->provide(made->exporter.engine, made->exporter.export_id, &provider, &id) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     return pair_open(made, PAIR_SECRET, PAIR_SECRET) &&
            pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1);
+}
+
+/** Stands `capability` as one provider of the exporter, served `serving`; the importer holds its contract too. */
+static int stand_served_as(pair *made, const char *capability, const weivel_standard_description *description,
+                           uint32_t serving, const void *definition) {
+    const char *capabilities[1];
+    const void *definitions[1];
+    capabilities[0] = capability;
+    definitions[0] = definition;
+    return stand_served_list(made, capabilities, definitions, 1, description, serving);
 }
 
 static int stand_served(pair *made, uint32_t serving, const void *definition) {
@@ -486,6 +506,50 @@ static void check_a_native_provider_answers_in_c_memory(void) {
         check_scalars_cross(mirror);
         CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 1);
     }
+    pair_free(&made);
+}
+
+/** Calls `scalars` on the importer's stand-in for `capability`, answering the `grown` it was answered. */
+static size_t scalars_grown_through(pair *made, const char *capability) {
+    const void *definition = NULL;
+    const probe *mirror;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    CHECK(made->importer.api->stand_in(made->importer.engine, pair_mirror_named(&made->importer, capability),
+                                       &definition) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    mirror = definition;
+    if (mirror == NULL) {
+        return 0;
+    }
+    CHECK(mirror->scalars(mirror->context, 0x0F, 21, -5, 3.5, 9, &inverted, &doubled, &negated, &half, &grown) ==
+          WEIVEL_STATUS_OK);
+    return grown;
+}
+
+/**
+ * A HOST provider of two capabilities under one token: each SERVE names the index of the capability called in the
+ * provider's list, so the binding answers each caller as the capability it called.
+ */
+static void check_a_host_provider_of_two_capabilities_names_each(void) {
+    static const char *const capabilities[2] = {"probe", "twin"};
+    static const void *const definitions[2] = {NULL, NULL};
+    pair made;
+    host_binding binding;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served_list(&made, capabilities, definitions, 2, wire_probe_description(),
+                            WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST));
+    CHECK(scalars_grown_through(&made, "twin") == 20);
+    CHECK(scalars_grown_through(&made, "probe") == 10);
+    weivel_standard_lock_acquire(made.exporter.lock);
+    CHECK(binding.capabilities_served == 3u);
+    weivel_standard_lock_release(made.exporter.lock);
     pair_free(&made);
 }
 
@@ -1015,36 +1079,6 @@ static void check_releasing_a_handle_refuses_serves_queued_for_what_its_call_len
     flag_destroy(&subscription_released);
     flag_destroy(&held.returned);
     flag_destroy(&queued.returned);
-}
-
-static void check_a_version_2_binding_is_handed_no_staged_record(void) {
-    pair made;
-    host_binding binding;
-    const probe *mirror;
-    staged_bytes inputs = scalars_inputs(0x0F, 21, -5, 3.5, 9);
-    weivel_standard_wire_engine_area area = area_of(&inputs);
-    uint32_t inverted = 0;
-    uint64_t doubled = 0;
-    int64_t negated = 0;
-    double half = 0;
-    size_t grown = 0;
-    uint64_t call = 0;
-    memset(&binding, 0, sizeof binding);
-    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
-    CHECK(pair_make_versions(&made, 2, 2));
-    made.exporter.user = &binding;
-    made.exporter.on_record = act_as_host;
-    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
-    mirror = mirror_of(&made);
-    CHECK(mirror != NULL);
-    if (mirror != NULL) {
-        CHECK(mirror->scalars(mirror->context, 0x0F, 21, -5, 3.5, 9, &inverted, &doubled, &negated, &half, &grown) ==
-              WEIVEL_STATUS_REFUSED);
-    }
-    CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
-    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
-    pair_free(&made);
 }
 
 /* What a binding holds stays sound while the engine frees, refuses and counts around it. */
@@ -1598,6 +1632,7 @@ int main(void) {
     RUN(check_a_whole_sample_round_trips);
     RUN(check_a_host_provider_answers_staged);
     RUN(check_a_native_provider_answers_in_c_memory);
+    RUN(check_a_host_provider_of_two_capabilities_names_each);
     RUN(check_a_binding_calls_a_mirror_and_invokes_c);
     RUN(check_a_host_reflection_leaves_no_block);
     RUN(check_a_staged_reflection_leaves_no_block);
@@ -1605,7 +1640,6 @@ int main(void) {
     RUN(check_an_adopted_definition_is_served_as_serve_records);
     RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
     RUN(check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent);
-    RUN(check_a_version_2_binding_is_handed_no_staged_record);
     RUN(check_a_handle_reference_outliving_its_handle_answers_ended);
     RUN(check_a_marked_call_is_marked_before_its_frame_leaves);
     RUN(check_two_marked_threads_each_refuse_what_is_nested_in_their_wait);
