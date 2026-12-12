@@ -337,10 +337,10 @@ static void check_held_records_drain_promptly(void) {
 
 int main(void) {
     seen.lock = weivel_standard_lock_create();
+    check_a_providers_releases_run_alongside_each_other();
     check_a_let_go_waits_for_its_definition_served_as_a_provider();
     check_a_let_go_waits_for_every_release_of_its_value(1);
     check_a_let_go_waits_for_every_release_of_its_value(0);
-    check_a_providers_releases_run_alongside_each_other();
     check_an_ended_waits_for_its_own_connection_only();
     check_an_ended_waits_for_a_let_go_tied_to_its_connection();
     check_held_records_drain_promptly();
