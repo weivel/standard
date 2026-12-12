@@ -1460,6 +1460,9 @@ describe_outcome describe_resolve(describe_model *model, const describe_names *n
     if (outcome == DESCRIBE_DONE) {
         outcome = every_type(&state, resolve_borrowed_inputs);
     }
+    if (outcome == DESCRIBE_DONE) {
+        outcome = describe_resolve_cancels(model, refusal);
+    }
     for (at = 0; outcome == DESCRIBE_DONE && at < model->handle_count; at++) {
         outcome = resolve_handle(&state, &model->handles[at]);
     }

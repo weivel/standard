@@ -36,6 +36,12 @@ static void release_operation(describe_operation *operation) {
     weivel_standard_memory_release(operation->doc);
     weivel_standard_memory_release(operation->returned.base);
     weivel_standard_memory_release(operation->frees);
+    for (at = 0; at < operation->copy_count; at++) {
+        weivel_standard_memory_release(operation->copies[at].to);
+        weivel_standard_memory_release(operation->copies[at].from);
+    }
+    weivel_standard_memory_release(operation->copies);
+    weivel_standard_memory_release(operation->cancelled);
 }
 
 static void release_type(describe_type *type) {

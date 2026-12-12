@@ -111,7 +111,9 @@ static const weivel_standard_description paths_description = {
     .definition_count = 0,
     .answered_by = NULL,
     .borrowing = NULL,
-    .borrowing_count = 0};
+    .borrowing_count = 0,
+    .cancels = NULL,
+    .cancel_count = 0};
 
 WEIVEL_STANDARD_API const weivel_standard_description *describe_paths(void);
 

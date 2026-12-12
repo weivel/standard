@@ -870,6 +870,24 @@ static const refused_case REFUSED_CASES[] = {
     {REFUSED("blocking_release.h"), 13, "the release `release_answer` is tagged `@blocking`"},
     {REFUSED("borrows_release.h"), 13, "the release `release_answer` is tagged `@borrows`"},
     {REFUSED("borrows_nothing.h"), 6, "the operation `run` is tagged `@borrows` and is handed no definition"},
+    {REFUSED("cancels_release.h"), 10, "the release `release_ticket` is tagged `@cancels`, and a release cancels "
+                                       "nothing"},
+    {REFUSED("cancels_blocking.h"), 8, "the operation `cancel` is tagged `@cancels` and `@blocking`"},
+    {REFUSED("cancels_nothing_named.h"), 8, "the operation `cancel` is tagged `@cancels` and names no operation"},
+    {REFUSED("cancels_unknown.h"), 8, "the operation `cancel` is tagged `@cancels linger`, and `probe_waiter` has no "
+                                      "operation `linger`"},
+    {REFUSED("cancels_twice.h"), 10, "the operation `stop` is tagged `@cancels wait`, which `cancel` cancels already"},
+    {REFUSED("cancels_bad_pair.h"), 8, "the operation `cancel` is tagged `@cancels` with `ticket=`, which is no "
+                                       "`<to>=<from>` pair"},
+    {REFUSED("cancels_pair_not_taken.h"), 8, "the operation `cancel` is tagged `@cancels` with `receipt=ticket`, and "
+                                             "`receipt` is no scalar or text it takes"},
+    {REFUSED("cancels_pair_twice.h"), 8, "the operation `cancel` is tagged `@cancels` and fills `ticket` twice"},
+    {REFUSED("cancels_texts.h"), 8, "the operation `cancel` is tagged `@cancels` and takes `names`, which no copy can "
+                                    "fill"},
+    {REFUSED("cancels_unresolved.h"), 8, "the operation `cancel` is tagged `@cancels`, and `receipt` copies "
+                                         "`receipt`, which `wait` takes as no scalar or text"},
+    {REFUSED("cancels_other_kind.h"), 8, "the operation `cancel` is tagged `@cancels`, and `ticket` copies `ticket` "
+                                         "of `wait`, which is of another kind or type"},
     {REFUSED("definition_input_mutable.h"), 12, "the parameter `counter` of type `probe_counter *` is not in "
                                                 "weivel's description grammar"},
     {REFUSED("described_definition_alone.h"), 3, "`definition` is a `const void *`: a definition described beside it "
@@ -1001,6 +1019,47 @@ static void reads_a_definition_held_and_answered_and_an_operation_that_blocks(vo
         check_nullable(reach.definitions[1], "probe_remote", "reach", "definitions[1]");
     }
     describe_reach_release(&reach);
+    describe_model_release(&model);
+}
+
+static void check_copies(const describe_model *model, const char *operation, const char *cancelled,
+                         const describe_copy *expected, size_t count) {
+    const describe_type *type = describe_model_type(model, "probe_waiter");
+    const describe_operation *found = type == NULL ? NULL : describe_type_operation(type, operation);
+    size_t at;
+    CHECK(found != NULL);
+    if (found == NULL) {
+        return;
+    }
+    check_nullable(found->cancelled, cancelled, operation, "cancelled");
+    check_number((uint32_t)found->copy_count, (uint32_t)count, operation, "copy_count");
+    for (at = 0; at < count && at < found->copy_count; at++) {
+        check_nullable(found->copies[at].to, expected[at].to, operation, "to");
+        check_nullable(found->copies[at].from, expected[at].from, operation, "from");
+    }
+}
+
+/**
+ * A cancel copies every scalar and text it takes from the same path of the cancelled operation's inputs, through the
+ * pointers to structs it takes, a leading `size` aside, unless a pair names another source.
+ */
+static void resolves_the_copies_of_each_cancel(void) {
+    describe_model model;
+    const char *paths[] = {FIXTURE("cancels.h")};
+    describe_names names = describe_names_of_the_standard();
+    static const describe_copy ticket[] = {{"ticket", "ticket"}};
+    static const describe_copy argument[] = {{"argument.token", "argument.token"},
+                                             {"argument.note.token", "argument.note.token"},
+                                             {"argument.note.label", "argument.note.label"},
+                                             {"argument.note.volume", "argument.note.volume"},
+                                             {"receipt", "argument.token"}};
+    if (read_all(&model, paths, COUNT_OF(paths), &names) != DESCRIBE_DONE) {
+        CHECK(0);
+        return;
+    }
+    check_copies(&model, "cancel", "wait", ticket, COUNT_OF(ticket));
+    check_copies(&model, "cancel_handling", "handle", argument, COUNT_OF(argument));
+    check_copies(&model, "wait", NULL, NULL, 0);
     describe_model_release(&model);
 }
 
@@ -1211,6 +1270,7 @@ int main(void) {
     refuses_a_reach_its_definition_cannot_release();
     reads_a_definition_held_and_answered_and_an_operation_that_blocks();
     reads_a_definition_handed_in();
+    resolves_the_copies_of_each_cancel();
     reads_a_definition_both_scanned_and_described_elsewhere();
     refuses_a_struct_named_as_described_elsewhere();
     reads_a_definition_described_beside_it();

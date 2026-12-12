@@ -275,7 +275,9 @@ static const weivel_standard_description secrets_description = {
     .definition_count = 0,
     .answered_by = NULL,
     .borrowing = NULL,
-    .borrowing_count = 0};
+    .borrowing_count = 0,
+    .cancels = NULL,
+    .cancel_count = 0};
 
 const weivel_standard_description *describe_secrets(void);
 
