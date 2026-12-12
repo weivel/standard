@@ -224,8 +224,8 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 6: version 5 put the capability a call is for into the SERVE record, and version 6 the capability a
-release is for into the RELEASE record; while the engine is pre-release a reshaped record serves only the version it
+surface is version 6: version 5 put the capability a call is for into the SERVE record, and version 6 the connection
+and the capability a release is for into the RELEASE record; while the engine is pre-release a reshaped record serves only the version it
 lands in, so no binding below version 6 is served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
@@ -246,10 +246,13 @@ one provider of several capabilities routes each call; HOST_NATIVE's carry the c
 pointer per parameter after the context, as libffi passes them, the binding writing each answer where its pointer
 points. What a HOST_NATIVE provider answered goes back to it in RELEASE records naming the answer's pointer; an adopted
 handle a HOST provider answered stays held until the peer releases it, when a RELEASE record names its token and a
-LET_GO record lets the binding drop it. A RELEASE names the provider's token and the index of the capability whose
-release it runs, as a SERVE does, since two capabilities of one provider may answer the same handle number; a LET_GO
-needs no capability, since the reference and generation it names are the engine's own, unique in the engine. A call into a HOST provider nested in the call a marked thread waits on is
-refused at once, since only that thread could serve it.
+LET_GO record lets the binding drop it. A RELEASE names the provider's token, the connection whose holding it ends and
+the index of the capability whose release it runs, as a SERVE does, since two capabilities of one provider may answer
+the same handle number. The connection is never 0: every RELEASE comes of a call served over a connection (its answer
+failing to cross, released by the peer, or ended with the connection) and is queued before that connection's ENDED. A
+LET_GO needs no capability, since the reference and generation it names are the engine's own, unique in the engine.
+A call into a HOST provider nested in the call a marked thread waits on is refused at once, since only that thread
+could serve it.
 
 A binding lends a definition of its own by adopting it with its description, offered mask and token: the engine lends
 it under an entry like any C definition, and serves each call into it from across as a SERVE record naming that
@@ -299,10 +302,11 @@ kept in a slot made with the driver, or past the slots in memory of its own, unt
 returned, so a release once drained is never dropped for want of memory. It never blocks: it hands each RELEASE to
 `release` on a pool thread, since a provider's release may block (spec 9.5), and it runs the others itself once no
 earlier record they wait behind is left: a LET_GO behind the releases still running of what it drops, a
-PROVIDER_IDLE behind its provider's (the RELEASE's token), and an ENDED behind every release queued before it, since a
-RELEASE names no connection. So a drop never comes before or during the release that still uses its object, and a
-plugin is deactivated, or a connection reported ended, only after the releases queued before; the records of other
-providers keep flowing past one whose release blocks, and one provider's releases may run alongside each other, a
+PROVIDER_IDLE behind its provider's (the RELEASE's token), and an ENDED behind its own connection's (the RELEASE's
+connection) and the drops waiting for them. So a drop never comes before or during the release that still uses its
+object, and a plugin is deactivated, or a connection reported ended, only after its releases queued before; the
+records of other providers and the ENDED of other connections keep flowing past one whose release blocks, and one
+provider's releases may run alongside each other, a
 release waiting only behind a record of its own provider still held back. A release past the pool's ceiling waits
 for the next pool thread to finish, as an engine run flagged a release does, and one the pool cannot take at all
 runs on the release thread. `let_go`, `provider_idle` and `ended` must not block; the release thread is marked as the
