@@ -179,11 +179,12 @@ its updates, each connection's tables and counts, the bounds, a connection's end
 invoker, as an engine that does no I/O. A host program moves the bytes with its own transport, hands them to `feed`,
 and acts on the records it drains; the engine calls out only through `wake`, `submit` (the host's pool) and each
 connection's non-blocking `try_write`. `submit` is told which runs are releases
-(`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`, from version 4): a release is never refused (spec 9.3), so a pool takes one past its ceiling and runs it on the next
-thread that comes free. A release a pool answers 0 for anyway, as a binding of version 3 does at its ceiling, waits in
-the engine until another run ends or the host calls `advance`. It is reached through the one table `weivel_standard_wire_engine_api` answers,
-so a process holds one engine, one libffi and one set of tables however many languages load the standard. The staged
-form a binding hands it values in is `include/weivel/wire_staged.h`, frozen apart from the wire. libffi is a pinned
+(`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`, from version 4): a release is never refused (spec 9.3), so a pool takes
+one past its ceiling and runs it on the next thread that comes free. A release a pool answers 0 for anyway, as a binding
+of version 3 does at its ceiling, waits in the engine until another run ends or the host calls `advance`. It is reached
+through the one table `weivel_standard_wire_engine_api` answers, so a process holds one engine, one libffi and one set
+of tables however many languages load the standard. The staged form a binding hands it values in is
+`include/weivel/wire_staged.h`, frozen apart from the wire. libffi is a pinned
 sibling, `siblings/libffi`, built from source by `cmake/libffi.cmake` and linked statically with hidden visibility.
 
 Each connection's tables follow the counting above. Both sides number their calls from 1, so a side keys a holding
