@@ -31,9 +31,16 @@ typedef struct driver_connection {
     uint64_t id;
     /** The export an accepted connection serves; 0 for an import. */
     uint64_t export_id;
+    /**
+     * Guarded by the driver's lock, as `writer` while the threads start: NULL once the reader closed it, after which
+     * nothing uses it. Only the reader closes it while the reader runs, so a thread holding the driver's lock may use
+     * it without a reference of its own.
+     */
     weivel_standard_wire_connection *transport;
     weivel_standard_thread *reader;
     weivel_standard_thread *writer;
+    /** Set by the reader once it joined the writer, before it lets go of the transport. */
+    int writer_joined;
     /** Guards the flags below. */
     weivel_standard_lock *lock;
     int write_wanted;
@@ -429,6 +436,34 @@ static int read_frame(driver_connection *connection, uint8_t *chunk) {
     return 1;
 }
 
+static void signal_connection(driver_connection *connection, int *flag, int value);
+
+/**
+ * Stops the writer and closes the transport as soon as reading ends, so the other side hears the end at once while
+ * the engine still waits out the calls in flight before ENDED.
+ *
+ * @implNote The writer is joined before the transport is closed and the field is cleared under the driver's lock
+ * before it is, so neither the writer nor a thread holding that lock can reach a closed handle; on Windows a
+ * connecting side's pipe has no half close, so this close is the only way its other side hears the end.
+ */
+static void close_when_read(driver_connection *connection) {
+    weivel_standard_wire_driver *driver = connection->driver;
+    weivel_standard_wire_connection *transport;
+    weivel_standard_thread *writer;
+    weivel_standard_lock_acquire(driver->lock);
+    transport = connection->transport;
+    writer = connection->writer;
+    weivel_standard_lock_release(driver->lock);
+    weivel_standard_wire_interrupt(transport);
+    signal_connection(connection, &connection->closing, 1);
+    weivel_standard_thread_join(writer);
+    weivel_standard_lock_acquire(driver->lock);
+    connection->writer_joined = 1;
+    connection->transport = NULL;
+    weivel_standard_lock_release(driver->lock);
+    weivel_standard_wire_connection_close(transport);
+}
+
 static void read_connection(void *argument) {
     driver_connection *connection = argument;
     weivel_standard_wire_driver *driver = connection->driver;
@@ -436,6 +471,7 @@ static void read_connection(void *argument) {
     while (chunk != NULL && read_frame(connection, chunk)) {
     }
     weivel_standard_memory_release(chunk);
+    close_when_read(connection);
     driver->api->end(driver->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
 }
 
@@ -699,15 +735,25 @@ static driver_connection *unlist_connection(weivel_standard_wire_driver *driver,
     return found;
 }
 
+/** Interrupts the transport unless the reader already closed it. */
+static void interrupt_transport(driver_connection *connection) {
+    weivel_standard_lock_acquire(connection->driver->lock);
+    weivel_standard_wire_interrupt(connection->transport);
+    weivel_standard_lock_release(connection->driver->lock);
+}
+
 /**
- * Closes an ended connection's transport at once, which gives its place in the listener's census back, and joins its
- * threads, which a closing flag and an interrupted read end promptly.
+ * Joins an unlisted connection's threads, which a closing flag and an interrupted read end promptly, and closes the
+ * transport where no reader did, which gives its place in the listener's census back. Never called holding the
+ * driver's lock, which the reader takes on its way out.
  */
 static void close_connection(driver_connection *connection) {
-    weivel_standard_wire_interrupt(connection->transport);
+    interrupt_transport(connection);
     signal_connection(connection, &connection->closing, 1);
     weivel_standard_thread_join(connection->reader);
-    weivel_standard_thread_join(connection->writer);
+    if (!connection->writer_joined) {
+        weivel_standard_thread_join(connection->writer);
+    }
     weivel_standard_wire_connection_close(connection->transport);
     weivel_standard_lock_destroy(connection->lock);
     weivel_standard_memory_release(connection);
@@ -1263,7 +1309,7 @@ static void stop_connections(weivel_standard_wire_driver *driver) {
         if (connection == NULL) {
             return;
         }
-        weivel_standard_wire_interrupt(connection->transport);
+        interrupt_transport(connection);
         driver->api->end(driver->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
         close_connection(connection);
     }

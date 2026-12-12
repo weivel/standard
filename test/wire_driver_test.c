@@ -1607,6 +1607,136 @@ static void check_an_ending_export_fails_the_importers_served_call_at_once(void)
     free_served_pair(&made);
 }
 
+/** A `subscriptions` provider keeping the listener it was handed, so a test calls into the importer through it. */
+typedef struct keeping_subscriptions {
+    subscriptions definition;
+    weivel_standard_lock *lock;
+    const listener *kept;
+    char subscription;
+} keeping_subscriptions;
+
+static weivel_status keep_listener(void *context, const listener *heard, subscription **answered) {
+    keeping_subscriptions *provider = context;
+    weivel_standard_lock_acquire(provider->lock);
+    provider->kept = heard;
+    weivel_standard_lock_release(provider->lock);
+    *answered = (subscription *)(void *)&provider->subscription;
+    return WEIVEL_STATUS_OK;
+}
+
+static void release_kept(void *context, subscription *answered) {
+    (void)context;
+    (void)answered;
+}
+
+/** An importer's listener whose `hear` waits for a gate, so a call into it stays in flight on the importer. */
+typedef struct gated_listener {
+    listener definition;
+    guarded_flag entered;
+    guarded_flag gate;
+} gated_listener;
+
+static weivel_status hear_when_let(void *context, uint64_t value) {
+    gated_listener *heard = context;
+    (void)value;
+    flag_set(&heard->entered);
+    while (!flag_read(&heard->gate)) {
+        sleep_milliseconds(1);
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+/** The exporter's call into the importer's listener, made on a thread of its own. */
+typedef struct hearing_call {
+    const listener *kept;
+    weivel_status status;
+    guarded_flag done;
+    started_thread thread;
+} hearing_call;
+
+static void make_hearing_call(void *argument) {
+    hearing_call *call = argument;
+    call->status = call->kept->hear(call->kept->context, 7);
+    flag_set(&call->done);
+}
+
+/**
+ * An import ending a connection under a call the exporter made into a listener the import lent, which the import
+ * still waits out before its ENDED, is heard by the exporter at once on every platform: the exporter's waiting call
+ * fails within the bound.
+ */
+static void check_an_ending_import_is_heard_by_the_exporter_at_once(void) {
+    host exporter;
+    host importer;
+    keeping_subscriptions provider;
+    gated_listener heard;
+    hearing_call hearing;
+    char endpoint[512];
+    uint64_t connection = 0;
+    const subscriptions *mirror = NULL;
+    subscription *answered = NULL;
+    const listener *kept = NULL;
+    unsigned long long began;
+    memset(&provider, 0, sizeof provider);
+    provider.definition.size = (uint32_t)sizeof provider.definition;
+    provider.definition.context = &provider;
+    provider.definition.subscribe = keep_listener;
+    provider.definition.release_subscription = release_kept;
+    provider.lock = weivel_standard_lock_create();
+    memset(&heard, 0, sizeof heard);
+    heard.definition.size = (uint32_t)sizeof heard.definition;
+    heard.definition.context = &heard;
+    heard.definition.hear = hear_when_let;
+    flag_initialise(&heard.entered);
+    flag_initialise(&heard.gate);
+    memset(&hearing, 0, sizeof hearing);
+    flag_initialise(&hearing.done);
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    importer.capability = "subscriptions";
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider.definition, wire_subscriptions_description(), endpoint, "subscriptions",
+                      "fixture", "fixture.identity");
+    CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(importer.driver),
+                                                      "subscriptions", wire_subscriptions_description(),
+                                                      NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.mirror));
+    CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(importer.driver),
+                                                      read_seen(&importer, &importer.mirror),
+                                                      (const void **)&mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (mirror != NULL &&
+        mirror->subscribe(mirror->context, &heard.definition, &answered) == WEIVEL_STATUS_OK && answered != NULL) {
+        weivel_standard_lock_acquire(provider.lock);
+        kept = provider.kept;
+        weivel_standard_lock_release(provider.lock);
+        hearing.kept = kept;
+        CHECK(kept != NULL && thread_start(&hearing.thread, make_hearing_call, &hearing));
+        CHECK(wait_for(&heard.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_end(importer.driver, connection);
+        CHECK(wait_for(&hearing.done));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(hearing.status != WEIVEL_STATUS_OK);
+        CHECK(read_int(&importer, &importer.ended) == 0);
+        flag_set(&heard.gate);
+        CHECK(await_ended(&importer, 1));
+        if (kept != NULL) {
+            thread_join(&hearing.thread);
+        }
+    } else {
+        CHECK(0);
+    }
+    flag_set(&heard.gate);
+    free_host(&importer);
+    free_host(&exporter);
+    flag_destroy(&heard.entered);
+    flag_destroy(&heard.gate);
+    flag_destroy(&hearing.done);
+    weivel_standard_lock_destroy(provider.lock);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -1636,6 +1766,7 @@ int main(void) {
     check_destroy_runs_every_engine_release_at_a_ceiling_of_one();
     check_an_ending_export_fails_the_importers_call_at_once();
     check_an_ending_export_fails_the_importers_served_call_at_once();
+    check_an_ending_import_is_heard_by_the_exporter_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();
     check_destroy_delivers_what_a_release_callback_queues();
     endpoints_end();

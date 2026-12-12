@@ -270,8 +270,11 @@ into a buffer reserved under that limit, and a MIRROR record is shorter than the
 is no memory for the room, the record stays at the head of the queue and the drain tries again each tick, so nothing
 behind it is skipped. The default transport has no write that cannot block,
 so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
-at the cost of a thread wake per write that a non-blocking write would save. A connection that ended is closed at once,
-giving its place in the listener's census back, and its threads joined. The driver tells the host each connection that
+at the cost of a thread wake per write that a non-blocking write would save. A connection's reader, once reading ends
+(the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
+transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the
+end at once while this side's engine still waits out the calls in flight before ENDED, nothing uses the transport
+after that close, and the reader is joined once ENDED comes. The driver tells the host each connection that
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
@@ -361,7 +364,8 @@ ended from another thread, which is how a program shuts a connection down, and t
 stream once it has read what was written, as a POSIX shutdown gives it: on Windows a listener's instance is disconnected
 at the interrupt, on the system's thread pool after the same wait for the other side to read described below, and
 handed back only at the close, so no disconnect reaches an instance another client took. A connecting side on Windows
-has no such half close, so a listener hears its end only at its close. A connection and a listener are counted, so
+has no such half close, so the listener hears its end at its close, which the standard's driver makes as soon as
+reading ends. A connection and a listener are counted, so
 each thread that uses one holds a reference and an interrupt can race a close without touching anything freed. On Windows a listener reuses each pipe instance for the next client, and handing one back discards
 whatever the other side has not read yet, so a closed instance is handed back on the system's thread pool once the
 other side has read everything or left, or after five seconds; the close itself never waits. Windows counts a read
