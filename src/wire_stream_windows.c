@@ -677,16 +677,26 @@ static DWORD chunk_of(size_t left) {
     return left > (size_t)MAXDWORD ? MAXDWORD : (DWORD)left;
 }
 
+/** What is left of a receive's `milliseconds` until `deadline`, so every wait of one receive shares one budget. */
+static DWORD time_left(uint32_t milliseconds, ULONGLONG deadline) {
+    ULONGLONG now = GetTickCount64();
+    if (milliseconds == WIRE_STREAM_FOREVER) {
+        return INFINITE;
+    }
+    return now >= deadline ? 0 : (DWORD)(deadline - now);
+}
+
 weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *stream, void *bytes, size_t length,
                                                                  size_t *received, uint32_t milliseconds) {
     unsigned char *at = bytes;
-    DWORD wait = milliseconds == WIRE_STREAM_FOREVER ? INFINITE : (DWORD)milliseconds;
+    ULONGLONG deadline = GetTickCount64() + milliseconds;
     *received = 0;
     while (*received < length) {
         DWORD moved = 0;
         DWORD reason = 0;
-        if (!await_readable(stream, wait, &reason) ||
-            !move_some(stream, 1, at + *received, chunk_of(length - *received), wait, &moved, &reason)) {
+        if (!await_readable(stream, time_left(milliseconds, deadline), &reason) ||
+            !move_some(stream, 1, at + *received, chunk_of(length - *received), time_left(milliseconds, deadline),
+                       &moved, &reason)) {
             if (reason == WAIT_TIMEOUT) {
                 return WIRE_STREAM_TIMED_OUT;
             }
