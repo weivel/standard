@@ -572,6 +572,19 @@ static engine_provider_group *group_of(engine *engine, uint64_t id) {
     return provider == NULL ? NULL : provider->group;
 }
 
+int engine_provider_token(weivel_standard_wire_engine *handle, uint64_t provider, uint64_t *token) {
+    engine *engine = ENGINE_OF(handle);
+    engine_provider *found;
+    weivel_standard_lock_acquire(engine->registry);
+    for (found = engine->providers; found != NULL && found->group->id != provider; found = found->next) {
+    }
+    if (found != NULL) {
+        *token = found->token;
+    }
+    weivel_standard_lock_release(engine->registry);
+    return found != NULL;
+}
+
 /** Marks every member withdrawn unless the first already is; 0 when another withdrawal came first. */
 static int marks_withdrawn(engine *engine, engine_provider_group *group) {
     size_t at;

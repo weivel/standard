@@ -927,6 +927,19 @@ engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t 
  * it holds, so nothing behind it waits.
  */
 size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t limit, uint8_t *head, size_t capacity);
+/**
+ * Takes up to `capacity` OUTGOING and RESUME records out of the queue, wherever they stand, into `kinds` and
+ * `connections`, the rest kept in order; answers how many. For a driver that cannot yet act on a record ahead of them:
+ * each only wakes a connection's own thread to look at what the engine already holds, so acting on one early is no
+ * reordering.
+ */
+size_t engine_take_signals(weivel_standard_wire_engine *handle, uint32_t *kinds, uint64_t *connections,
+                           size_t capacity);
+/**
+ * The token of the provider a host names by `provider` (a PROVIDER_IDLE record's), into `*token`, so a driver orders
+ * that record behind the RELEASE records naming the token; 0 for a provider the engine never made.
+ */
+int engine_provider_token(weivel_standard_wire_engine *handle, uint64_t provider, uint64_t *token);
 engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_area *area, const void *definition,
                                   const weivel_standard_description *description, uint32_t operation, uint64_t *call);
 /** A run of `shape`'s `operation` with a variable per parameter and an empty place for each answer. */

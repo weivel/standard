@@ -8,8 +8,8 @@
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_options, seed) + sizeof(uint64_t))
 
-/** The oldest binding version served: version 5 reshaped the SERVE record, and nothing older is kept (spec 10.10). */
-#define OLDEST_VERSION 5u
+/** The oldest binding version served: version 6 reshaped the RELEASE record, and nothing older is kept (spec 10.10). */
+#define OLDEST_VERSION 6u
 
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
 static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;
@@ -638,6 +638,45 @@ size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t 
         engine_connection_release(owner);
     }
     return copied;
+}
+
+static int is_signal_record(const engine_record *record) {
+    uint32_t kind;
+    if (record->owner != NULL || record->length < 16) {
+        return 0;
+    }
+    kind = wire_get_u32(record->bytes);
+    return kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING || kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME;
+}
+
+size_t engine_take_signals(weivel_standard_wire_engine *handle, uint32_t *kinds, uint64_t *connections,
+                           size_t capacity) {
+    engine *engine = ENGINE_OF(handle);
+    engine_record **link;
+    engine_record *previous = NULL;
+    size_t taken = 0;
+    weivel_standard_lock_acquire(engine->queue);
+    link = &engine->records;
+    while (*link != NULL && taken < capacity) {
+        engine_record *record = *link;
+        if (!is_signal_record(record)) {
+            previous = record;
+            link = &record->next;
+            continue;
+        }
+        kinds[taken] = wire_get_u32(record->bytes);
+        connections[taken] = wire_get_u64(record->bytes + 8);
+        taken++;
+        *link = record->next;
+        if (engine->records_tail == record) {
+            engine->records_tail = previous;
+        }
+        engine->record_count--;
+        weivel_standard_memory_release(record->made);
+        weivel_standard_memory_release(record);
+    }
+    weivel_standard_lock_release(engine->queue);
+    return taken;
 }
 
 /* Calls defined in the other sources, gathered into the table. */
