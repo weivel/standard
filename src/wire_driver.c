@@ -1406,7 +1406,7 @@ static int act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind
     return lane_push(driver, &item);
 }
 
-/** Acts on one record; answers 0 only for a release lane record the lane had no memory for, which waits to be retried. */
+/** Acts on one record; answers 0 only for a release lane record the lane had no memory for, to be tried again. */
 static int act_on_record(weivel_standard_wire_driver *driver, const uint8_t *record, size_t length) {
     uint32_t kind = wire_get_u32(record);
     switch (kind) {

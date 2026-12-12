@@ -13,16 +13,17 @@
  * (`weivel_standard_wire_engine_serving`); a C provider served by the engine never reaches the host.
  *
  * Order. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED as the engine queued them and never
- * blocks: it hands each RELEASE to the pool at once, and holds a record back while a release it waits for has not
- * returned. A LET_GO of a token waits for every release of that value and every release by a provider of that token
- * (an adopted definition is served as a provider whose token is its own); a PROVIDER_IDLE for its provider's releases
- * and the LET_GOs waiting for one of them; an ENDED for its connection's releases and the LET_GOs waiting for one of
- * them. So a drop never comes before or during a release that may use its object, and a plugin is deactivated, or a
- * connection reported ended, only after its releases; the records of other providers and connections keep flowing,
- * and a provider's releases run alongside each other. The lane holds at most the engine's `entries` bound of records
- * (4096 by default), the drain waiting past it as the engine stops taking frames past its record bound; a record
- * leaves it once its callback returned, which never needs the drain, so the wait ends unless a host's `release`
- * itself waits for a later record.
+ * blocks: it hands each RELEASE to the pool at once, and holds a record back while a record queued before it that it
+ * waits for has not returned, never one queued after it. A LET_GO of a token waits for every earlier release of that
+ * value and every earlier release by a provider of that token (an adopted definition is served as a provider whose
+ * token is its own); a PROVIDER_IDLE for its provider's earlier releases and the earlier LET_GOs waiting for one of
+ * them; an ENDED for its connection's earlier releases and the earlier LET_GOs waiting for one of them. So a drop never
+ * comes before or during a release that may use its object, and a plugin is deactivated, or a connection reported
+ * ended, only after its releases; the records of other providers and connections keep flowing, a provider's releases
+ * run alongside each other, and no stream of later releases holds a record back. The lane holds every record the
+ * drain hands it, bounded per connection by the holdings one side hands across (spec 9.7), so the drain never waits on
+ * it; a record the lane has no memory for waits in the drain, the records behind it with it, while the drain still
+ * wakes every connection's writer and reader, so a `release` waiting for a stand-in call's answer is never held up.
  *
  * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
  * through the engine's table, which a callback may call. A drain-thread or release-thread callback never blocks: it
@@ -114,16 +115,16 @@ typedef struct weivel_standard_wire_driver_callbacks {
      * worker or the next pool thread that comes free (see "The pool" above, for the one case it runs on the release
      * thread); a release once drained is never dropped. Releases of one provider run alongside each other, and while
      * one runs the LET_GOs of `released` and of `token`, the PROVIDER_IDLE of `token` and the ENDED of `connection`
-     * wait for it.
+     * queued after it wait for it.
      */
     void (*release)(void *context, uint64_t token, uint64_t connection, uint32_t capability, uint32_t operation,
                     uint64_t released);
     /**
      * On the release thread, without blocking: drop the object adopted as `token` when `reference` and `generation`
-     * are still its own, once every release of `token` and every release by a provider of `token` returned. A call
-     * made from it into this program's own HOST provider is refused as a marked thread's wait (spec 10.7), and a
-     * release on that thread does not wait for calls still running into ENGINE-served definitions lent with the
-     * handle; the same holds for `provider_idle` and `ended`.
+     * are still its own, once every release of `token` and every release by a provider of `token` queued before it
+     * returned. A call made from it into this program's own HOST provider is refused as a marked thread's wait (spec
+     * 10.7), and a release on that thread does not wait for calls still running into ENGINE-served definitions lent
+     * with the handle; the same holds for `provider_idle` and `ended`.
      */
     void (*let_go)(void *context, uint64_t token, uint64_t reference, uint64_t generation);
 } weivel_standard_wire_driver_callbacks;

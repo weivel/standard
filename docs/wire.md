@@ -301,17 +301,22 @@ REFUSED. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED as th
 slot made with the driver, or past the slots in memory of its own, until the host's callback for it returned, so a
 release once drained is never dropped for want of memory. It never blocks: it hands each RELEASE to `release` on a
 pool thread at once, since a provider's release may block (spec 9.5), and runs each other record itself once every
-release it waits for returned. A LET_GO of a token waits for every release of that value and every release by a
-provider of that token, since two providers may release one value and an adopted definition is served as a provider
-whose token is its own; a PROVIDER_IDLE waits for its provider's releases and the LET_GOs waiting for one of them, and
-an ENDED for its connection's releases and the LET_GOs waiting for one of them. So a drop never comes before or during
-a release that may use its object, and a plugin is deactivated, or a connection reported ended, only after its
-releases; the records of other providers and connections keep flowing past a release that blocks, and one provider's
-releases run alongside each other. Each record waits on counts of unfinished releases and drops, kept per value,
-provider and connection, and is woken when the one it waits on reaches 0, so taking a record never rescans the lane.
-The lane holds at most the engine's `entries` bound of records (4096 by default), the drain waiting past it as the
-engine stops taking frames past its record bound: a record leaves once its callback returned, which never needs the
-drain, unless a host's `release` itself waits for a later record, which the header forbids. Past the pool's ceiling a
+record queued before it that it waits for returned; a record never waits for one queued after it. A LET_GO of a token
+waits for every earlier release of that value and every earlier release by a provider of that token, since two
+providers may release one value and an adopted definition is served as a provider whose token is its own, and is tied
+to the provider and connection of each, however many; a PROVIDER_IDLE waits for its provider's earlier releases and the
+earlier LET_GOs tied to it, and an ENDED for its connection's earlier releases and the earlier LET_GOs tied to it. So a
+drop never comes before or during a release that may use its object, and a plugin is deactivated, or a connection
+reported ended, only after its releases; the records of other providers and connections keep flowing past a release
+that blocks, one provider's releases run alongside each other, and no stream of later releases of a value, provider or
+connection holds back a record queued before them. The lane lists its unfinished records per value, provider and
+connection in the order they were queued; a waiting record is parked on the newest one queued before it and handed to
+the next older one as that one returns, so every wait follows records queued earlier, each record is reached in the
+end, and taking one never rescans the lane. The lane holds every record the drain hands it, bounded per connection by
+the holdings one side hands across (spec 9.7), so the drain never waits on it; a record the lane has no memory for is
+tried again each tick, the records behind it waiting in their order, while the drain still acts on every OUTGOING and
+RESUME, which only wake a connection's writer or reader, so a host's `release` waiting for a stand-in call's answer
+is never held up by the lane. Past the pool's ceiling a
 release, the host's or one the engine flags, waits for the pool's release worker, one thread beyond the ceiling that
 runs only releases, or for the next pool thread that comes free, so a release never waits behind calls blocked on
 something only a release frees. Only a host release handed on after the pool stopped, during destroy's last drain,
