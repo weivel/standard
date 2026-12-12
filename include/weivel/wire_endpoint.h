@@ -205,8 +205,10 @@ WEIVEL_STANDARD_API void weivel_standard_wire_connection_retain(weivel_standard_
 
 /**
  * Ends the connection's traffic, from any thread holding a reference: a blocked read answers END_OF_STREAM, and every
- * later read and write too. On POSIX the other side sees the end of the stream at once; on Windows when the last
- * reference is given back. A no-op for NULL.
+ * later read and write too. The other side sees the end of the stream once it has read what was written: at once on
+ * POSIX and for a connection a listener accepted on Windows, whose instance is disconnected then, though it goes back
+ * to the listener only when the last reference is given back. A connection made by connecting on Windows has no half
+ * close, so its other side sees the end when the last reference is given back. A no-op for NULL.
  */
 WEIVEL_STANDARD_API void weivel_standard_wire_interrupt(weivel_standard_wire_connection *connection);
 

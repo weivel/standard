@@ -241,6 +241,105 @@ static void an_interrupt_ends_a_blocked_accept_and_a_blocked_read(void) {
     weivel_standard_wire_buffer_release(&frame);
 }
 
+/** A close made on a thread of its own after a pause, so a test can tell an interrupt's effect from the close's. */
+typedef struct late_closer {
+    weivel_standard_wire_connection *connection;
+    unsigned milliseconds;
+} late_closer;
+
+static void close_late(void *argument) {
+    late_closer *closer = argument;
+    sleep_milliseconds(closer->milliseconds);
+    weivel_standard_wire_connection_close(closer->connection);
+}
+
+/** How long the accepted side holds its close back, and the bound well under it the other side hears the end in. */
+#define CLOSE_HELD_MILLISECONDS 3000u
+#define HEARD_MILLISECONDS 1500u
+
+/**
+ * An interrupt of an accepted connection ends it for the other side as a POSIX shutdown does, before its close: the
+ * other side reads the frame written before the interrupt whole, then the end of the stream.
+ */
+static void an_interrupt_ends_an_accepted_connection_for_the_other_side(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    started_thread closing;
+    late_closer closer;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer sent = empty_buffer();
+    weivel_standard_wire_buffer frame = empty_buffer();
+    unsigned long long began;
+    uint64_t call = 0;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    start_echo(&server, endpoint, &thread);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(wait_for(&server.connected));
+    sleep_milliseconds(50);
+    build_frame(&sent, 5, 30000, 11);
+    CHECK(weivel_standard_wire_write_frame(server.connection, sent.bytes, sent.length) == WEIVEL_STANDARD_WIRE_DONE);
+    free(sent.bytes);
+    began = milliseconds_now();
+    weivel_standard_wire_interrupt(server.connection);
+    thread_join(&thread);
+    closer.connection = server.connection;
+    closer.milliseconds = CLOSE_HELD_MILLISECONDS;
+    CHECK(thread_start(&closing, close_late, &closer));
+    CHECK(weivel_standard_wire_read_frame(connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_DONE &&
+          frame_holds(&frame, 11, &call) && call == 5);
+    weivel_standard_wire_buffer_release(&frame);
+    frame = empty_buffer();
+    CHECK(weivel_standard_wire_read_frame(connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    CHECK(milliseconds_now() - began < HEARD_MILLISECONDS);
+    thread_join(&closing);
+    weivel_standard_wire_connection_close(connection);
+    weivel_standard_wire_listener_close(server.listener);
+    flag_destroy(&server.connected);
+    weivel_standard_wire_buffer_release(&frame);
+}
+
+/**
+ * An interrupted accepted connection whose listener closes before or after it still hands the other side what was
+ * written and then the end, whichever of its interrupt's disconnect and its close comes first.
+ */
+static void a_listener_closing_under_an_interrupted_connection_still_ends_it_whole(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread thread;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer sent;
+    weivel_standard_wire_buffer frame = empty_buffer();
+    int round;
+    for (round = 0; round < 20; round++) {
+        fresh_endpoint(endpoint, sizeof endpoint);
+        start_echo(&server, endpoint, &thread);
+        CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+        CHECK(wait_for(&server.connected));
+        sent = empty_buffer();
+        build_frame(&sent, 9, 1000, 3);
+        CHECK(weivel_standard_wire_write_frame(server.connection, sent.bytes, sent.length) ==
+              WEIVEL_STANDARD_WIRE_DONE);
+        free(sent.bytes);
+        weivel_standard_wire_interrupt(server.connection);
+        thread_join(&thread);
+        if (round % 2 == 0) {
+            weivel_standard_wire_listener_close(server.listener);
+            weivel_standard_wire_connection_close(server.connection);
+        } else {
+            weivel_standard_wire_connection_close(server.connection);
+            weivel_standard_wire_listener_close(server.listener);
+        }
+        CHECK(weivel_standard_wire_read_frame(connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_DONE);
+        weivel_standard_wire_buffer_release(&frame);
+        frame = empty_buffer();
+        CHECK(weivel_standard_wire_read_frame(connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+        weivel_standard_wire_connection_close(connection);
+        flag_destroy(&server.connected);
+    }
+    weivel_standard_wire_buffer_release(&frame);
+}
+
 static uint64_t call_of(const weivel_standard_wire_buffer *frame) {
     weivel_standard_wire_header header;
     const uint8_t *payload = NULL;
@@ -688,6 +787,8 @@ int main(void) {
     RUN_CASE(frames_cross_whole_and_the_close_ends_the_stream);
     RUN_CASE(a_wrong_secret_or_version_is_refused_on_both_sides);
     RUN_CASE(an_interrupt_ends_a_blocked_accept_and_a_blocked_read);
+    RUN_CASE(an_interrupt_ends_an_accepted_connection_for_the_other_side);
+    RUN_CASE(a_listener_closing_under_an_interrupted_connection_still_ends_it_whole);
     RUN_CASE(many_writers_never_interleave_their_frames);
     RUN_CASE(a_frame_past_the_readers_limit_is_refused);
     RUN_CASE(malformed_calls_are_refused);

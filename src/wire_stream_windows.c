@@ -22,6 +22,9 @@ static const wchar_t LOCAL_PIPE_PREFIX[] = L"\\\\.\\pipe\\";
 
 typedef enum instance_state { INSTANCE_FREE = 0, INSTANCE_LISTENING = 1, INSTANCE_CONNECTED = 2 } instance_state;
 
+/** How far an interrupt has ended a connected instance's traffic with the other end. */
+typedef enum instance_ending { ENDING_NONE = 0, ENDING_DISCONNECTING = 1, ENDING_DISCONNECTED = 2 } instance_ending;
+
 /** One instance of the pipe, made once and reused: a connection hands it back on close rather than ending it. */
 typedef struct pipe_instance {
     HANDLE pipe;
@@ -29,6 +32,10 @@ typedef struct pipe_instance {
     instance_state state;
     /** A client was there before the wait began, so the overlapped connect never ran. */
     int connected_at_once;
+    /** Guarded by the listener's lock, as `state`; reset when the instance is handed back. */
+    instance_ending ending;
+    /** The stream closed while its interrupt's disconnect still ran, so that disconnect hands the instance back. */
+    int closed_while_disconnecting;
 } pipe_instance;
 
 /**
@@ -393,12 +400,12 @@ static void let_the_other_end_read(HANDLE pipe) {
     }
 }
 
-/** Hands an instance back to the pool, or ends it when the listener has closed. */
-static void return_instance(wire_stream_listener *pool, size_t at) {
+/** Hands a disconnected instance back to the pool, or ends it when the listener has closed. */
+static void hand_back(wire_stream_listener *pool, size_t at) {
     pipe_instance *instance = &pool->instances[at];
-    let_the_other_end_read(instance->pipe);
-    DisconnectNamedPipe(instance->pipe);
     AcquireSRWLockExclusive(&pool->lock);
+    instance->ending = ENDING_NONE;
+    instance->closed_while_disconnecting = 0;
     if (pool->closed) {
         CloseHandle(instance->pipe);
         instance->pipe = NULL;
@@ -408,6 +415,34 @@ static void return_instance(wire_stream_listener *pool, size_t at) {
     ReleaseSRWLockExclusive(&pool->lock);
     SetEvent(pool->freed_event);
     release_pool(pool);
+}
+
+static void return_instance(wire_stream_listener *pool, size_t at) {
+    pipe_instance *instance = &pool->instances[at];
+    let_the_other_end_read(instance->pipe);
+    DisconnectNamedPipe(instance->pipe);
+    hand_back(pool, at);
+}
+
+/**
+ * Ends an interrupted instance's traffic as POSIX's shutdown does, once the other end read what was written, and hands
+ * it back too when its stream closed meanwhile.
+ *
+ * @implNote The instance stays CONNECTED, so no accept can take it, until `hand_back`; that runs here only when the
+ * close came first, and otherwise on the close, so a disconnect never reaches an instance another client took.
+ */
+static void disconnect_interrupted(wire_stream_listener *pool, size_t at) {
+    pipe_instance *instance = &pool->instances[at];
+    int hands_back;
+    let_the_other_end_read(instance->pipe);
+    DisconnectNamedPipe(instance->pipe);
+    AcquireSRWLockExclusive(&pool->lock);
+    instance->ending = ENDING_DISCONNECTED;
+    hands_back = instance->closed_while_disconnecting;
+    ReleaseSRWLockExclusive(&pool->lock);
+    if (hands_back) {
+        hand_back(pool, at);
+    }
 }
 
 /** Which instance a drain hands back, for the work item that runs it. */
@@ -421,6 +456,28 @@ static void CALLBACK return_when_read(PTP_CALLBACK_INSTANCE callback, void *cont
     (void)callback;
     return_instance(pending->pool, pending->at);
     weivel_standard_memory_release(pending);
+}
+
+static void CALLBACK disconnect_when_read(PTP_CALLBACK_INSTANCE callback, void *context) {
+    pending_return *pending = context;
+    (void)callback;
+    disconnect_interrupted(pending->pool, pending->at);
+    weivel_standard_memory_release(pending);
+}
+
+/** Runs `disconnect_interrupted` on the system's thread pool: 0 when it could not be queued. */
+static int disconnect_later(wire_stream_listener *pool, size_t at) {
+    pending_return *pending = weivel_standard_memory_allocate(sizeof *pending);
+    if (pending == NULL) {
+        return 0;
+    }
+    pending->pool = pool;
+    pending->at = at;
+    if (TrySubmitThreadpoolCallback(disconnect_when_read, pending, NULL)) {
+        return 1;
+    }
+    weivel_standard_memory_release(pending);
+    return 0;
 }
 
 /**
@@ -599,19 +656,47 @@ static int move_some(wire_stream *stream, int reading, void *bytes, DWORD length
     return await_overlapped(stream->pipe, &overlapped, stream->stop_event, milliseconds, moved, reason);
 }
 
+/**
+ * Waits until the pipe holds a byte to read, or the other end left, by a read of no bytes.
+ *
+ * @implNote A pending read counts against the other end's write quota, so a reader blocked in a read of `n` bytes reads
+ * to a listener's close as `n` bytes still unread and holds it for the whole WEIVEL_STANDARD_WIRE_DRAIN_DEADLINE; a
+ * read of no bytes takes none of the quota.
+ */
+static int await_readable(wire_stream *stream, DWORD milliseconds, DWORD *reason) {
+    char none;
+    DWORD available = 0;
+    DWORD moved = 0;
+    if (PeekNamedPipe(stream->pipe, NULL, 0, NULL, &available, NULL) && available > 0) {
+        return 1;
+    }
+    return move_some(stream, 1, &none, 0, milliseconds, &moved, reason);
+}
+
 static DWORD chunk_of(size_t left) {
     return left > (size_t)MAXDWORD ? MAXDWORD : (DWORD)left;
+}
+
+/** What is left of a receive's `milliseconds` until `deadline`, so every wait of one receive shares one budget. */
+static DWORD time_left(uint32_t milliseconds, ULONGLONG deadline) {
+    ULONGLONG now = GetTickCount64();
+    if (milliseconds == WIRE_STREAM_FOREVER) {
+        return INFINITE;
+    }
+    return now >= deadline ? 0 : (DWORD)(deadline - now);
 }
 
 weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *stream, void *bytes, size_t length,
                                                                  size_t *received, uint32_t milliseconds) {
     unsigned char *at = bytes;
-    DWORD wait = milliseconds == WIRE_STREAM_FOREVER ? INFINITE : (DWORD)milliseconds;
+    ULONGLONG deadline = GetTickCount64() + milliseconds;
     *received = 0;
     while (*received < length) {
         DWORD moved = 0;
         DWORD reason = 0;
-        if (!move_some(stream, 1, at + *received, chunk_of(length - *received), wait, &moved, &reason)) {
+        if (!await_readable(stream, time_left(milliseconds, deadline), &reason) ||
+            !move_some(stream, 1, at + *received, chunk_of(length - *received), time_left(milliseconds, deadline),
+                       &moved, &reason)) {
             if (reason == WAIT_TIMEOUT) {
                 return WIRE_STREAM_TIMED_OUT;
             }
@@ -642,8 +727,45 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *strea
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
+/**
+ * Stops every wait on the stream and, for an accepted instance, disconnects it once the other end read what was
+ * written, so the other end hears the end at once rather than at the close. A client's handle has no such half close,
+ * and stays open until the close.
+ */
 void weivel_standard_wire_stream_interrupt(wire_stream *stream) {
+    pipe_instance *instance;
+    int disconnects = 0;
     SetEvent(stream->stop_event);
+    if (stream->pool == NULL) {
+        return;
+    }
+    instance = &stream->pool->instances[stream->instance];
+    AcquireSRWLockExclusive(&stream->pool->lock);
+    if (instance->ending == ENDING_NONE) {
+        instance->ending = ENDING_DISCONNECTING;
+        disconnects = 1;
+    }
+    ReleaseSRWLockExclusive(&stream->pool->lock);
+    if (disconnects && !disconnect_later(stream->pool, stream->instance)) {
+        AcquireSRWLockExclusive(&stream->pool->lock);
+        instance->ending = ENDING_NONE;
+        ReleaseSRWLockExclusive(&stream->pool->lock);
+    }
+}
+
+/** Hands a closed stream's instance back, through whatever its interrupt began. */
+static void close_instance_of(wire_stream *stream) {
+    pipe_instance *instance = &stream->pool->instances[stream->instance];
+    instance_ending ending;
+    AcquireSRWLockExclusive(&stream->pool->lock);
+    ending = instance->ending;
+    instance->closed_while_disconnecting = ending == ENDING_DISCONNECTING;
+    ReleaseSRWLockExclusive(&stream->pool->lock);
+    if (ending == ENDING_DISCONNECTED) {
+        hand_back(stream->pool, stream->instance);
+    } else if (ending == ENDING_NONE) {
+        return_instance_later(stream->pool, stream->instance);
+    }
 }
 
 void weivel_standard_wire_stream_close(wire_stream *stream) {
@@ -651,7 +773,7 @@ void weivel_standard_wire_stream_close(wire_stream *stream) {
         return;
     }
     if (stream->pool != NULL) {
-        return_instance_later(stream->pool, stream->instance);
+        close_instance_of(stream);
     } else if (stream->pipe != NULL && stream->pipe != INVALID_HANDLE_VALUE) {
         CloseHandle(stream->pipe);
     }

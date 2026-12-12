@@ -270,8 +270,14 @@ into a buffer reserved under that limit, and a MIRROR record is shorter than the
 is no memory for the room, the record stays at the head of the queue and the drain tries again each tick, so nothing
 behind it is skipped. The default transport has no write that cannot block,
 so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
-at the cost of a thread wake per write that a non-blocking write would save. A connection that ended is closed at once,
-giving its place in the listener's census back, and its threads joined. The driver tells the host each connection that
+at the cost of a thread wake per write that a non-blocking write would save. A connection's reader, once reading ends
+(the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
+transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the
+end at once while this side's engine still waits out the calls in flight before ENDED, nothing uses the transport
+after that close, and the reader is joined once ENDED comes. An end the engine starts on its own (a deadline `advance`
+reaches, a withdrawal's among them, or a host calling the engine's `end` directly) queues an OUTGOING record for the
+connection, and `take` answers ENDED from then on: a binding whose `take` answers ENDED ends its transport at once, as
+the driver's writer does by interrupting it, which wakes the reader into the close above. The driver tells the host each connection that
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
@@ -357,10 +363,19 @@ or busy pipe included, then runs its side of the handshake within a deadline of 
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be
-ended from another thread, which is how a program shuts a connection down; a connection and a listener are counted, so
+ended from another thread, which is how a program shuts a connection down, and the other side then sees the end of the
+stream once it has read what was written, as a POSIX shutdown gives it: on Windows a listener's instance is disconnected
+at the interrupt, on the system's thread pool after the same wait for the other side to read described below, and
+handed back only at the close, so no disconnect reaches an instance another client took. A connecting side on Windows
+has no such half close, so the listener hears its end at its close, which the standard's driver makes as soon as
+reading ends. A connection and a listener are counted, so
 each thread that uses one holds a reference and an interrupt can race a close without touching anything freed. On Windows a listener reuses each pipe instance for the next client, and handing one back discards
 whatever the other side has not read yet, so a closed instance is handed back on the system's thread pool once the
-other side has read everything or left, or after five seconds; the close itself never waits. A write
+other side has read everything or left, or after five seconds; the close itself never waits. Windows counts a read
+still waiting on the other side against what the listener's side may write, as though that many bytes were unread, so
+the standard's reader waits for bytes with a read of none and only then reads them, and an ended connection's
+instance is handed back as soon as the reader has read what was written; a program reading the pipe handle with its
+own threads does the same, or each close of its connection waits out the five seconds. A write
 has no deadline: a peer that stops reading makes its writer wait, so a program never answers a call on the thread that
 reads the connection. The other side closing is read as the end
 of the stream, after which the import side fails every call still waiting.

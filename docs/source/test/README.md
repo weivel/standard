@@ -47,7 +47,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [schema_parity_test.c](../../../test/schema_parity_test.c) - the schema against the validator's rule table, so neither can move alone
 - [services_test.c](../../../test/services_test.c) - the service ids and the size convention of the service definitions
 - [sha256_test.c](../../../test/sha256_test.c) - SHA-256 vectors and the download check
-- [test_threads.c](../../../test/test_threads.c) - threads, a guarded flag and a pause for the tests that need more than one thread, on each platform
+- [test_threads.c](../../../test/test_threads.c) - threads, a guarded flag, a pause and a monotonic clock for the tests that need more than one thread, on each platform
 - [test_threads.h](../../../test/test_threads.h) - the thread helpers' declarations
 - [validate_memory_test.c](../../../test/validate_memory_test.c) - validation with each allocation failing in turn
 - [validate_rules.c](../../../test/validate_rules.c) - the table of every rule the validator implements, each with the cases that prove it

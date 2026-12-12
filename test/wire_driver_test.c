@@ -355,9 +355,13 @@ static void check_a_call_crosses_two_drivers_over_the_transport(void) {
     free_host(&exporter);
 }
 
+/** Well under the transport's drain deadline and a served call's bound alike, and far above a loaded runner's jitter. */
+#define PROMPTLY_MILLISECONDS 2000u
+
 /**
  * An export is told each connection it accepted, with the export it serves, and ends it at once: the importer's
- * connection ends, and the withdrawn provider is idle without waiting for its importer.
+ * connection ends, its mirror withdrawn well within the transport's drain deadline, and the withdrawn provider is
+ * idle without waiting for its importer.
  */
 static void check_an_export_ends_a_connection_it_accepted(void) {
     host exporter;
@@ -366,6 +370,7 @@ static void check_an_export_ends_a_connection_it_accepted(void) {
     char endpoint[512];
     uint64_t provider_id;
     uint64_t connection = 0;
+    unsigned long long began;
     weivel_standard_wire_engine_outcome ending;
     memset(&provider, 0, sizeof provider);
     provider.size = (uint32_t)sizeof provider;
@@ -388,9 +393,11 @@ static void check_an_export_ends_a_connection_it_accepted(void) {
     CHECK(read_seen(&importer, &importer.listed) == 2);
     CHECK(await_seen(&exporter, &exporter.accepted));
     CHECK(read_seen(&exporter, &exporter.accepted_export) != 0);
+    began = milliseconds_now();
     ending = weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted));
     CHECK(ending == WEIVEL_STANDARD_WIRE_ENGINE_DONE || ending == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
     CHECK(await_seen(&importer, &importer.withdrawn));
+    CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
     CHECK(weivel_standard_wire_driver_api()->withdraw(weivel_standard_wire_driver_engine(exporter.driver),
                                                       provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_seen(&exporter, &exporter.idle));
@@ -1546,6 +1553,221 @@ static void check_destroy_delivers_what_a_release_callback_queues(void) {
     free_served_pair(&made);
 }
 
+/**
+ * An export ending a connection under a served call it still waits out fails the importer's waiting call at once, on
+ * every platform, and still reports ENDED only once the call returned.
+ */
+static void check_an_ending_export_fails_the_importers_call_at_once(void) {
+    counted_pair made;
+    counted_provider provider;
+    scalars_call gated;
+    unsigned long long began;
+    if (make_counted_pair(&made, &provider)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+        CHECK(wait_for(&provider.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(wait_for(&gated.done));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(gated.status != WEIVEL_STATUS_OK);
+        CHECK(await_seen(&made.importer, &made.importer.withdrawn));
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        flag_set(&provider.gate);
+        CHECK(await_ended(&made.exporter, 1));
+        join_scalars_call(&gated);
+    } else {
+        flag_set(&provider.gate);
+    }
+    free_counted_pair(&made, &provider);
+}
+
+/** As above, for a call served HOST_NATIVE through the driver's `serve`. */
+static void check_an_ending_export_fails_the_importers_served_call_at_once(void) {
+    served_pair made;
+    scalars_call gated;
+    unsigned long long began;
+    if (!make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        flag_set(&made.exporter.gate);
+        free_served_pair(&made);
+        return;
+    }
+    CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+    CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+    CHECK(wait_for(&made.exporter.entered));
+    began = milliseconds_now();
+    weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+    CHECK(wait_for(&gated.done));
+    CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+    CHECK(gated.status != WEIVEL_STATUS_OK);
+    CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+    flag_set(&made.exporter.gate);
+    CHECK(await_ended(&made.exporter, 1));
+    join_scalars_call(&gated);
+    free_served_pair(&made);
+}
+
+/** A `subscriptions` provider keeping the listener it was handed, so a test calls into the importer through it. */
+typedef struct keeping_subscriptions {
+    subscriptions definition;
+    weivel_standard_lock *lock;
+    const listener *kept;
+    char subscription;
+} keeping_subscriptions;
+
+static weivel_status keep_listener(void *context, const listener *heard, subscription **answered) {
+    keeping_subscriptions *provider = context;
+    weivel_standard_lock_acquire(provider->lock);
+    provider->kept = heard;
+    weivel_standard_lock_release(provider->lock);
+    *answered = (subscription *)(void *)&provider->subscription;
+    return WEIVEL_STATUS_OK;
+}
+
+static void release_kept(void *context, subscription *answered) {
+    (void)context;
+    (void)answered;
+}
+
+/** An importer's listener whose `hear` waits for a gate, so a call into it stays in flight on the importer. */
+typedef struct gated_listener {
+    listener definition;
+    guarded_flag entered;
+    guarded_flag gate;
+} gated_listener;
+
+static weivel_status hear_when_let(void *context, uint64_t value) {
+    gated_listener *heard = context;
+    (void)value;
+    flag_set(&heard->entered);
+    while (!flag_read(&heard->gate)) {
+        sleep_milliseconds(1);
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+/** The exporter's call into the importer's listener, made on a thread of its own. */
+typedef struct hearing_call {
+    const listener *kept;
+    weivel_status status;
+    guarded_flag done;
+    started_thread thread;
+} hearing_call;
+
+static void make_hearing_call(void *argument) {
+    hearing_call *call = argument;
+    call->status = call->kept->hear(call->kept->context, 7);
+    flag_set(&call->done);
+}
+
+/**
+ * An import ending a connection under a call the exporter made into a listener the import lent, which the import
+ * still waits out before its ENDED, is heard by the exporter at once on every platform: the exporter's waiting call
+ * fails within the bound.
+ */
+static void check_an_ending_import_is_heard_by_the_exporter_at_once(void) {
+    host exporter;
+    host importer;
+    keeping_subscriptions provider;
+    gated_listener heard;
+    hearing_call hearing;
+    char endpoint[512];
+    uint64_t connection = 0;
+    const subscriptions *mirror = NULL;
+    subscription *answered = NULL;
+    const listener *kept = NULL;
+    unsigned long long began;
+    memset(&provider, 0, sizeof provider);
+    provider.definition.size = (uint32_t)sizeof provider.definition;
+    provider.definition.context = &provider;
+    provider.definition.subscribe = keep_listener;
+    provider.definition.release_subscription = release_kept;
+    provider.lock = weivel_standard_lock_create();
+    memset(&heard, 0, sizeof heard);
+    heard.definition.size = (uint32_t)sizeof heard.definition;
+    heard.definition.context = &heard;
+    heard.definition.hear = hear_when_let;
+    flag_initialise(&heard.entered);
+    flag_initialise(&heard.gate);
+    memset(&hearing, 0, sizeof hearing);
+    flag_initialise(&hearing.done);
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    importer.capability = "subscriptions";
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider.definition, wire_subscriptions_description(), endpoint, "subscriptions",
+                      "fixture", "fixture.identity");
+    CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(importer.driver),
+                                                      "subscriptions", wire_subscriptions_description(),
+                                                      NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.mirror));
+    CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(importer.driver),
+                                                      read_seen(&importer, &importer.mirror),
+                                                      (const void **)&mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (mirror != NULL &&
+        mirror->subscribe(mirror->context, &heard.definition, &answered) == WEIVEL_STATUS_OK && answered != NULL) {
+        weivel_standard_lock_acquire(provider.lock);
+        kept = provider.kept;
+        weivel_standard_lock_release(provider.lock);
+        hearing.kept = kept;
+        CHECK(kept != NULL && thread_start(&hearing.thread, make_hearing_call, &hearing));
+        CHECK(wait_for(&heard.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_end(importer.driver, connection);
+        CHECK(wait_for(&hearing.done));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(hearing.status != WEIVEL_STATUS_OK);
+        CHECK(read_int(&importer, &importer.ended) == 0);
+        flag_set(&heard.gate);
+        CHECK(await_ended(&importer, 1));
+        if (kept != NULL) {
+            thread_join(&hearing.thread);
+        }
+    } else {
+        CHECK(0);
+    }
+    flag_set(&heard.gate);
+    free_host(&importer);
+    free_host(&exporter);
+    flag_destroy(&heard.entered);
+    flag_destroy(&heard.gate);
+    flag_destroy(&hearing.done);
+    weivel_standard_lock_destroy(provider.lock);
+}
+
+/**
+ * An end the engine starts on its own, here the host calling the engine's `end` directly rather than the driver's,
+ * under a call the exporter still serves fails the importer's waiting call at once: the driver hears it through the
+ * OUTGOING record the end queues and ends the transport.
+ */
+static void check_an_end_the_engine_starts_fails_the_importers_call_at_once(void) {
+    counted_pair made;
+    counted_provider provider;
+    scalars_call gated;
+    unsigned long long began;
+    if (make_counted_pair(&made, &provider)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+        CHECK(wait_for(&provider.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_api()->end(weivel_standard_wire_driver_engine(made.exporter.driver),
+                                               read_seen(&made.exporter, &made.exporter.accepted),
+                                               WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+        CHECK(wait_for(&gated.done));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(gated.status != WEIVEL_STATUS_OK);
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        flag_set(&provider.gate);
+        CHECK(await_ended(&made.exporter, 1));
+        join_scalars_call(&gated);
+    } else {
+        flag_set(&provider.gate);
+    }
+    free_counted_pair(&made, &provider);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -1573,6 +1795,10 @@ int main(void) {
     check_a_refused_serve_releases_its_references();
     check_a_release_past_the_ceiling_runs_once_a_thread_is_free();
     check_destroy_runs_every_engine_release_at_a_ceiling_of_one();
+    check_an_ending_export_fails_the_importers_call_at_once();
+    check_an_ending_export_fails_the_importers_served_call_at_once();
+    check_an_ending_import_is_heard_by_the_exporter_at_once();
+    check_an_end_the_engine_starts_fails_the_importers_call_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();
     check_destroy_delivers_what_a_release_callback_queues();
     endpoints_end();

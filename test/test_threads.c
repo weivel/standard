@@ -56,6 +56,16 @@ void sleep_milliseconds(unsigned milliseconds) {
 #endif
 }
 
+unsigned long long milliseconds_now(void) {
+#if defined(_WIN32)
+    return (unsigned long long)GetTickCount64();
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (unsigned long long)now.tv_sec * 1000ull + (unsigned long long)now.tv_nsec / 1000000ull;
+#endif
+}
+
 int wait_for(guarded_flag *flag) {
     unsigned waited;
     for (waited = 0; waited < 10000; waited++) {

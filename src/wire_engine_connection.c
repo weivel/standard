@@ -668,7 +668,7 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
     finishes = connection->runs_in_flight == 0;
     connection->end_finished = finishes;
     weivel_standard_lock_release(connection->lock);
-    (void)engine;
+    engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, NULL, connection->id);
     engine_fail_waiting(connection);
     weivel_standard_lock_wake_waiters(connection->lock);
     if (finishes) {
