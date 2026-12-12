@@ -88,7 +88,8 @@ carried could be kept alive, and the check refuses a REFUSAL whose struct reache
 A binding calls `weivel_standard_description_check` before it reads anything else of a description, and binds nothing
 of one the check refuses. The check is the one place the rules of a well-formed description live: every name is set
 and none repeats, every offset lies inside its struct with the size its kind has, every count names a size beside it,
-every release names an operation that answers nothing, every operation takes the context first, every `borrowing`
+every release names an operation that answers nothing, the definition's struct begins with its `size` (a U32 at
+offset 0, which a definition made at run time is written into), every operation takes the context first, every `borrowing`
 name is an operation handed a definition, no refusal reaches a definition, and nested descriptions are checked as a
 whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only, and stops at the first fault, whose path it gives (as `types[2].members[1].count`). Putting
 the rules here once means no language implementation has to rediscover them, and a malformed description from a

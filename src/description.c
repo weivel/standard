@@ -777,11 +777,27 @@ static int places_the_context(checking *state, const described_type *type, int i
                           "declare the context, which %s places, inside the definition's first shape");
 }
 
+/** A definition is size-prefixed: its first member is its `size`, a U32 at offset 0, as weivel_standard_config's is. */
+static int begins_with_its_size(checking *state, const described_type *definition, const field_path *members) {
+    field_path first = {members, NULL, 0};
+    const described_member *member = definition->member_count == 0 ? NULL : &definition->members[0];
+    if (member != NULL && strcmp(member->name, "size") == 0 && member->kind == WEIVEL_STANDARD_DESCRIBED_U32 &&
+        member->offset == 0) {
+        return 1;
+    }
+    return refuse_invalid(state, member == NULL ? members : &first,
+                          "%s does not begin the definition's struct with its size, a U32 named size at offset 0",
+                          "declare the definition's first member as uint32_t size, and describe it first in %s");
+}
+
 static int type_follows_convention(checking *state, const described_type *type, int is_definition,
                                    const field_path *parent) {
     field_path members = {parent, "members", 0};
     size_t contexts = 0;
     size_t at;
+    if (is_definition && !begins_with_its_size(state, type, &members)) {
+        return 0;
+    }
     for (at = 0; at < type->member_count; at++) {
         const described_member *member = &type->members[at];
         field_path item = {&members, NULL, at};

@@ -399,6 +399,21 @@ static void holds_two_contexts(probe_description *probe) {
     probe->types[PROBE_DEFINITION_TYPE].member_count = 3;
 }
 
+static void names_the_size_otherwise(probe_description *probe) {
+    probe->definition[0].name = "length";
+}
+
+static void lists_the_context_before_the_size(probe_description *probe) {
+    static weivel_standard_described_member swapped[2];
+    swapped[0] = probe->definition[1];
+    swapped[1] = probe->definition[0];
+    probe->types[PROBE_DEFINITION_TYPE].members = swapped;
+}
+
+static void describes_no_definition_member(probe_description *probe) {
+    probe->types[PROBE_DEFINITION_TYPE].member_count = 0;
+}
+
 static void holds_the_context_past_the_first_shape(probe_description *probe) {
     probe->types[PROBE_DEFINITION_TYPE].first_shape = offsetof(probe_definition, context);
 }
@@ -839,6 +854,12 @@ static const refused_case REFUSED[] = {
      "types[2].members[2].kind", "CONTEXT outside the definition's struct"},
     {"two contexts in the definition", holds_two_contexts, INVALID, "types[3].members[2].kind",
      "a second CONTEXT"},
+    {"a definition whose first member is not named size", names_the_size_otherwise, INVALID,
+     "types[3].members[0]", "does not begin the definition's struct with its size"},
+    {"a definition listing its context before its size", lists_the_context_before_the_size, INVALID,
+     "types[3].members[0]", "does not begin the definition's struct with its size"},
+    {"a definition describing no member", describes_no_definition_member, INVALID, "types[3].members",
+     "does not begin the definition's struct with its size"},
     {"a context past the definition's first shape", holds_the_context_past_the_first_shape, INVALID,
      "types[3].members[1].offset", "past the definition's first shape"},
     {"a member and an operation of one name", names_a_member_as_an_operation, DUPLICATE, "operations[0].name",
