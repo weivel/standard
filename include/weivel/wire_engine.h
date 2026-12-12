@@ -45,14 +45,11 @@
 
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
- * field, record kind, staged kind or outcome appended, and only by appending. Version 2 reshaped the MIRROR record to
- * one per provider; no binding of version 1 is served. Version 3 serves the staged calls (adopt, call, invoke, answer,
- * release, description) and HOST and HOST_NATIVE providers, with their SERVE, ANSWERED, RELEASE and LET_GO records;
- * a binding of version 2 is never handed one of them: its staged calls answer REFUSED, and a call into its HOST
- * provider is refused for it as before. Version 4 flags a release's run to `submit` with
- * WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE; a binding of version 3 is never handed the flag.
+ * field, record kind, staged kind or outcome appended, and with each record that changes shape. Version 5 put the
+ * capability a call is for into the SERVE record; while the engine is pre-release a reshape serves only the version it
+ * lands in (spec 10.10), so no binding below version 5 is served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 4u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 5u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -147,9 +144,9 @@ typedef void (*weivel_standard_wire_engine_wake)(void *context);
 
 /**
  * Hands the call `run` to a thread of the pool at once, which calls `run` with it. `flags` is 1 when the call may
- * block, plus WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE for a release (from version 4). Answers 1, or 0 at the pool's
- * thread ceiling, which the engine then answers REFUSED; a release answered 0 waits in the engine until another run
- * ends or the host calls `advance`. Never runs the call itself and never blocks.
+ * block, plus WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE for a release. Answers 1, or 0 at the pool's thread
+ * ceiling, which the engine then answers REFUSED; a release answered 0 waits in the engine until another run ends or
+ * the host calls `advance`. Never runs the call itself and never blocks.
  */
 typedef int (*weivel_standard_wire_engine_submit)(void *context, uint64_t run, uint32_t flags);
 
@@ -275,8 +272,10 @@ typedef enum weivel_standard_wire_engine_record_kind {
      */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED = 1,
     /**
-     * `u64` call, `u64` token, `u32` operation, `u32` blocking, `u64` native arguments or 0, then staged inputs. The
-     * call is what `answer` names; the binding answers every SERVE it is handed, a connection's end included.
+     * `u64` call, `u64` token, `u32` capability, `u32` operation, `u32` blocking, `u64` native arguments or 0, then
+     * staged inputs. The capability is its index in the provider's list (0 for a provider of one capability and for an
+     * adopted definition), and the operation is that capability's. The call is what `answer` names; the binding answers
+     * every SERVE it is handed, a connection's end included.
      */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
     /**

@@ -230,10 +230,6 @@ static engine_outcome make_provider(engine *engine, engine_export *export,
         read->import_name[0] == 0 || read->identity[0] == 0 || !exports_capability(export, capability)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    if (read->serving == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE &&
-        engine->version < ENGINE_STAGED_VERSION) {
-        return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
-    }
     if (read->serving != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE &&
         read->serving != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST &&
         read->serving != (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE) {
@@ -456,6 +452,7 @@ static engine_outcome make_group(engine *engine, engine_export *export, const we
         outcome = make_provider(engine, export, read, capability, definition, &group->members[at]);
         if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
             group->members[at]->group = group;
+            group->members[at]->capability_index = (uint32_t)at;
             group->member_count++;
         }
     }

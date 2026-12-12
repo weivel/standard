@@ -59,6 +59,8 @@ typedef struct host {
     guarded_flag dropped;
     /** The capability `mirror` accepts; NULL for the probe. */
     const char *capability;
+    /** The entry of `twin` when a mirror stands the probe and `twin` together. */
+    uint64_t twin;
     /** The provider a served host provides. */
     uint64_t provider;
     /** How long `release` takes, and what the lane's order let the host see. */
@@ -97,6 +99,13 @@ static void on_listed(void *context, uint64_t connection, uint32_t providers) {
     weivel_standard_lock_release(seen->lock);
 }
 
+/** 1 for a mirror of exactly the probe and `twin`, in either order. */
+static int stands_probe_and_twin(size_t count, const weivel_standard_wire_driver_capability *capabilities) {
+    return count == 2 &&
+           ((strcmp(capabilities[0].capability, "probe") == 0 && strcmp(capabilities[1].capability, "twin") == 0) ||
+            (strcmp(capabilities[0].capability, "twin") == 0 && strcmp(capabilities[1].capability, "probe") == 0));
+}
+
 /** A host standing the fixture's probe: `mirror` keeps the entry its stand-in is asked for. */
 static void on_mirror(void *context, uint64_t connection, uint64_t mirror, const char *import_name,
                       const char *identity, size_t count, const weivel_standard_wire_driver_capability *capabilities) {
@@ -109,6 +118,15 @@ static void on_mirror(void *context, uint64_t connection, uint64_t mirror, const
     weivel_standard_lock_acquire(seen->lock);
     seen->longest_name = longest;
     weivel_standard_lock_release(seen->lock);
+    if (stands_probe_and_twin(count, capabilities)) {
+        weivel_standard_wire_driver_api()->mirrored(weivel_standard_wire_driver_engine(seen->driver), mirror,
+                                                    WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE);
+        weivel_standard_lock_acquire(seen->lock);
+        seen->twin = capabilities[strcmp(capabilities[0].capability, "twin") == 0 ? 0 : 1].entry;
+        seen->mirror = capabilities[strcmp(capabilities[0].capability, "twin") == 0 ? 1 : 0].entry;
+        weivel_standard_lock_release(seen->lock);
+        return;
+    }
     if (count != 1 || strcmp(capabilities[0].capability, seen->capability == NULL ? "probe" : seen->capability) != 0 ||
         strcmp(import_name, "fixture") != 0 ||
         strcmp(identity, "fixture.identity") != 0) {
@@ -183,8 +201,8 @@ static int await_seen(host *seen, const uint64_t *field) {
     return 1;
 }
 
-static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking,
-                     void *native, const uint8_t *inputs, size_t inputs_length);
+static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
+                     uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length);
 static void on_release(void *context, uint64_t token, uint32_t operation, uint64_t released);
 static void on_let_go(void *context, uint64_t token, uint64_t reference, uint64_t generation);
 
@@ -568,7 +586,8 @@ static void write_native(void **arguments, size_t at, const void *value, size_t 
     memcpy(place, value, size);
 }
 
-static weivel_standard_wire_engine_outcome answer_scalars(host *seen, uint64_t call, void *native,
+/** Answers `scalars`, its `grown` 10 higher per capability index, so a caller sees which capability answered. */
+static weivel_standard_wire_engine_outcome answer_scalars(host *seen, uint64_t call, uint32_t capability, void *native,
                                                           const uint8_t *inputs) {
     uint8_t staged[SCALARS_ANSWERS];
     uint32_t inverted;
@@ -583,7 +602,7 @@ static weivel_standard_wire_engine_outcome answer_scalars(host *seen, uint64_t c
         doubled = *(const uint64_t *)arguments[1] * 2;
         negated = -*(const int64_t *)arguments[2];
         half = *(const double *)arguments[3] / 2;
-        grown_size = *(const size_t *)arguments[4] + 1;
+        grown_size = *(const size_t *)arguments[4] + 1 + 10u * capability;
         write_native(arguments, 5, &inverted, sizeof inverted);
         write_native(arguments, 6, &doubled, sizeof doubled);
         write_native(arguments, 7, &negated, sizeof negated);
@@ -600,7 +619,7 @@ static weivel_standard_wire_engine_outcome answer_scalars(host *seen, uint64_t c
     wire_put_u64(staged + 12, (uint64_t)(-(int64_t)wire_get_u64(inputs + 12)));
     memcpy(&grown, &half, sizeof grown);
     wire_put_u64(staged + 20, grown);
-    wire_put_u64(staged + 28, wire_get_u64(inputs + 28) + 1);
+    wire_put_u64(staged + 28, wire_get_u64(inputs + 28) + 1 + 10u * capability);
     return answer_staged(seen, call, WEIVEL_STATUS_OK, staged, sizeof staged);
 }
 
@@ -638,8 +657,8 @@ static void open_staged(host *seen, uint64_t call) {
  * Serves `scalars` and `open`. A call of GATED_FLAGS waits for the gate, which every test opens however its
  * checks went, then reads its inputs again, so a copy the driver freed or shared with a later record reads wrong.
  */
-static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t operation, uint32_t blocking,
-                     void *native, const uint8_t *inputs, size_t inputs_length) {
+static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
+                     uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length) {
     host *seen = context;
     weivel_standard_wire_engine_outcome outcome;
     uint32_t flags;
@@ -666,7 +685,7 @@ static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t oper
         }
         set_seen(seen, &seen->late_flags, (uint64_t)served_flags(native, inputs, inputs_length) + 1);
     }
-    outcome = answer_scalars(seen, call, native, inputs);
+    outcome = answer_scalars(seen, call, capability, native, inputs);
     if (flags == GATED_FLAGS) {
         set_seen(seen, &seen->late_answer, (uint64_t)outcome + 1);
     }
@@ -707,22 +726,27 @@ static void on_let_go(void *context, uint64_t token, uint64_t reference, uint64_
     weivel_standard_lock_release(seen->lock);
 }
 
-/** Provides `capability` served `serving` on a fresh export listened for at `endpoint`. */
-static void provide_served(host *exporter, const char *capability, const weivel_standard_description *description,
-                           uint32_t serving, const char *endpoint) {
+/**
+ * Provides `count` capabilities, each described by `description`, as one provider served `serving` on a fresh export
+ * listened for at `endpoint`.
+ */
+static void provide_served_list(host *exporter, const char *const *capabilities, size_t count,
+                                const weivel_standard_description *description, uint32_t serving,
+                                const char *endpoint) {
     const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
     weivel_standard_wire_engine *engine = weivel_standard_wire_driver_engine(exporter->driver);
-    const char *capabilities[1];
-    const void *definitions[1] = {NULL};
+    const void *definitions[2] = {NULL, NULL};
     weivel_standard_host_export planned;
     weivel_standard_wire_engine_provider described;
     uint64_t export_id = 0;
     uint64_t provider_id = 0;
-    capabilities[0] = capability;
-    CHECK(api->contract(engine, capability, description, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    size_t at;
+    for (at = 0; at < count; at++) {
+        CHECK(api->contract(engine, capabilities[at], description, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
     memset(&planned, 0, sizeof planned);
     planned.capabilities = capabilities;
-    planned.capability_count = 1;
+    planned.capability_count = count;
     CHECK(api->export_capabilities(engine, &planned, &export_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     memset(&described, 0, sizeof described);
     described.size = (uint32_t)sizeof described;
@@ -732,11 +756,19 @@ static void provide_served(host *exporter, const char *capability, const weivel_
     described.token = HOST_TOKEN;
     described.capabilities = capabilities;
     described.definitions = definitions;
-    described.capability_count = 1;
+    described.capability_count = count;
     CHECK(api->provide(engine, export_id, &described, &provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     exporter->provider = provider_id;
     CHECK(weivel_standard_wire_driver_listen(exporter->driver, export_id, endpoint, TEST_SECRET, 32, NULL) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+/** Provides `capability` served `serving` on a fresh export listened for at `endpoint`. */
+static void provide_served(host *exporter, const char *capability, const weivel_standard_description *description,
+                           uint32_t serving, const char *endpoint) {
+    const char *capabilities[1];
+    capabilities[0] = capability;
+    provide_served_list(exporter, capabilities, 1, description, serving, endpoint);
 }
 
 /** An exporter serving the probe `serving` and an importer holding its mirror, over one connection. */
@@ -832,6 +864,55 @@ static void check_a_native_provider_is_served_from_serve(void) {
         CHECK(inverted == ~1u && doubled == 8 && negated == -7 && half == 4.5 && grown == 3);
     }
     free_served_pair(&made);
+}
+
+/** Calls `scalars` through the stand-in for `entry`, answering the `grown` it was answered. */
+static size_t scalars_grown_through(host *importer, uint64_t entry) {
+    const probe *mirror = NULL;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(importer->driver), entry,
+                                                      (const void **)&mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (mirror == NULL) {
+        return 0;
+    }
+    CHECK(mirror->scalars(mirror->context, 1, 4, 7, 9.0, 2, &inverted, &doubled, &negated, &half, &grown) ==
+          WEIVEL_STATUS_OK);
+    CHECK(inverted == ~1u && doubled == 8 && negated == -7 && half == 4.5);
+    return grown;
+}
+
+/**
+ * A HOST_NATIVE provider of two capabilities in one export, under one token: `serve` is handed the index of the
+ * capability each call is for, so each caller is answered as the capability it called.
+ */
+static void check_a_native_provider_of_two_capabilities_is_served_each(void) {
+    static const char *const capabilities[2] = {"probe", "twin"};
+    host exporter;
+    host importer;
+    char endpoint[512];
+    uint64_t connection = 0;
+    size_t at;
+    CHECK(make_host_serving(&exporter, 0, 1));
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_served_list(&exporter, capabilities, 2, wire_probe_description(),
+                        WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, endpoint);
+    for (at = 0; at < 2; at++) {
+        CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(importer.driver),
+                                                          capabilities[at], wire_probe_description(),
+                                                          NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.twin));
+    CHECK(scalars_grown_through(&importer, read_seen(&importer, &importer.twin)) == 13);
+    CHECK(scalars_grown_through(&importer, read_seen(&importer, &importer.mirror)) == 3);
+    free_host(&importer);
+    free_host(&exporter);
 }
 
 /**
@@ -1477,6 +1558,7 @@ int main(void) {
     check_failed_handshakes_give_their_place_back();
     check_long_names_reach_the_host_whole();
     check_a_native_provider_is_served_from_serve();
+    check_a_native_provider_of_two_capabilities_is_served_each();
     check_a_blocking_serve_holds_no_call_behind_it(WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE);
     check_a_blocking_serve_holds_no_call_behind_it(WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST);
     check_a_release_reaches_release();

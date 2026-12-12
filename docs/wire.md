@@ -179,9 +179,9 @@ its updates, each connection's tables and counts, the bounds, a connection's end
 invoker, as an engine that does no I/O. A host program moves the bytes with its own transport, hands them to `feed`,
 and acts on the records it drains; the engine calls out only through `wake`, `submit` (the host's pool) and each
 connection's non-blocking `try_write`. `submit` is told which runs are releases
-(`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`, from version 4): a release is never refused (spec 9.3), so a pool takes
-one past its ceiling and runs it on the next thread that comes free. A release a pool answers 0 for anyway, as a binding
-of version 3 does at its ceiling, waits in the engine until another run ends or the host calls `advance`. It is reached
+(`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`): a release is never refused (spec 9.3), so a pool takes one past its
+ceiling and runs it on the next thread that comes free. A release a pool answers 0 for anyway waits in the engine until
+another run ends or the host calls `advance`. It is reached
 through the one table `weivel_standard_wire_engine_api` answers, so a process holds one engine, one libffi and one set
 of tables however many languages load the standard. The staged form a binding hands it values in is
 `include/weivel/wire_staged.h`, frozen apart from the wire. libffi is a pinned
@@ -223,10 +223,8 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 4: version 2 reshaped the MIRROR record, version 3 serves the staged calls and their records, and
-version 4 flags a release's run to `submit`.
-A binding of version 2 is still served, and is handed none of them: its staged calls answer REFUSED, and a call into
-its HOST provider is refused for it.
+surface is version 5, which put the capability a call is for into the SERVE record; while the engine is pre-release a
+reshaped record serves only the version it lands in, so no binding below version 5 is served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
@@ -238,14 +236,16 @@ staged bytes and back, through the same walk, so a binding tests its own staged 
 pairs the two forms in its vectors. A reference names what the binding adopted (`adopt`, a handle with its
 token and type, the same reference for the same token while it is held), a handle or a description it was handed (a
 description copied, valid until it is released), or the stand-in of a mirror's capability or a received definition.
-`call` calls a mirror's capability or a received definition with staged inputs and `invoke` a C definition of a
-contract handed in, on the pool; each answers in an ANSWERED record. A HOST provider's calls reach the binding as SERVE
-records with staged inputs, answered with `answer`; HOST_NATIVE's carry the call's arguments in C memory instead, one
-pointer per parameter after the context, as libffi passes them, the binding writing each answer where its pointer points.
-What a HOST_NATIVE provider answered goes back to it in RELEASE records naming the answer's pointer; an adopted handle a
-HOST provider answered stays held until the peer releases it, when a RELEASE record names its token and a LET_GO record
-lets the binding drop it. A call into a HOST provider nested in the call a marked thread waits on is refused at once,
-since only that thread could serve it.
+`call` calls a mirror's capability or a received definition with staged inputs and `invoke` a C definition of a contract
+handed in, on the pool; each answers in an ANSWERED record. A HOST provider's calls reach the binding as SERVE records
+with staged inputs, answered with `answer`, each naming the provider's token, the index of the capability called in the
+provider's list (0 for a provider of one capability and for an adopted definition) and that capability's operation, so
+one provider of several capabilities routes each call; HOST_NATIVE's carry the call's arguments in C memory instead, one
+pointer per parameter after the context, as libffi passes them, the binding writing each answer where its pointer
+points. What a HOST_NATIVE provider answered goes back to it in RELEASE records naming the answer's pointer; an adopted
+handle a HOST provider answered stays held until the peer releases it, when a RELEASE record names its token and a
+LET_GO record lets the binding drop it. A call into a HOST provider nested in the call a marked thread waits on is
+refused at once, since only that thread could serve it.
 
 A binding lends a definition of its own by adopting it with its description, offered mask and token: the engine lends
 it under an entry like any C definition, and serves each call into it from across as a SERVE record naming that
@@ -276,14 +276,15 @@ passed its handshake, an accepted one with the export it serves, and forwards ea
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
 is logged and the mirror reported REFUSED, never skipped. A host serving its own providers HOST or HOST_NATIVE, as a
-Rust host does, gives the driver `serve`, `release` and `let_go`. Each SERVE reaches `serve` on a pool thread of its
-own, never on the drain thread, so a blocking provider holds no record behind it; a `serve` blocked on something only a
-later SERVE can provide waits on the pool's ceiling, since past it that later SERVE is refused. A SERVE's staged inputs
-are copied out of the drain's record area for the length of `serve`, and the references they carry are the host's to
-release; its native arguments are the engine's until the call is answered, which the engine waits for even past the
-connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no thread or memory for, is answered
-REFUSED with the engine's own refusal naming why, and the references its inputs carried are undone; a record past the
-frame limit, which no record can be, is taken out of the queue, a SERVE answered REFUSED. RELEASE, LET_GO,
+Rust host does, gives the driver `serve`, `release` and `let_go`. Each SERVE reaches `serve`, with the index of the
+capability called, on a pool thread of its own, never on the drain thread, so a blocking provider holds no record behind
+it; a `serve` blocked on something only a later SERVE can provide waits on the pool's ceiling, since past it that later
+SERVE is refused. A SERVE's staged inputs are copied out of the drain's record area for the length of `serve`, and the
+references they carry are the host's to release; its native arguments are the engine's until the call is answered, which
+the engine waits for even past the connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no
+thread or memory for, is answered REFUSED with the engine's own refusal naming why, and the references its inputs
+carried are undone; a record past the frame limit, which no record can be, is taken out of the queue, a SERVE answered
+REFUSED. RELEASE, LET_GO,
 PROVIDER_IDLE and ENDED run one at a time on the release thread in the order the engine queued them, from slots made
 with the driver: a drop never overtakes the release before it, a plugin is deactivated only after its releases ran,
 the pool's ceiling never holds a release back, and a release once drained is never dropped for want of memory, the

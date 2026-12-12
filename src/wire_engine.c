@@ -8,8 +8,8 @@
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_options, seed) + sizeof(uint64_t))
 
-/** The oldest binding version served: version 2 reshaped the MIRROR record per provider, and nothing older is kept. */
-#define OLDEST_VERSION 2u
+/** The oldest binding version served: version 5 reshaped the SERVE record, and nothing older is kept (spec 10.10). */
+#define OLDEST_VERSION 5u
 
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
 static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;

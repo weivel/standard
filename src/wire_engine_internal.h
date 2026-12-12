@@ -127,6 +127,8 @@ typedef struct engine_provider {
     uint32_t serving;
     const void *definition;
     uint64_t token;
+    /** Its index in the provider's list of capabilities, which its SERVE records carry. */
+    uint32_t capability_index;
     uint8_t *offered;
     size_t offered_length;
     /** Guarded by the counts lock. */
@@ -673,11 +675,6 @@ struct engine {
 
 /** The engine the table's calls take: the public handle is the internal struct. */
 #define ENGINE_OF(handle) ((struct engine *)(void *)(handle))
-
-/** The first binding version the staged calls and their records (SERVE, ANSWERED, RELEASE, LET_GO) are served to. */
-#define ENGINE_STAGED_VERSION 3u
-/** The first binding version `submit` is told which runs are releases. */
-#define ENGINE_RELEASE_FLAG_VERSION 4u
 
 /**
  * Something the binding adopted or was handed in the staged form, under an engine-wide reference: an adopted handle

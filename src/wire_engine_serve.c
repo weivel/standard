@@ -16,7 +16,6 @@ static const char WITHDRAWN_REFUSAL[] = "the provider no longer provides the cap
 static const char NOT_HELD_REFUSAL[] = "the definition this program handed across is no longer held";
 static const char CAP_REFUSAL[] = "too many calls are in flight into this program";
 static const char POOL_REFUSAL[] = "this program's threads are all in use";
-static const char HOST_REFUSAL[] = "this engine serves no provider of this kind yet";
 static const char LOOP_REFUSAL[] = "the program's thread is waiting on the call that made it";
 
 engine_outcome engine_read_withdrawn(engine_connection *connection, const uint8_t *payload, size_t length);
@@ -100,7 +99,7 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
 /** Hands a run to the pool; answers 0 when the pool is at its ceiling, the run then taken back. */
 static int submit_run(engine *engine, engine_run *run) {
     uint32_t flags = run->blocking;
-    if (run->kind == RUN_RELEASE && engine->version >= ENGINE_RELEASE_FLAG_VERSION) {
+    if (run->kind == RUN_RELEASE) {
         flags |= WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE;
     }
     store_run(engine, run);
@@ -456,6 +455,7 @@ static engine_record *stage_serve(engine_connection *connection, engine_run *run
     engine_record_begin(&buffer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE);
     engine_put_u64(&buffer, run->id);
     engine_put_u64(&buffer, run->provider->token);
+    engine_put_u32(&buffer, run->provider->capability_index);
     engine_put_u32(&buffer, (uint32_t)run->operation);
     engine_put_u32(&buffer, run->blocking);
     engine_put_u64(&buffer, is_native(run) ? (uint64_t)(uintptr_t)run->arguments : 0);
@@ -715,9 +715,9 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
         undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    if (target.withdrawn || (is_host_provider(target.provider) && connection->engine->version < ENGINE_STAGED_VERSION)) {
-        engine_refuse_call(connection, target.shape, header->operation, header->call,
-                           target.withdrawn ? WITHDRAWN_REFUSAL : HOST_REFUSAL, WEIVEL_STATUS_REFUSED, 1);
+    if (target.withdrawn) {
+        engine_refuse_call(connection, target.shape, header->operation, header->call, WITHDRAWN_REFUSAL,
+                           WEIVEL_STATUS_REFUSED, 1);
         undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }

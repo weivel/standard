@@ -85,9 +85,6 @@ typedef struct pair {
 /** Makes both engines; `bounds` NULL for C's defaults. Answers 1, or 0 when they could not be made. */
 int pair_make(pair *made, const weivel_standard_wire_engine_bounds *bounds);
 
-/** As pair_make, each side's binding stating its own engine version. */
-int pair_make_versions(pair *made, uint32_t exporter_version, uint32_t importer_version);
-
 /** As pair_make, each side with bounds of its own. */
 int pair_make_bounded(pair *made, const weivel_standard_wire_engine_bounds *exporter_bounds,
                       const weivel_standard_wire_engine_bounds *importer_bounds);
