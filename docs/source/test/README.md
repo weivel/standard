@@ -6,6 +6,8 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [case_deadline.c](../../../test/case_deadline.c) - running a test case by name under a watchdog that ends the process when it outlives its deadline
 - [case_deadline.h](../../../test/case_deadline.h) - `run_case` and the `RUN_CASE` macro
 - [check.h](../../../test/check.h) - the `CHECK` macro and the summary every test ends with
+- [closures_memory_test.c](../../../test/closures_memory_test.c) - making a definition with each allocation failing in turn
+- [closures_test.c](../../../test/closures_test.c) - definitions made from the probe's description and a forty-operation one of twelve doubles, called through their structs, from eight threads at once
 - [describe/](describe/) - headers and scripts for the `weivel-describe` tests
 - [describe_elsewhere_test.c](../../../test/describe_elsewhere_test.c) - the description written when a definition is described elsewhere, both headers scanned
 - [describe_memory_test.c](../../../test/describe_memory_test.c) - reading and writing a description with each allocation failing in turn

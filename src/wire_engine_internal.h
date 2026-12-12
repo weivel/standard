@@ -13,6 +13,7 @@
 
 #include <ffi.h>
 
+#include "closures_internal.h"
 #include "lock.h"
 #include "wire_contract.h"
 #include "wire_staged_codec.h"
@@ -51,12 +52,7 @@ typedef struct engine_bounds {
 } engine_bounds;
 
 /** One operation's C call shape, prepared once per description. */
-typedef struct engine_signature {
-    ffi_cif cif;
-    ffi_type **arguments;
-    size_t argument_count;
-    int prepared;
-} engine_signature;
+typedef weivel_standard_signature engine_signature;
 
 /**
  * A description made ready to call and stand in for: its wire contract and one signature per operation. Made once per
@@ -241,9 +237,8 @@ struct engine_stand_in {
     engine *engine;
     engine_shape *shape;
     void *definition;
-    ffi_closure **closures;
-    /** One per closure, so each knows its operation. */
-    struct engine_closure_context *contexts;
+    /** The definition's struct and its closures, laid out over the shape's signatures. */
+    weivel_standard_closures *closures;
     uint32_t backend;
     uint64_t reference;
     /** Guarded by the counts lock: 1 while it may be called, and its calls in flight. */
@@ -273,11 +268,6 @@ struct engine_stand_in {
     /** For a definition the binding adopted: the HOST provider its calls are served by, carrying its token. */
     engine_provider *host;
 };
-
-typedef struct engine_closure_context {
-    engine_stand_in *stand_in;
-    size_t operation;
-} engine_closure_context;
 
 /** A handle the other side answered, as this side's consumers hold it: its address is the pointer they hold. */
 typedef struct engine_received_handle {

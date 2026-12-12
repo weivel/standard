@@ -63,49 +63,28 @@ static weivel_status refuse(engine_stand_in *stand_in, size_t operation, void **
     return WEIVEL_STATUS_REFUSED;
 }
 
-/** What every closure of a stand-in runs: the call across, or a refusal once it was let go. */
-static void answer_closure(ffi_cif *cif, void *result, void **values, void *user_data) {
-    engine_closure_context *context = user_data;
-    engine_stand_in *stand_in = context->stand_in;
-    size_t operation = context->operation;
+/** What every closure of a stand-in calls: the call across, or a refusal once it was let go. */
+static weivel_status answer_call(void *context, size_t operation, void **arguments) {
+    engine_stand_in *stand_in = context;
     int answers = stand_in->shape->description->operations[operation].returns ==
                   (uint32_t)WEIVEL_STANDARD_DESCRIBED_STATUS;
     engine_connection *connection = NULL;
     weivel_status status;
-    (void)cif;
     if (!answers) {
         connection = engine_stand_in_connection(stand_in);
-        engine_stand_in_call(stand_in, connection, operation, values + 1);
+        engine_stand_in_call(stand_in, connection, operation, arguments);
         engine_connection_release(connection);
-        return;
+        return WEIVEL_STATUS_OK;
     }
     if (!offers(stand_in, operation)) {
-        status = refuse(stand_in, operation, values + 1, NOT_OFFERED);
-    } else if (!count_call_in(stand_in, &connection)) {
-        status = refuse(stand_in, operation, values + 1, NOT_HELD);
-    } else {
-        status = engine_stand_in_call(stand_in, connection, operation, values + 1);
-        count_call_out(stand_in, connection);
+        return refuse(stand_in, operation, arguments, NOT_OFFERED);
     }
-    *(ffi_arg *)result = (ffi_arg)(int)status;
-}
-
-static int make_closure(engine_stand_in *stand_in, size_t operation) {
-    void *code = NULL;
-    ffi_closure *closure = ffi_closure_alloc(sizeof(ffi_closure), &code);
-    if (closure == NULL) {
-        return 0;
+    if (!count_call_in(stand_in, &connection)) {
+        return refuse(stand_in, operation, arguments, NOT_HELD);
     }
-    stand_in->closures[operation] = closure;
-    stand_in->contexts[operation].stand_in = stand_in;
-    stand_in->contexts[operation].operation = operation;
-    if (ffi_prep_closure_loc(closure, &stand_in->shape->signatures[operation].cif, answer_closure,
-                             &stand_in->contexts[operation], code) != FFI_OK) {
-        return 0;
-    }
-    memcpy((char *)stand_in->definition + stand_in->shape->description->operations[operation].offset, &code,
-           sizeof code);
-    return 1;
+    status = engine_stand_in_call(stand_in, connection, operation, arguments);
+    count_call_out(stand_in, connection);
+    return status;
 }
 
 static void free_stand_in(engine_stand_in *stand_in) {
@@ -115,19 +94,12 @@ static void free_stand_in(engine_stand_in *stand_in) {
         weivel_standard_lock_release(stand_in->engine->counts);
     }
     size_t at;
-    for (at = 0; stand_in->closures != NULL && at < stand_in->shape->operation_count; at++) {
-        if (stand_in->closures[at] != NULL) {
-            ffi_closure_free(stand_in->closures[at]);
-        }
-    }
+    weivel_standard_closures_release(stand_in->closures);
     for (at = 0; at < stand_in->kept_count; at++) {
         weivel_standard_wire_storage_release(stand_in->kept[at]);
     }
     weivel_standard_memory_release(stand_in->kept);
-    weivel_standard_memory_release(stand_in->closures);
-    weivel_standard_memory_release(stand_in->contexts);
     weivel_standard_memory_release(stand_in->offered);
-    weivel_standard_memory_release(stand_in->definition);
     weivel_standard_memory_release(stand_in->host);
     while (stand_in->holdings != NULL) {
         engine_holding *holding = stand_in->holdings;
@@ -138,27 +110,8 @@ static void free_stand_in(engine_stand_in *stand_in) {
 }
 
 static int lay_out(engine_stand_in *stand_in) {
-    const weivel_standard_described_type *type = stand_in->shape->definition;
-    size_t operations = stand_in->shape->operation_count;
-    size_t at;
-    uint32_t size = (uint32_t)type->size;
-    stand_in->definition = weivel_standard_memory_allocate_zeroed(1, type->size < 8 ? 8 : type->size);
-    stand_in->closures = weivel_standard_memory_allocate_zeroed(operations == 0 ? 1 : operations, sizeof(void *));
-    stand_in->contexts = weivel_standard_memory_allocate_zeroed(operations == 0 ? 1 : operations,
-                                                                sizeof *stand_in->contexts);
-    if (stand_in->definition == NULL || stand_in->closures == NULL || stand_in->contexts == NULL) {
-        return 0;
-    }
-    memcpy(stand_in->definition, &size, sizeof size);
-    if (stand_in->shape->context_offset != SIZE_MAX) {
-        memcpy((char *)stand_in->definition + stand_in->shape->context_offset, &stand_in, sizeof stand_in);
-    }
-    for (at = 0; at < operations; at++) {
-        if (!make_closure(stand_in, at)) {
-            return 0;
-        }
-    }
-    return 1;
+    return weivel_standard_closures_lay_out(stand_in->shape->description, stand_in->shape->signatures, answer_call,
+                                            stand_in, &stand_in->closures, &stand_in->definition) == WEIVEL_STATUS_OK;
 }
 
 /** Counts a stand-in against the program's bound of those kept until destroy; 0 past it. */

@@ -4,49 +4,6 @@
 
 #include <string.h>
 
-static ffi_type *size_type(void) {
-    return sizeof(size_t) == sizeof(uint64_t) ? &ffi_type_uint64 : &ffi_type_uint32;
-}
-
-/** The C type a parameter is passed as: a scalar input as itself, everything else as a pointer. */
-static ffi_type *parameter_type(const weivel_standard_described_parameter *parameter) {
-    if (parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_INPUT) {
-        return &ffi_type_pointer;
-    }
-    switch (parameter->kind) {
-    case WEIVEL_STANDARD_DESCRIBED_U32:
-        return &ffi_type_uint32;
-    case WEIVEL_STANDARD_DESCRIBED_U64:
-        return &ffi_type_uint64;
-    case WEIVEL_STANDARD_DESCRIBED_I64:
-        return &ffi_type_sint64;
-    case WEIVEL_STANDARD_DESCRIBED_F64:
-        return &ffi_type_double;
-    case WEIVEL_STANDARD_DESCRIBED_SIZE:
-        return size_type();
-    default:
-        return &ffi_type_pointer;
-    }
-}
-
-static int prepare_signature(const weivel_standard_described_operation *operation, engine_signature *signature) {
-    size_t at;
-    ffi_type *returns =
-        operation->returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_STATUS ? &ffi_type_sint : &ffi_type_void;
-    signature->argument_count = operation->parameter_count;
-    signature->arguments = weivel_standard_memory_allocate_zeroed(
-        operation->parameter_count == 0 ? 1 : operation->parameter_count, sizeof(ffi_type *));
-    if (signature->arguments == NULL) {
-        return 0;
-    }
-    for (at = 0; at < operation->parameter_count; at++) {
-        signature->arguments[at] = at == 0 ? &ffi_type_pointer : parameter_type(&operation->parameters[at]);
-    }
-    signature->prepared = ffi_prep_cif(&signature->cif, FFI_DEFAULT_ABI, (unsigned int)operation->parameter_count,
-                                       returns, signature->arguments) == FFI_OK;
-    return signature->prepared;
-}
-
 static const weivel_standard_described_type *type_named(const weivel_standard_description *description,
                                                         const char *name) {
     size_t at;
@@ -70,11 +27,7 @@ static const weivel_standard_described_member *member_of_kind(const weivel_stand
 }
 
 static void free_shape(engine_shape *shape) {
-    size_t at;
-    for (at = 0; shape->signatures != NULL && at < shape->operation_count; at++) {
-        weivel_standard_memory_release(shape->signatures[at].arguments);
-    }
-    weivel_standard_memory_release(shape->signatures);
+    weivel_standard_signatures_free(shape->signatures, shape->operation_count);
     weivel_standard_wire_contract_release(shape->owned_wire);
     engine_description_free(shape->owned_description);
     weivel_standard_memory_release(shape);
@@ -84,7 +37,7 @@ static engine_shape *make_shape(const weivel_standard_description *description,
                                 const weivel_standard_wire_contract *wire) {
     engine_shape *shape = weivel_standard_memory_allocate_zeroed(1, sizeof *shape);
     const weivel_standard_described_member *context;
-    size_t at;
+    int refused = 0;
     if (shape == NULL) {
         return NULL;
     }
@@ -94,17 +47,10 @@ static engine_shape *make_shape(const weivel_standard_description *description,
     context = member_of_kind(shape->definition, WEIVEL_STANDARD_DESCRIBED_CONTEXT);
     shape->context_offset = context == NULL ? SIZE_MAX : context->offset;
     shape->operation_count = description->operation_count;
-    shape->signatures = weivel_standard_memory_allocate_zeroed(
-        description->operation_count == 0 ? 1 : description->operation_count, sizeof *shape->signatures);
+    shape->signatures = weivel_standard_signatures_prepare(description, &refused);
     if (shape->signatures == NULL || shape->definition == NULL) {
         free_shape(shape);
         return NULL;
-    }
-    for (at = 0; at < description->operation_count; at++) {
-        if (!prepare_signature(&description->operations[at], &shape->signatures[at])) {
-            free_shape(shape);
-            return NULL;
-        }
     }
     return shape;
 }
