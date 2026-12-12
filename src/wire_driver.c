@@ -76,6 +76,8 @@ typedef struct driver_job {
     uint64_t subject;
     /** SERVE: the native arguments. RELEASE: what is released. */
     uint64_t extra;
+    /** RELEASE: the connection whose holding ends. */
+    uint64_t connection;
     uint32_t capability;
     uint32_t operation;
     uint32_t blocking;
@@ -103,6 +105,11 @@ typedef struct lane_item {
      */
     int has_provider;
     uint64_t provider;
+    /**
+     * The connection an ENDED waits for the earlier items of: a RELEASE's own, a LET_GO's that of the release it waits
+     * behind, and an ENDED's; 0 for none.
+     */
+    uint64_t connection;
     /** ENDED: why. */
     uint32_t number;
     /** LET_GO: the token. PROVIDER_IDLE: the provider. ENDED: the connection. */
@@ -388,21 +395,26 @@ static void order_let_go_locked(weivel_standard_wire_driver *driver, lane_item *
         if (at->kind == LANE_RELEASE && at->job.extra == item->first) {
             item->has_provider = 1;
             item->provider = at->provider;
+            item->connection = at->connection;
         }
     }
 }
 
 /**
- * Whether an earlier item still on the lane holds `item` back. An ENDED waits for every earlier item, since a RELEASE
- * names no connection; any other kind waits only behind earlier items of its provider: a RELEASE behind those not yet
- * started, so a provider's releases run alongside each other, and a LET_GO or PROVIDER_IDLE behind every one, so it
- * reaches the host only once that provider's releases queued before it returned.
+ * Whether an earlier item still on the lane holds `item` back. An ENDED waits behind the earlier items of its
+ * connection, the releases of its holdings and the drops waiting for them; any other kind waits only behind earlier
+ * items of its provider: a RELEASE behind those not yet started, so a provider's releases run alongside each other,
+ * and a LET_GO or PROVIDER_IDLE behind every one, so it reaches the host only once that provider's releases queued
+ * before it returned.
  */
 static int lane_waits(const weivel_standard_wire_driver *driver, const lane_item *item) {
     const lane_item *earlier;
     for (earlier = driver->lane_first; earlier != item; earlier = earlier->next) {
         if (item->kind == LANE_ENDED) {
-            return 1;
+            if (earlier->connection != 0 && earlier->connection == item->connection) {
+                return 1;
+            }
+            continue;
         }
         if (item->has_provider && earlier->has_provider && earlier->provider == item->provider &&
             (item->kind != LANE_RELEASE || !earlier->started)) {
@@ -438,8 +450,8 @@ static void finish_lane_item(weivel_standard_wire_driver *driver, lane_item *ite
 
 static void run_host_release(weivel_standard_wire_driver *driver, lane_item *item) {
     const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
-    callbacks->release(callbacks->context, item->job.subject, item->job.capability, item->job.operation,
-                       item->job.extra);
+    callbacks->release(callbacks->context, item->job.subject, item->job.connection, item->job.capability,
+                       item->job.operation, item->job.extra);
     finish_lane_item(driver, item);
 }
 
@@ -930,6 +942,7 @@ static void act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *rec
     memset(&item, 0, sizeof item);
     item.kind = LANE_ENDED;
     item.first = wire_get_u64(record + 8);
+    item.connection = item.first;
     item.number = wire_get_u32(record + 16);
     reader.at = record + 20;
     reader.left = length - 20;
@@ -1036,8 +1049,8 @@ static void act_on_serve(weivel_standard_wire_driver *driver, const uint8_t *rec
     }
 }
 
-/** The bytes of a RELEASE record: its token, capability, operation and what is released. */
-#define RELEASE_BYTES 32u
+/** The bytes of a RELEASE record: its token, connection, capability, operation and what is released. */
+#define RELEASE_BYTES 40u
 
 /** Queues a RELEASE, LET_GO or PROVIDER_IDLE record on the release lane; ignored when the host gave no callback. */
 static void act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind, const uint8_t *record,
@@ -1051,10 +1064,12 @@ static void act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kin
         item.has_provider = 1;
         item.provider = item.first;
         item.job.kind = JOB_RELEASE;
+        item.connection = wire_get_u64(record + 16);
         item.job.subject = item.first;
-        item.job.capability = wire_get_u32(record + 16);
-        item.job.operation = wire_get_u32(record + 20);
-        item.job.extra = wire_get_u64(record + 24);
+        item.job.connection = item.connection;
+        item.job.capability = wire_get_u32(record + 24);
+        item.job.operation = wire_get_u32(record + 28);
+        item.job.extra = wire_get_u64(record + 32);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO && callbacks->let_go != NULL && length >= 32) {
         item.kind = LANE_LET_GO;
         item.second = wire_get_u64(record + 16);

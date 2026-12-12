@@ -233,6 +233,7 @@ typedef struct host_binding {
     uint64_t adopted_generation;
     uint64_t stepped_cursor;
     uint64_t released_token;
+    uint64_t released_connection;
     uint32_t released_capability;
     uint32_t released_operation;
     uint64_t let_go_token;
@@ -374,9 +375,10 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
         }
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE) {
         weivel_standard_lock_acquire(side->lock);
-        binding->released_capability = wire_get_u32(record + 16);
-        binding->released_operation = wire_get_u32(record + 20);
-        binding->released_token = wire_get_u64(record + 24);
+        binding->released_connection = wire_get_u64(record + 16);
+        binding->released_capability = wire_get_u32(record + 24);
+        binding->released_operation = wire_get_u32(record + 28);
+        binding->released_token = wire_get_u64(record + 32);
         weivel_standard_lock_release(side->lock);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO) {
         weivel_standard_lock_acquire(side->lock);
@@ -486,7 +488,8 @@ static void check_a_host_provider_answers_staged(void) {
         CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
         weivel_standard_lock_acquire(made.exporter.lock);
         CHECK(binding.released_token == CURSOR_TOKEN && binding.released_operation == PROBE_RELEASE_CURSOR &&
-              binding.released_capability == 0);
+              binding.released_capability == 0 && binding.released_connection == made.exporter.connection &&
+              binding.released_connection != 0);
         CHECK(binding.let_go_token == CURSOR_TOKEN && binding.let_go_reference == binding.adopted_reference);
         weivel_standard_lock_release(made.exporter.lock);
     }
@@ -585,6 +588,7 @@ static void check_a_release_names_the_capability_that_answered(void) {
         twin->release_cursor(twin->context, cursor);
         CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
         weivel_standard_lock_acquire(made.exporter.lock);
+        CHECK(binding.released_connection == made.exporter.connection && binding.released_connection != 0);
         CHECK(binding.released_capability == 1 && binding.released_operation == PROBE_RELEASE_CURSOR &&
               binding.released_token == CURSOR_TOKEN);
         weivel_standard_lock_release(made.exporter.lock);

@@ -15,10 +15,10 @@
  * Order. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED in the order the engine queued them and
  * never blocks: it hands each RELEASE to the pool and holds back each later record of the same provider (the
  * RELEASE's token) until that provider's releases queued before it returned: a LET_GO behind the release of what it
- * drops, a PROVIDER_IDLE behind its provider's, and an ENDED behind every release queued before it, since a RELEASE
- * names no connection. So a drop never comes before or during its release, and a plugin is deactivated, or a
- * connection reported ended, only after the releases queued before; the records of other providers keep flowing, and
- * a provider's releases may run alongside each other.
+ * drops, a PROVIDER_IDLE behind its provider's, and an ENDED behind the releases of its own connection (the
+ * RELEASE's connection) and the drops waiting for them. So a drop never comes before or during its release, and a
+ * plugin is deactivated, or a connection reported ended, only after its releases queued before; the records of other
+ * providers and the ENDED of other connections keep flowing, and a provider's releases may run alongside each other.
  *
  * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
  * through the engine's table, which a callback may call. A drain-thread or release-thread callback never blocks: it
@@ -66,8 +66,8 @@ typedef struct weivel_standard_wire_driver_callbacks {
      */
     void (*provider_idle)(void *context, uint64_t provider);
     /**
-     * On the release thread, without blocking: a connection ended, after every release queued before it returned; the
-     * driver already closed its transport.
+     * On the release thread, without blocking: a connection ended, after every release of its holdings queued before
+     * it returned; the driver already closed its transport.
      */
     void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
     /** On the drain thread: an engine's LOG record, or what the driver itself warns of. */
@@ -97,11 +97,13 @@ typedef struct weivel_standard_wire_driver_callbacks {
     /**
      * On a pool thread, which it may block (spec 9.5): run the release `operation` of the capability at `capability`
      * in the provider `token`'s list on what it answered, `released` (HOST's adopted handle's token, HOST_NATIVE's
-     * answer pointer). Past the pool's ceiling it runs on the next pool thread that comes free; a release once drained
-     * is never dropped. Releases of one provider may run at the same time, and while one runs, that provider's later
-     * LET_GO, PROVIDER_IDLE and every later ENDED wait for it.
+     * answer pointer), ending a holding of `connection`, never 0. Past the pool's ceiling it runs on the next pool
+     * thread that comes free; a release once drained is never dropped. Releases of one provider may run at the same
+     * time, and while one runs, that provider's later LET_GO and PROVIDER_IDLE and the ENDED of `connection` wait for
+     * it.
      */
-    void (*release)(void *context, uint64_t token, uint32_t capability, uint32_t operation, uint64_t released);
+    void (*release)(void *context, uint64_t token, uint64_t connection, uint32_t capability, uint32_t operation,
+                    uint64_t released);
     /**
      * On the release thread, without blocking: drop the object adopted as `token` when `reference` and `generation`
      * are still its own, once every release of it queued before this returned. A call made from it into this
