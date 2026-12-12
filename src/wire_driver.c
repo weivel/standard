@@ -90,67 +90,71 @@ typedef struct driver_job {
 typedef enum lane_kind { LANE_RELEASE = 0, LANE_LET_GO = 1, LANE_PROVIDER_IDLE = 2, LANE_ENDED = 3 } lane_kind;
 
 /**
- * What the lane counts its unfinished items under: releases by what they release, by provider token and by
- * connection, and LET_GOs by the providers and connections of the releases they wait for (TIED_NONE for one waiting
- * for more than LANE_TIES of either, which every PROVIDER_IDLE and ENDED then waits for).
+ * What the lane lists its unfinished items under, each list in the order they were pushed: releases by what they
+ * release, by provider token and by connection, and LET_GOs by the providers and connections of the releases they wait
+ * for.
  */
 typedef enum lane_key_kind {
     KEY_RELEASED = 0,
     KEY_PROVIDER = 1,
     KEY_CONNECTION = 2,
     KEY_TIED_PROVIDER = 3,
-    KEY_TIED_CONNECTION = 4,
-    KEY_TIED_NONE = 5
+    KEY_TIED_CONNECTION = 4
 } lane_key_kind;
 
-typedef struct lane_tie {
-    lane_key_kind kind;
-    uint64_t value;
-} lane_tie;
-
-#define LANE_TIES 4u
-#define LANE_ITEM_TIES (2u * LANE_TIES + 1u)
-#define LANE_ITEM_WAITS 3u
-#define LANE_BUCKETS 1024u
-/** The most keys one item counts under, which the lane holds free before it takes the item. */
-#define LANE_KEYS_PER_ITEM LANE_ITEM_TIES
+struct lane_key;
+struct lane_wait;
 
 /**
- * One count of unfinished items, with the items waiting for it to reach 0 and, for RELEASED and PROVIDER, the releases
- * it counts, so a LET_GO finds the providers and connections it waits for.
+ * An item's place in one key's list, and the waits of items pushed after it that wait for it and every older place in
+ * that list: a place leaving hands its waits to the next older place, so a wait ends once every place pushed before
+ * its item left.
  */
+typedef struct lane_member {
+    struct lane_member *older;
+    struct lane_member *newer;
+    struct lane_key *key;
+    struct lane_item *item;
+    struct lane_wait *waits;
+    struct lane_wait *waits_last;
+} lane_member;
+
+/** One key an item waits for, parked on that key's newest place when the item was pushed. */
+typedef struct lane_wait {
+    struct lane_wait *next;
+    struct lane_item *item;
+} lane_wait;
+
+/** One list of unfinished items, kept while it lists one. */
 typedef struct lane_key {
     struct lane_key *next;
     lane_key_kind kind;
     uint64_t value;
-    uint64_t count;
-    struct lane_item *releases;
-    struct lane_item *waiters;
+    lane_member *oldest;
+    lane_member *newest;
 } lane_key;
+
+#define LANE_RELEASE_PLACES 3u
+#define LANE_ITEM_WAITS 2u
+#define LANE_BUCKETS 1024u
 
 /**
  * One record on the release lane, from the time it is drained until the host's callback for it returned: in a slot
  * made with the driver or, once every slot is taken, in memory of its own.
  */
 typedef struct lane_item {
-    /** In the free slots, the ready queue or a key's waiters. */
+    /** In the free slots or the ready queue. */
     struct lane_item *next;
     lane_kind kind;
     int allocated;
-    /** A RELEASE's places among the releases of its RELEASED and its PROVIDER key. */
-    struct lane_item *same_released[2];
-    struct lane_item *same_provider[2];
-    /**
-     * The counts it waits for, in turn, each to reach 0 once: a LET_GO's RELEASED and PROVIDER of its token, a
-     * PROVIDER_IDLE's PROVIDER and TIED_PROVIDER of its token, an ENDED's CONNECTION and TIED_CONNECTION; with the
-     * last two, TIED_NONE. `waited` is how many reached 0.
-     */
-    lane_tie waits[LANE_ITEM_WAITS];
-    uint32_t wait_count;
-    uint32_t waited;
-    /** A LET_GO's ties, counted until it finishes. */
-    lane_tie ties[LANE_ITEM_TIES];
+    /** A RELEASE's places under what it releases, its provider and its connection. */
+    lane_member places[LANE_RELEASE_PLACES];
+    /** A LET_GO's places under the providers and connections of the releases it waits for, `tie_count` of them. */
+    lane_member *ties;
     uint32_t tie_count;
+    /** A LET_GO's, PROVIDER_IDLE's or ENDED's waits, `waiting` of them not yet over. */
+    lane_wait waits[LANE_ITEM_WAITS];
+    uint32_t waiting;
     /** RELEASE: its provider's token; PROVIDER_IDLE: its provider's token, when `has_provider`. */
     int has_provider;
     uint64_t provider;
@@ -208,9 +212,9 @@ struct weivel_standard_wire_driver {
     int pool_stopping;
     /**
      * The release lane: RELEASE, LET_GO, PROVIDER_IDLE and ENDED as the engine queued them, each kept until the host's
-     * callback for it returned, at most `lane_capacity` at once. An item is ready once every count it waits for
-     * reached 0, a RELEASE at once; one thread, which never blocks, takes the ready ones in order and starts each: a
-     * RELEASE on the pool, where it may block, any other kind on itself. Its first slots are made with the driver.
+     * callback for it returned. An item is ready once every item pushed before it that it waits for left, a RELEASE at
+     * once; one thread, which never blocks, takes the ready ones in order and starts each: a RELEASE on the pool, where
+     * it may block, any other kind on itself. Its first slots are made with the driver.
      */
     weivel_standard_thread *lane;
     weivel_standard_lock *lane_lock;
@@ -433,7 +437,7 @@ static lane_key **bucket_of(weivel_standard_wire_driver *driver, lane_key_kind k
     return &driver->lane_buckets[(size_t)(mixed >> 54) % LANE_BUCKETS];
 }
 
-/** The key of `kind` and `value`; NULL when nothing is counted under it. */
+/** The key of `kind` and `value`; NULL when it lists no item. */
 static lane_key *find_key_locked(weivel_standard_wire_driver *driver, lane_key_kind kind, uint64_t value) {
     lane_key *key;
     for (key = *bucket_of(driver, kind, value); key != NULL && (key->kind != kind || key->value != value);
@@ -460,11 +464,8 @@ static lane_key *key_locked(weivel_standard_wire_driver *driver, lane_key_kind k
     return key;
 }
 
-static void drop_key_if_unused_locked(weivel_standard_wire_driver *driver, lane_key *key) {
+static void drop_key_locked(weivel_standard_wire_driver *driver, lane_key *key) {
     lane_key **link;
-    if (key->count != 0 || key->waiters != NULL || key->releases != NULL) {
-        return;
-    }
     for (link = bucket_of(driver, key->kind, key->value); *link != key; link = &(*link)->next) {
     }
     *link = key->next;
@@ -483,168 +484,150 @@ static void make_ready_locked(weivel_standard_wire_driver *driver, lane_item *it
     driver->lane_ready_last = item;
 }
 
-/** Parks the item on the first count it waits for that is not yet 0, or makes it ready when none is left. */
-static void advance_locked(weivel_standard_wire_driver *driver, lane_item *item) {
-    while (item->waited < item->wait_count) {
-        const lane_tie *wait = &item->waits[item->waited];
-        lane_key *key = find_key_locked(driver, wait->kind, wait->value);
-        if (key != NULL && key->count > 0) {
-            item->next = key->waiters;
-            key->waiters = item;
-            return;
-        }
-        item->waited++;
-    }
-    make_ready_locked(driver, item);
-}
-
-static void count_up_locked(weivel_standard_wire_driver *driver, lane_key_kind kind, uint64_t value) {
-    key_locked(driver, kind, value)->count++;
-}
-
-/** Counts one item fewer under the key; at 0 its waiters move on to what they wait for next. */
-static void count_down_locked(weivel_standard_wire_driver *driver, lane_key_kind kind, uint64_t value) {
-    lane_key *key = find_key_locked(driver, kind, value);
-    if (key == NULL || key->count == 0) {
-        return;
-    }
-    if (--key->count == 0) {
-        lane_item *waiters = key->waiters;
-        key->waiters = NULL;
-        while (waiters != NULL) {
-            lane_item *waiter = waiters;
-            waiters = waiter->next;
-            waiter->waited++;
-            advance_locked(driver, waiter);
-        }
-    }
-    drop_key_if_unused_locked(driver, key);
-}
-
-/** Links a release into a key's list through `links`, its own pair of that list's links. */
-static void list_release(lane_key *key, lane_item *item, lane_item **links, size_t offset) {
-    links[0] = key->releases;
-    links[1] = NULL;
-    if (key->releases != NULL) {
-        ((lane_item **)(void *)((char *)key->releases + offset))[1] = item;
-    }
-    key->releases = item;
-}
-
-static void unlist_release(lane_key *key, lane_item **links, size_t offset) {
-    if (links[1] == NULL) {
-        key->releases = links[0];
+/** Lists the item's place last under the key of `kind` and `value`. */
+static void join_key_locked(weivel_standard_wire_driver *driver, lane_member *place, lane_item *item,
+                            lane_key_kind kind, uint64_t value) {
+    lane_key *key = key_locked(driver, kind, value);
+    memset(place, 0, sizeof *place);
+    place->key = key;
+    place->item = item;
+    place->older = key->newest;
+    if (key->newest == NULL) {
+        key->oldest = place;
     } else {
-        ((lane_item **)(void *)((char *)links[1] + offset))[0] = links[0];
+        key->newest->newer = place;
     }
-    if (links[0] != NULL) {
-        ((lane_item **)(void *)((char *)links[0] + offset))[1] = links[1];
-    }
+    key->newest = place;
 }
 
-static void add_tie(lane_item *item, lane_key_kind kind, uint64_t value, uint32_t *of_kind) {
-    uint32_t at;
-    for (at = 0; at < item->tie_count; at++) {
-        if (item->ties[at].kind == kind && item->ties[at].value == value) {
-            return;
-        }
+static void end_wait_locked(weivel_standard_wire_driver *driver, lane_wait *wait) {
+    lane_item *item = wait->item;
+    if (--item->waiting == 0) {
+        make_ready_locked(driver, item);
     }
-    if (*of_kind == LANE_TIES) {
-        for (at = 0; at < item->tie_count && item->ties[at].kind != KEY_TIED_NONE; at++) {
-        }
-        if (at == item->tie_count) {
-            item->ties[item->tie_count].kind = KEY_TIED_NONE;
-            item->ties[item->tie_count++].value = 0;
-        }
-        return;
-    }
-    (*of_kind)++;
-    item->ties[item->tie_count].kind = kind;
-    item->ties[item->tie_count++].value = value;
-}
-
-/** Ties a LET_GO to the provider and connection of every unfinished release among `releases`. */
-static void tie_to(lane_item *item, const lane_item *releases, size_t offset, uint32_t *providers,
-                   uint32_t *connections) {
-    const lane_item *release;
-    for (release = releases; release != NULL;
-         release = ((lane_item *const *)(const void *)((const char *)release + offset))[0]) {
-        add_tie(item, KEY_TIED_PROVIDER, release->provider, providers);
-        add_tie(item, KEY_TIED_CONNECTION, release->connection, connections);
-    }
-}
-
-static void add_wait(lane_item *item, lane_key_kind kind, uint64_t value) {
-    item->waits[item->wait_count].kind = kind;
-    item->waits[item->wait_count++].value = value;
 }
 
 /**
- * Counts a new item under its keys and sets what it waits for. A RELEASE waits for nothing; a LET_GO for every
- * unfinished release of what it drops or by the provider it drops (an adopted definition is served as a provider
- * whose token is its own); a PROVIDER_IDLE for its provider's releases and the LET_GOs waiting for them; an ENDED for
- * its connection's releases and the LET_GOs waiting for them.
+ * Takes a finished item's place out of its key. The waits parked on it move to the next older place, which was pushed
+ * before each of them as well, or end when it was the oldest.
+ */
+static void leave_key_locked(weivel_standard_wire_driver *driver, lane_member *place) {
+    lane_key *key = place->key;
+    if (place->older != NULL) {
+        if (place->waits != NULL) {
+            if (place->older->waits_last == NULL) {
+                place->older->waits = place->waits;
+            } else {
+                place->older->waits_last->next = place->waits;
+            }
+            place->older->waits_last = place->waits_last;
+        }
+    } else {
+        lane_wait *wait = place->waits;
+        while (wait != NULL) {
+            lane_wait *next = wait->next;
+            end_wait_locked(driver, wait);
+            wait = next;
+        }
+    }
+    if (place->older == NULL) {
+        key->oldest = place->newer;
+    } else {
+        place->older->newer = place->newer;
+    }
+    if (place->newer == NULL) {
+        key->newest = place->older;
+    } else {
+        place->newer->older = place->older;
+    }
+    memset(place, 0, sizeof *place);
+    if (key->oldest == NULL) {
+        drop_key_locked(driver, key);
+    }
+}
+
+/** Makes the item wait for every item listed under the key of `kind` and `value` now, all pushed before it. */
+static void wait_for_locked(weivel_standard_wire_driver *driver, lane_item *item, lane_key_kind kind,
+                            uint64_t value) {
+    lane_key *key = find_key_locked(driver, kind, value);
+    lane_wait *wait;
+    if (key == NULL) {
+        return;
+    }
+    wait = &item->waits[item->waiting++];
+    wait->item = item;
+    wait->next = NULL;
+    if (key->newest->waits_last == NULL) {
+        key->newest->waits = wait;
+    } else {
+        key->newest->waits_last->next = wait;
+    }
+    key->newest->waits_last = wait;
+}
+
+/** Lists a LET_GO under the key once, its newest place being the LET_GO's own once it is listed. */
+static void tie_locked(weivel_standard_wire_driver *driver, lane_item *item, lane_key_kind kind, uint64_t value) {
+    lane_key *key = find_key_locked(driver, kind, value);
+    if (key == NULL || key->newest->item != item) {
+        join_key_locked(driver, &item->ties[item->tie_count++], item, kind, value);
+    }
+}
+
+/** Ties a LET_GO to the provider and connection of every release listed under `releases`. */
+static void tie_to_locked(weivel_standard_wire_driver *driver, lane_item *item, const lane_key *releases) {
+    const lane_member *place;
+    for (place = releases == NULL ? NULL : releases->oldest; place != NULL; place = place->newer) {
+        tie_locked(driver, item, KEY_TIED_PROVIDER, place->item->provider);
+        tie_locked(driver, item, KEY_TIED_CONNECTION, place->item->connection);
+    }
+}
+
+/**
+ * Lists a new item under its keys and sets what it waits for, only ever items pushed before it, so no later record
+ * holds it. A RELEASE waits for nothing; a LET_GO for every unfinished release of what it drops or by the provider it
+ * drops (an adopted definition is served as a provider whose token is its own), and is tied to the provider and
+ * connection of each; a PROVIDER_IDLE for its provider's releases and the LET_GOs tied to it; an ENDED for its
+ * connection's releases and the LET_GOs tied to it.
  */
 static void enter_locked(weivel_standard_wire_driver *driver, lane_item *item) {
-    lane_key *key;
-    uint32_t providers = 0;
-    uint32_t connections = 0;
-    uint32_t at;
     switch (item->kind) {
     case LANE_RELEASE:
-        key = key_locked(driver, KEY_RELEASED, item->job.extra);
-        key->count++;
-        list_release(key, item, item->same_released, offsetof(lane_item, same_released));
-        key = key_locked(driver, KEY_PROVIDER, item->provider);
-        key->count++;
-        list_release(key, item, item->same_provider, offsetof(lane_item, same_provider));
-        count_up_locked(driver, KEY_CONNECTION, item->connection);
+        join_key_locked(driver, &item->places[0], item, KEY_RELEASED, item->job.extra);
+        join_key_locked(driver, &item->places[1], item, KEY_PROVIDER, item->provider);
+        join_key_locked(driver, &item->places[2], item, KEY_CONNECTION, item->connection);
         break;
     case LANE_LET_GO:
-        key = find_key_locked(driver, KEY_RELEASED, item->first);
-        tie_to(item, key == NULL ? NULL : key->releases, offsetof(lane_item, same_released), &providers,
-               &connections);
-        key = find_key_locked(driver, KEY_PROVIDER, item->first);
-        tie_to(item, key == NULL ? NULL : key->releases, offsetof(lane_item, same_provider), &providers,
-               &connections);
-        for (at = 0; at < item->tie_count; at++) {
-            count_up_locked(driver, item->ties[at].kind, item->ties[at].value);
-        }
-        add_wait(item, KEY_RELEASED, item->first);
-        add_wait(item, KEY_PROVIDER, item->first);
+        wait_for_locked(driver, item, KEY_RELEASED, item->first);
+        wait_for_locked(driver, item, KEY_PROVIDER, item->first);
+        tie_to_locked(driver, item, find_key_locked(driver, KEY_RELEASED, item->first));
+        tie_to_locked(driver, item, find_key_locked(driver, KEY_PROVIDER, item->first));
         break;
     case LANE_PROVIDER_IDLE:
         if (item->has_provider) {
-            add_wait(item, KEY_PROVIDER, item->provider);
-            add_wait(item, KEY_TIED_PROVIDER, item->provider);
+            wait_for_locked(driver, item, KEY_PROVIDER, item->provider);
+            wait_for_locked(driver, item, KEY_TIED_PROVIDER, item->provider);
         }
-        add_wait(item, KEY_TIED_NONE, 0);
         break;
     case LANE_ENDED:
-        add_wait(item, KEY_CONNECTION, item->connection);
-        add_wait(item, KEY_TIED_CONNECTION, item->connection);
-        add_wait(item, KEY_TIED_NONE, 0);
+        wait_for_locked(driver, item, KEY_CONNECTION, item->connection);
+        wait_for_locked(driver, item, KEY_TIED_CONNECTION, item->connection);
         break;
     }
-    advance_locked(driver, item);
+    if (item->waiting == 0) {
+        make_ready_locked(driver, item);
+    }
 }
 
-/** Takes a finished item out of the counts it was under, which may make the items waiting for them ready. */
+/** Takes a finished item out of the keys it was listed under, which may make the items waiting for it ready. */
 static void leave_locked(weivel_standard_wire_driver *driver, lane_item *item) {
-    lane_key *key;
     uint32_t at;
     if (item->kind == LANE_RELEASE) {
-        key = find_key_locked(driver, KEY_RELEASED, item->job.extra);
-        unlist_release(key, item->same_released, offsetof(lane_item, same_released));
-        count_down_locked(driver, KEY_RELEASED, item->job.extra);
-        key = find_key_locked(driver, KEY_PROVIDER, item->provider);
-        unlist_release(key, item->same_provider, offsetof(lane_item, same_provider));
-        count_down_locked(driver, KEY_PROVIDER, item->provider);
-        count_down_locked(driver, KEY_CONNECTION, item->connection);
-    } else if (item->kind == LANE_LET_GO) {
-        for (at = 0; at < item->tie_count; at++) {
-            count_down_locked(driver, item->ties[at].kind, item->ties[at].value);
+        for (at = 0; at < LANE_RELEASE_PLACES; at++) {
+            leave_key_locked(driver, &item->places[at]);
         }
+    }
+    for (at = 0; at < item->tie_count; at++) {
+        leave_key_locked(driver, &item->ties[at]);
     }
 }
 
@@ -664,6 +647,8 @@ static lane_item *take_slot_locked(weivel_standard_wire_driver *driver) {
 }
 
 static void give_back_locked(weivel_standard_wire_driver *driver, lane_item *item) {
+    weivel_standard_memory_release(item->ties);
+    item->ties = NULL;
     if (item->allocated) {
         weivel_standard_memory_release(item);
     } else {
@@ -672,9 +657,9 @@ static void give_back_locked(weivel_standard_wire_driver *driver, lane_item *ite
     }
 }
 
-/** Holds LANE_KEYS_PER_ITEM free keys; 0 when there was no memory for them. */
-static int hold_free_keys_locked(weivel_standard_wire_driver *driver) {
-    while (driver->lane_free_key_count < LANE_KEYS_PER_ITEM) {
+/** Holds at least `needed` free keys; 0 when there was no memory for them. */
+static int hold_free_keys_locked(weivel_standard_wire_driver *driver, uint32_t needed) {
+    while (driver->lane_free_key_count < needed) {
         lane_key *key = weivel_standard_memory_allocate_zeroed(1, sizeof *key);
         if (key == NULL) {
             return 0;
@@ -700,6 +685,57 @@ static void free_keys(weivel_standard_wire_driver *driver) {
         driver->lane_free_keys = key->next;
         weivel_standard_memory_release(key);
     }
+}
+
+/** Counts the releases listed under `releases`, and the tie keys absent for them into `*absent`. */
+static uint32_t releases_under_locked(weivel_standard_wire_driver *driver, const lane_key *releases,
+                                      uint32_t *absent) {
+    const lane_member *place;
+    uint32_t count = 0;
+    for (place = releases == NULL ? NULL : releases->oldest; place != NULL; place = place->newer) {
+        count++;
+        *absent += find_key_locked(driver, KEY_TIED_PROVIDER, place->item->provider) == NULL;
+        *absent += find_key_locked(driver, KEY_TIED_CONNECTION, place->item->connection) == NULL;
+    }
+    return count;
+}
+
+/**
+ * Takes what the item needs before it enters, so entering cannot fail: a slot, the keys it may add, and a LET_GO's
+ * places for its ties, two per release it waits for at most. NULL, nothing kept, when memory ran out.
+ */
+static lane_item *reserve_locked(weivel_standard_wire_driver *driver, const lane_item *made) {
+    lane_item *item = take_slot_locked(driver);
+    uint32_t absent = 0;
+    uint32_t releases = 0;
+    int allocated;
+    if (item == NULL) {
+        return NULL;
+    }
+    allocated = item->allocated;
+    *item = *made;
+    item->allocated = allocated;
+    item->next = NULL;
+    item->ties = NULL;
+    item->tie_count = 0;
+    item->waiting = 0;
+    item->job.item = item;
+    if (item->kind == LANE_RELEASE) {
+        absent += find_key_locked(driver, KEY_RELEASED, item->job.extra) == NULL;
+        absent += find_key_locked(driver, KEY_PROVIDER, item->provider) == NULL;
+        absent += find_key_locked(driver, KEY_CONNECTION, item->connection) == NULL;
+    } else if (item->kind == LANE_LET_GO) {
+        releases += releases_under_locked(driver, find_key_locked(driver, KEY_RELEASED, item->first), &absent);
+        releases += releases_under_locked(driver, find_key_locked(driver, KEY_PROVIDER, item->first), &absent);
+    }
+    if (releases > 0) {
+        item->ties = weivel_standard_memory_allocate_zeroed((size_t)releases * 2u, sizeof *item->ties);
+    }
+    if ((releases > 0 && item->ties == NULL) || !hold_free_keys_locked(driver, absent)) {
+        give_back_locked(driver, item);
+        return NULL;
+    }
+    return item;
 }
 
 /** Takes an item whose callback returned off the lane, which may make the items waiting for it ready. */
@@ -789,17 +825,10 @@ static void run_lane(void *argument) {
  */
 static void lane_push(weivel_standard_wire_driver *driver, const lane_item *made) {
     lane_item *item = NULL;
-    int allocated;
     weivel_standard_lock_acquire(driver->lane_lock);
-    while (driver->lane_live >= driver->lane_capacity || !hold_free_keys_locked(driver) ||
-           (item = take_slot_locked(driver)) == NULL) {
+    while (driver->lane_live >= driver->lane_capacity || (item = reserve_locked(driver, made)) == NULL) {
         weivel_standard_lock_wait(driver->lane_lock);
     }
-    allocated = item->allocated;
-    *item = *made;
-    item->allocated = allocated;
-    item->next = NULL;
-    item->job.item = item;
     driver->lane_live++;
     activity_begin(driver);
     enter_locked(driver, item);
