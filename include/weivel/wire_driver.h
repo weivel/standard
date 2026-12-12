@@ -70,7 +70,7 @@ typedef struct weivel_standard_wire_driver_callbacks {
      * driver already closed its transport.
      */
     void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
-    /** On the drain thread, or on any thread of the driver's for what the driver itself warns of. */
+    /** On the drain thread: an engine's LOG record, or what the driver itself warns of. */
     void (*log)(void *context, uint32_t level, const char *text);
     /**
      * On the drain thread: an import's list was read whole, after the `mirror` call of each of its `providers`; 0 for
