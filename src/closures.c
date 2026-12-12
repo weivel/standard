@@ -1,6 +1,18 @@
 #include "closures_internal.h"
 
+#if defined(_WIN32)
+#if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0602
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <errno.h>
+#endif
+
 #include "allocation.h"
+#include "report.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -20,6 +32,61 @@ struct weivel_standard_closures {
     void *context;
     weivel_standard_signature *owned_signatures;
 };
+
+static const char EXECUTABLE_FORBIDDEN[] =
+    "the system forbids this process the executable memory a closure needs, as Windows' Arbitrary Code Guard does";
+static const char EXECUTABLE_FORBIDDEN_FIX[] =
+    "lift the policy forbidding dynamic code for this process, or serve the definition without closures";
+static const char SIGNATURE_REFUSED[] = "libffi cannot make the call of one of the description's operations here";
+static const char SIGNATURE_REFUSED_FIX[] = "describe operations whose parameters libffi passes on this platform";
+
+#ifdef WEIVEL_STANDARD_TESTING
+static int64_t live_closures;
+
+int64_t weivel_standard_closures_live(void) {
+    return live_closures;
+}
+#endif
+
+#if defined(_WIN32)
+static int forbids_executable_memory(void) {
+    PROCESS_MITIGATION_DYNAMIC_CODE_POLICY policy;
+    memset(&policy, 0, sizeof policy);
+    return GetProcessMitigationPolicy(GetCurrentProcess(), ProcessDynamicCodePolicy, &policy, sizeof policy) &&
+           policy.ProhibitDynamicCode;
+}
+#endif
+
+/**
+ * A closure from libffi; NULL with `*forbidden` set when the system refused it executable memory rather than memory
+ * ran out, as far as the platform tells the two apart.
+ */
+static ffi_closure *allocate_closure(void **code, int *forbidden) {
+    ffi_closure *closure;
+#if !defined(_WIN32)
+    errno = 0;
+#endif
+    closure = ffi_closure_alloc(sizeof(ffi_closure), code);
+    if (closure == NULL) {
+#if defined(_WIN32)
+        *forbidden = forbids_executable_memory();
+#else
+        *forbidden = errno == EPERM || errno == EACCES;
+#endif
+        return NULL;
+    }
+#ifdef WEIVEL_STANDARD_TESTING
+    live_closures++;
+#endif
+    return closure;
+}
+
+static void free_closure(ffi_closure *closure) {
+#ifdef WEIVEL_STANDARD_TESTING
+    live_closures--;
+#endif
+    ffi_closure_free(closure);
+}
 
 static ffi_type *size_type(void) {
     return sizeof(size_t) == sizeof(uint64_t) ? &ffi_type_uint64 : &ffi_type_uint32;
@@ -128,17 +195,21 @@ static const weivel_standard_described_member *context_member(const weivel_stand
 }
 
 static weivel_status make_closure(weivel_standard_closures *made, const weivel_standard_description *description,
-                                  const weivel_standard_signature *signature, size_t operation) {
+                                  const weivel_standard_signature *signature, size_t operation,
+                                  const char **refused_because) {
     void *code = NULL;
-    ffi_closure *closure = ffi_closure_alloc(sizeof(ffi_closure), &code);
+    int forbidden = 0;
+    ffi_closure *closure = allocate_closure(&code, &forbidden);
     if (closure == NULL) {
-        return WEIVEL_STATUS_OUT_OF_MEMORY;
+        *refused_because = forbidden ? EXECUTABLE_FORBIDDEN : NULL;
+        return forbidden ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
     }
     made->closures[operation] = closure;
     made->slots[operation].made = made;
     made->slots[operation].operation = operation;
     if (ffi_prep_closure_loc(closure, (ffi_cif *)&signature->cif, run_closure, &made->slots[operation], code) !=
         FFI_OK) {
+        *refused_because = SIGNATURE_REFUSED;
         return WEIVEL_STATUS_REFUSED;
     }
     memcpy((char *)made->definition + description->operations[operation].offset, &code, sizeof code);
@@ -171,10 +242,15 @@ static weivel_status lay_out_struct(weivel_standard_closures *made, const weivel
 weivel_status weivel_standard_closures_lay_out(const weivel_standard_description *description,
                                                const weivel_standard_signature *signatures,
                                                weivel_standard_closures_call call, void *context,
-                                               weivel_standard_closures **made, void **definition) {
+                                               weivel_standard_closures **made, void **definition,
+                                               const char **refused_because) {
     weivel_standard_closures *making = weivel_standard_memory_allocate_zeroed(1, sizeof *making);
+    const char *because = NULL;
     weivel_status status;
     size_t at;
+    if (refused_because != NULL) {
+        *refused_because = NULL;
+    }
     *made = NULL;
     *definition = NULL;
     if (making == NULL) {
@@ -185,15 +261,33 @@ weivel_status weivel_standard_closures_lay_out(const weivel_standard_description
     making->context = context;
     status = lay_out_struct(making, description);
     for (at = 0; status == WEIVEL_STATUS_OK && at < description->operation_count; at++) {
-        status = make_closure(making, description, &signatures[at], at);
+        status = make_closure(making, description, &signatures[at], at, &because);
     }
     if (status != WEIVEL_STATUS_OK) {
+        if (refused_because != NULL) {
+            *refused_because = because;
+        }
         weivel_standard_closures_release(making);
         return status;
     }
     *made = making;
     *definition = making->definition;
     return WEIVEL_STATUS_OK;
+}
+
+/** Fills a PLATFORM_REFUSED refusal for `detail` when one is given; REFUSED, or OUT_OF_MEMORY. */
+static weivel_status refuse(weivel_standard_refusal *refusal, const char *detail) {
+    weivel_standard_refusal_texts texts = {NULL, NULL, NULL};
+    if (refusal == NULL) {
+        return WEIVEL_STATUS_REFUSED;
+    }
+    texts.detail = weivel_standard_format_text("%s", detail);
+    texts.fix = weivel_standard_format_text("%s", detail == EXECUTABLE_FORBIDDEN ? EXECUTABLE_FORBIDDEN_FIX
+                                                                                 : SIGNATURE_REFUSED_FIX);
+    texts.path = weivel_standard_format_text("%s", "");
+    return weivel_standard_fill_refusal(refusal, WEIVEL_STANDARD_REFUSAL_PLATFORM_REFUSED, texts)
+               ? WEIVEL_STATUS_REFUSED
+               : WEIVEL_STATUS_OUT_OF_MEMORY;
 }
 
 weivel_status weivel_standard_closures_make(const weivel_standard_description *description,
@@ -203,6 +297,7 @@ weivel_status weivel_standard_closures_make(const weivel_standard_description *d
     weivel_standard_signature *signatures;
     weivel_status status;
     void *laid_out = NULL;
+    const char *because = NULL;
     int refused = 0;
     if (made != NULL) {
         *made = NULL;
@@ -219,12 +314,12 @@ weivel_status weivel_standard_closures_make(const weivel_standard_description *d
     }
     signatures = weivel_standard_signatures_prepare(description, &refused);
     if (signatures == NULL) {
-        return refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
+        return refused ? refuse(refusal, SIGNATURE_REFUSED) : WEIVEL_STATUS_OUT_OF_MEMORY;
     }
-    status = weivel_standard_closures_lay_out(description, signatures, call, context, made, &laid_out);
+    status = weivel_standard_closures_lay_out(description, signatures, call, context, made, &laid_out, &because);
     if (status != WEIVEL_STATUS_OK) {
         weivel_standard_signatures_free(signatures, description->operation_count);
-        return status;
+        return status == WEIVEL_STATUS_REFUSED ? refuse(refusal, because) : status;
     }
     (*made)->owned_signatures = signatures;
     *definition = laid_out;
@@ -238,7 +333,7 @@ void weivel_standard_closures_release(weivel_standard_closures *made) {
     }
     for (at = 0; made->closures != NULL && at < made->operation_count; at++) {
         if (made->closures[at] != NULL) {
-            ffi_closure_free(made->closures[at]);
+            free_closure(made->closures[at]);
         }
     }
     weivel_standard_signatures_free(made->owned_signatures, made->operation_count);

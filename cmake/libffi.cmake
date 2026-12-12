@@ -111,8 +111,12 @@ else()
         set(HAVE_MKOSTEMP ON)
         set(HAVE_RO_EH_FRAME ON)
         set(EH_FRAME_FLAGS "a")
-        # A closure then needs no writable executable memory: its code is a page of the library mapped twice.
-        set(FFI_EXEC_STATIC_TRAMP ON)
+        # libffi's tramp.c provides static trampolines on Linux and Cygwin alone; there a closure needs no writable
+        # executable page, its code being a page of the library mapped twice, unless the page size exceeds the
+        # trampoline map (AArch64 with 64 KB pages), when libffi falls back to writable executable pages itself.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CYGWIN)
+            set(FFI_EXEC_STATIC_TRAMP ON)
+        endif()
     endif()
 endif()
 if(LIBFFI_HAVE_LONG_DOUBLE)

@@ -38,11 +38,23 @@ not count calls in flight for it, since counting could not stop a call that star
 
 ## Memory that is executable
 
-The closures are libffi's, built as `cmake/libffi.cmake` builds it. On Linux no page is both writable and executable:
-libffi's static trampolines map a page of the library twice. On macOS arm64 the trampoline table is mapped from the
-binary. On macOS x86-64 libffi maps its closure pages writable and executable, and maps one file twice only when the
-system refuses that; on Windows it allocates them writable and executable with no fallback, so a process forbidding
-such pages cannot make a definition there.
+The closures are libffi's, built as `cmake/libffi.cmake` builds it, and which pages they take depends on the platform:
+
+- Linux on x86-64 and x86, and on AArch64 with 4 KB or 16 KB pages: no page is both writable and executable. libffi's
+  static trampolines map a page of the library twice, once for the code and once for the data.
+- macOS arm64: none either, the trampoline table being mapped from the binary.
+- Everything else, Windows (`PAGE_EXECUTE_READWRITE`, measured on x64 and Win32), macOS x86-64, the BSDs, MinGW and
+  AArch64 Linux with 64 KB pages among them: closure pages are writable and executable. libffi's static trampolines are
+  built for Linux and Cygwin alone, since `tramp.c` provides them nowhere else, and on Linux it gives them up when the
+  page size exceeds its trampoline map (16 KB on AArch64), falling back to writable executable pages, or to one file
+  mapped twice where SELinux forbids those.
+
+Where the system forbids executable memory, make answers REFUSED with a PLATFORM_REFUSED refusal naming that, rather
+than OUT_OF_MEMORY. On Windows that is Arbitrary Code Guard, read from the process's dynamic code policy when libffi's
+allocation fails; elsewhere it is libffi's allocation failing with EPERM or EACCES, which is as much as POSIX tells.
+libffi keeps the pages it mapped and serves later closures from them, so a policy turned on after a closure was made
+does not stop later makes while those pages have room: a process that means to forbid dynamic code turns the policy
+on before its first closure.
 
 ## The stand-ins are made the same way
 

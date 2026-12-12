@@ -111,7 +111,7 @@ static void free_stand_in(engine_stand_in *stand_in) {
 
 static int lay_out(engine_stand_in *stand_in) {
     return weivel_standard_closures_lay_out(stand_in->shape->description, stand_in->shape->signatures, answer_call,
-                                            stand_in, &stand_in->closures, &stand_in->definition) == WEIVEL_STATUS_OK;
+                                            stand_in, &stand_in->closures, &stand_in->definition, NULL) == WEIVEL_STATUS_OK;
 }
 
 /** Counts a stand-in against the program's bound of those kept until destroy; 0 past it. */

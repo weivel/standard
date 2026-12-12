@@ -47,20 +47,23 @@ typedef weivel_status (*weivel_standard_closures_call)(void *context, size_t ope
  *
  * The definition is valid, and may be handed to any C code as the definition the description describes, until
  * weivel_standard_closures_release. `description` must outlive it. The made definition holds no lock and starts no
- * thread. Its closures are libffi's, as the platform's libffi build makes them: on Linux (static trampolines) and macOS
- * arm64 (the trampoline table) no page is both writable and executable; on macOS x86-64 and Windows libffi's closure
- * pages are (`docs/closures.md`).
+ * thread. Its closures are libffi's, as the platform's libffi build makes them: Linux on x86-64, x86, and AArch64 with
+ * 4 KB or 16 KB pages maps no page both writable and executable (static trampolines), nor does macOS arm64 (the
+ * trampoline table); Windows and every other platform map closure pages writable and executable
+ * (`docs/closures.md`). Where the system forbids that, as Windows' Arbitrary Code Guard does, make is REFUSED; a policy
+ * turned on after a closure was made does not stop a later make that libffi serves from pages it already mapped.
  *
  * @param description Required.
  * @param call Required.
  * @param context handed to every call, and stored in the CONTEXT member; may be NULL.
  * @param refusal the caller's empty refusal, or NULL for none: filled as weivel_standard_description_check fills it
- * when the check refuses the description.
+ * when the check refuses the description, and with PLATFORM_REFUSED at path "" when make is REFUSED.
  * @param made set to the made definition on OK, else to NULL. Required.
  * @param definition set to the struct the description lays out on OK, else to NULL. Required.
  * @return WEIVEL_STATUS_OK; WEIVEL_STATUS_MALFORMED for a NULL required argument or a description the check refuses;
- * WEIVEL_STATUS_REFUSED when libffi cannot prepare an operation's call on this platform; WEIVEL_STATUS_OUT_OF_MEMORY,
- * a closure libffi could not allocate included.
+ * WEIVEL_STATUS_REFUSED when the system forbids the process executable memory (on Windows read from its dynamic code
+ * policy, elsewhere from libffi's failure being EPERM or EACCES) or libffi cannot prepare an operation's call on this
+ * platform; WEIVEL_STATUS_OUT_OF_MEMORY, a closure libffi could not allocate for any other reason included.
  */
 WEIVEL_STANDARD_API weivel_status weivel_standard_closures_make(const weivel_standard_description *description,
                                                                 weivel_standard_closures_call call, void *context,

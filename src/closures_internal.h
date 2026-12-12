@@ -25,11 +25,18 @@ void weivel_standard_signatures_free(weivel_standard_signature *signatures, size
 /**
  * Makes the definition `description` lays out over signatures prepared from it, which the made definition borrows,
  * without checking the description again: weivel_standard_closures_make's work after the check, for a caller that
- * keeps the signatures itself, as the wire engine keeps one set per shape for all its stand-ins.
+ * keeps the signatures itself, as the wire engine keeps one set per shape for all its stand-ins. On REFUSED,
+ * `*refused_because`, when given, names why in a static text.
  */
 weivel_status weivel_standard_closures_lay_out(const weivel_standard_description *description,
                                                const weivel_standard_signature *signatures,
                                                weivel_standard_closures_call call, void *context,
-                                               weivel_standard_closures **made, void **definition);
+                                               weivel_standard_closures **made, void **definition,
+                                               const char **refused_because);
+
+#ifdef WEIVEL_STANDARD_TESTING
+/** The closures allocated and not yet freed, counted in the testing build alone, as its allocator counts blocks. */
+int64_t weivel_standard_closures_live(void);
+#endif
 
 #endif
