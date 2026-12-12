@@ -301,7 +301,7 @@ typedef enum weivel_standard_wire_engine_record_kind {
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_DEADLINE = 10,
     /** `u32` level, the text. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG = 11,
-    /** `u64` connection. */
+    /** `u64` connection: frames wait to be written, or the connection began ending, which `take` then answers. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING = 12,
     /** `u64` connection. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED = 13,
@@ -409,7 +409,13 @@ typedef struct weivel_standard_wire_engine_functions {
                                                 const uint8_t *bytes, size_t length,
                                                 weivel_standard_wire_engine_area *area, uint32_t *count,
                                                 uint32_t *pending);
-    /** Copies what waits to be written into `to`; NONE when nothing does. The writer thread only. */
+    /**
+     * Copies what waits to be written into `to`; NONE when nothing does. The writer thread only.
+     *
+     * @return DONE; NONE; ENDED once the connection began ending, however it began, on which the binding ends its
+     * transport at once (a POSIX shutdown, or its equivalent), so the other side hears the end while this side still
+     * waits out the calls in flight before ENDED.
+     */
     weivel_standard_wire_engine_outcome (*take)(weivel_standard_wire_engine *engine, uint64_t connection,
                                                 uint8_t *to, size_t capacity, size_t *length, size_t *needed);
     /** The writer drained the transport: writing is combining again. */

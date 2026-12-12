@@ -274,7 +274,10 @@ at the cost of a thread wake per write that a non-blocking write would save. A c
 (the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
 transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the
 end at once while this side's engine still waits out the calls in flight before ENDED, nothing uses the transport
-after that close, and the reader is joined once ENDED comes. The driver tells the host each connection that
+after that close, and the reader is joined once ENDED comes. An end the engine starts on its own (a deadline `advance`
+reaches, a withdrawal's among them, or a host calling the engine's `end` directly) queues an OUTGOING record for the
+connection, and `take` answers ENDED from then on: a binding whose `take` answers ENDED ends its transport at once, as
+the driver's writer does by interrupting it, which wakes the reader into the close above. The driver tells the host each connection that
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for

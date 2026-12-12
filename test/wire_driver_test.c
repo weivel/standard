@@ -1737,6 +1737,37 @@ static void check_an_ending_import_is_heard_by_the_exporter_at_once(void) {
     weivel_standard_lock_destroy(provider.lock);
 }
 
+/**
+ * An end the engine starts on its own, here the host calling the engine's `end` directly rather than the driver's,
+ * under a call the exporter still serves fails the importer's waiting call at once: the driver hears it through the
+ * OUTGOING record the end queues and ends the transport.
+ */
+static void check_an_end_the_engine_starts_fails_the_importers_call_at_once(void) {
+    counted_pair made;
+    counted_provider provider;
+    scalars_call gated;
+    unsigned long long began;
+    if (make_counted_pair(&made, &provider)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+        CHECK(wait_for(&provider.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_api()->end(weivel_standard_wire_driver_engine(made.exporter.driver),
+                                               read_seen(&made.exporter, &made.exporter.accepted),
+                                               WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+        CHECK(wait_for(&gated.done));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(gated.status != WEIVEL_STATUS_OK);
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        flag_set(&provider.gate);
+        CHECK(await_ended(&made.exporter, 1));
+        join_scalars_call(&gated);
+    } else {
+        flag_set(&provider.gate);
+    }
+    free_counted_pair(&made, &provider);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -1767,6 +1798,7 @@ int main(void) {
     check_an_ending_export_fails_the_importers_call_at_once();
     check_an_ending_export_fails_the_importers_served_call_at_once();
     check_an_ending_import_is_heard_by_the_exporter_at_once();
+    check_an_end_the_engine_starts_fails_the_importers_call_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();
     check_destroy_delivers_what_a_release_callback_queues();
     endpoints_end();

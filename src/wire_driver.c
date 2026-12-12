@@ -496,11 +496,12 @@ static void write_connection(void *argument) {
         size_t length = 0;
         size_t needed = 0;
         int sent = 1;
-        while (sent && driver->api->take(driver->engine, connection->id, chunk, READ_CHUNK, &length, &needed) ==
-                           WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        weivel_standard_wire_engine_outcome taken = WEIVEL_STANDARD_WIRE_ENGINE_NONE;
+        while (sent && (taken = driver->api->take(driver->engine, connection->id, chunk, READ_CHUNK, &length,
+                                                  &needed)) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
             sent = weivel_standard_wire_send(connection->transport, chunk, length) == WEIVEL_STANDARD_WIRE_DONE;
         }
-        if (!sent) {
+        if (!sent || taken == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
             weivel_standard_wire_interrupt(connection->transport);
             break;
         }
