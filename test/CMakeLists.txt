@@ -214,7 +214,8 @@ weivel_describe(weivel_standard_wire_probe
     SERVICE carries_definition SYMBOL wire_carries_definition_description
     SERVICE carries_description SYMBOL wire_carries_description_description
     SERVICE ninefold SYMBOL wire_ninefold_description
-    SERVICE subscriptions SYMBOL wire_subscriptions_description)
+    SERVICE subscriptions SYMBOL wire_subscriptions_description
+    SERVICE takes_offer SYMBOL wire_takes_offer_description)
 
 function(wire_test name source)
     standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)
@@ -233,6 +234,7 @@ target_link_libraries(wire_staged_test PRIVATE weivel_standard_libffi)
 standard_test(wire_driver_test wire_driver_test weivel_standard weivel_standard_wire_probe)
 target_sources(wire_driver_test PRIVATE test_threads.c wire/endpoints.c)
 target_include_directories(wire_driver_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(wire_driver_test PRIVATE weivel_standard_libffi)
 
 if(WEIVEL_STANDARD_FUZZ)
     foreach(fuzz_target wire_engine_feed_fuzz wire_engine_feed_fuzz_fresh)

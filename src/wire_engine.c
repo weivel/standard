@@ -499,6 +499,7 @@ static engine_outcome engine_advance(weivel_standard_wire_engine *handle, int64_
         engine->now = now;
     }
     weivel_standard_lock_release(engine->registry);
+    engine_resubmit_releases(engine);
     connections = engine_snapshot_connections(engine, NULL, &count);
     for (at = 0; at < count; at++) {
         if (expired_at(connections[at], now)) {
@@ -601,6 +602,42 @@ static engine_outcome engine_records(weivel_standard_wire_engine *handle, weivel
         *count = moved;
     }
     return moved == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t limit, uint8_t *head, size_t capacity) {
+    engine *engine = ENGINE_OF(handle);
+    engine_record *record = NULL;
+    engine_connection *owner = NULL;
+    size_t copied = 0;
+    weivel_standard_lock_acquire(engine->queue);
+    if (engine->records != NULL && engine->records->length > limit) {
+        record = engine->records;
+        engine->records = record->next;
+        if (engine->records == NULL) {
+            engine->records_tail = NULL;
+        }
+        engine->record_count--;
+        owner = record->owner;
+        if (owner != NULL) {
+            owner->records--;
+        }
+    }
+    weivel_standard_lock_release(engine->queue);
+    if (record == NULL) {
+        return 0;
+    }
+    copied = record->length < capacity ? record->length : capacity;
+    memcpy(head, record->bytes, copied);
+    if (record->length < 4 || wire_get_u32(record->bytes) != WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        engine_references_undo(engine, record->made, record->made_count);
+    }
+    weivel_standard_memory_release(record->made);
+    weivel_standard_memory_release(record);
+    if (owner != NULL) {
+        engine_resume_if_drained(engine, owner);
+        engine_connection_release(owner);
+    }
+    return copied;
 }
 
 /* Calls defined in the other sources, gathered into the table. */

@@ -50,6 +50,7 @@ void engine_run_free(engine_run *run) {
     weivel_standard_memory_release(run->arguments);
     weivel_standard_memory_release(run->variables);
     weivel_standard_memory_release(run->received);
+    weivel_standard_memory_release(run->handed);
     if (run->ended != NULL) {
         engine_entry_free(run->ended);
     }
@@ -98,8 +99,12 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
 
 /** Hands a run to the pool; answers 0 when the pool is at its ceiling, the run then taken back. */
 static int submit_run(engine *engine, engine_run *run) {
+    uint32_t flags = run->blocking;
+    if (run->kind == RUN_RELEASE && engine->version >= ENGINE_RELEASE_FLAG_VERSION) {
+        flags |= WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE;
+    }
     store_run(engine, run);
-    if (engine->submit(engine->submit_context, run->id, run->blocking)) {
+    if (engine->submit(engine->submit_context, run->id, flags)) {
         return 1;
     }
     engine_take_run(engine, run->id);
@@ -522,6 +527,16 @@ static void serve_on_host(engine_connection *connection, engine_run *run, call_t
     if (record == NULL) {
         refuse_counted_run(connection, run, target, "", WEIVEL_STATUS_MALFORMED);
         return;
+    }
+    if (record->made_count > 0) {
+        run->handed = weivel_standard_memory_allocate(record->made_count * sizeof *run->handed);
+        if (run->handed == NULL) {
+            drop_serve(connection->engine, record);
+            refuse_counted_run(connection, run, target, "", WEIVEL_STATUS_OUT_OF_MEMORY);
+            return;
+        }
+        memcpy(run->handed, record->made, record->made_count * sizeof *run->handed);
+        run->handed_count = record->made_count;
     }
     store_run(connection->engine, run);
     if (engine_pause_at != NULL) {
@@ -1302,6 +1317,22 @@ engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_ar
         return outcome;
     }
     send_served_answer(run, status);
+    finish_run(run);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t call, const char *detail) {
+    engine *engine = ENGINE_OF(handle);
+    engine_run *run = engine == NULL ? NULL : take_run_of(engine, call, 2);
+    engine_connection *connection;
+    if (run == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    connection = run->connection;
+    engine_references_undo(engine, run->handed, run->handed_count);
+    engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
+    engine_refuse_call(connection, run->shape, run->operation, run->call, detail, WEIVEL_STATUS_REFUSED, 0);
+    engine_count_served_out(connection, (int)run->blocking);
     finish_run(run);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
