@@ -40,8 +40,9 @@ not count calls in flight for it, since counting could not stop a call that star
 
 The closures are libffi's, built as `cmake/libffi.cmake` builds it. On Linux no page is both writable and executable:
 libffi's static trampolines map a page of the library twice. On macOS arm64 the trampoline table is mapped from the
-binary, and on macOS x86-64 one file is mapped twice, once writable and once executable. On Windows libffi allocates
-its closures in pages that are writable and executable at once, which a process forbidding such pages refuses.
+binary. On macOS x86-64 libffi maps its closure pages writable and executable, and maps one file twice only when the
+system refuses that; on Windows it allocates them writable and executable with no fallback, so a process forbidding
+such pages cannot make a definition there.
 
 ## The stand-ins are made the same way
 

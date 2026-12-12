@@ -47,9 +47,9 @@ typedef weivel_status (*weivel_standard_closures_call)(void *context, size_t ope
  *
  * The definition is valid, and may be handed to any C code as the definition the description describes, until
  * weivel_standard_closures_release. `description` must outlive it. The made definition holds no lock and starts no
- * thread. Its closures are libffi's, as the platform's libffi build makes them: on Linux and macOS no page is both
- * writable and executable (static trampolines, the trampoline table, or one file mapped twice), while on Windows
- * libffi still allocates its closures in pages that are.
+ * thread. Its closures are libffi's, as the platform's libffi build makes them: on Linux (static trampolines) and macOS
+ * arm64 (the trampoline table) no page is both writable and executable; on macOS x86-64 and Windows libffi's closure
+ * pages are (`docs/closures.md`).
  *
  * @param description Required.
  * @param call Required.
