@@ -3,6 +3,7 @@
 #include "weivel/value.h"
 
 #include "allocation.h"
+#include "described_paths.h"
 #include "report.h"
 #include "sized.h"
 
@@ -1220,6 +1221,237 @@ static int refuses_without_definitions(checking *state, const weivel_standard_de
     return 1;
 }
 
+/* Cancels (spec 9.12). */
+
+/** The structs a walk through a cancel's inputs stands in, innermost first, so a struct reaching itself ends it. */
+typedef struct struct_trail {
+    const described_type *type;
+    const struct struct_trail *outer;
+} struct_trail;
+
+static int is_on_trail(const struct_trail *trail, const described_type *type) {
+    for (; trail != NULL; trail = trail->outer) {
+        if (trail->type == type) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int points_at_a_struct(uint32_t kind, uint32_t element) {
+    return kind == WEIVEL_STANDARD_DESCRIBED_POINTER && element == WEIVEL_STANDARD_DESCRIBED_STRUCT;
+}
+
+/** Adds the leaves of a struct a cancel points at to `*leaves`; 0 when it holds a kind no copy carries or loops. */
+static int counts_struct_leaves(const weivel_standard_description *description, const described_type *type,
+                                const struct_trail *outer, size_t *leaves) {
+    struct_trail trail;
+    size_t at;
+    if (type == NULL || is_on_trail(outer, type)) {
+        return 0;
+    }
+    trail.type = type;
+    trail.outer = outer;
+    for (at = 0; at < type->member_count; at++) {
+        const described_member *member = &type->members[at];
+        if (described_is_leading_size(member)) {
+            continue;
+        }
+        if (described_is_copied_kind(member->kind)) {
+            (*leaves)++;
+        } else if (!points_at_a_struct(member->kind, member->element) ||
+                   !counts_struct_leaves(description, type_named(description, member->type), &trail, leaves)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** Counts the leaves a cancelling operation takes; 0 when an input is a kind no copy carries. */
+static int counts_input_leaves(const weivel_standard_description *description, const described_operation *operation,
+                               size_t *leaves) {
+    size_t at;
+    *leaves = 0;
+    for (at = 1; at < operation->parameter_count; at++) {
+        const described_parameter *parameter = &operation->parameters[at];
+        if (parameter->role != WEIVEL_STANDARD_DESCRIBED_INPUT) {
+            continue;
+        }
+        if (described_is_copied_kind(parameter->kind)) {
+            (*leaves)++;
+        } else if (!points_at_a_struct(parameter->kind, parameter->element) ||
+                   !counts_struct_leaves(description, type_named(description, parameter->type), NULL, leaves)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int is_named_in(const char *const *names, size_t count, const char *name) {
+    size_t at;
+    for (at = 0; at < count; at++) {
+        if (strcmp(names[at], name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int names_a_cancel(checking *state, const weivel_standard_described_cancel *cancel, const field_path *item) {
+    field_path copies = {item, "copies", 0};
+    size_t at;
+    if (!require_text(state, cancel->operation, item, "operation") ||
+        !require_text(state, cancel->cancelled, item, "cancelled") ||
+        !require_array(state, cancel->copies, cancel->copy_count, item, "copies")) {
+        return 0;
+    }
+    for (at = 0; at < cancel->copy_count; at++) {
+        field_path copy = {&copies, NULL, at};
+        if (!require_text(state, cancel->copies[at].to, &copy, "to") ||
+            !require_text(state, cancel->copies[at].from, &copy, "from")) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** The cancelling operation: an operation that never blocks, taking only what a copy can fill. */
+static int cancels_by_an_operation(checking *state, const weivel_standard_description *description,
+                                   const weivel_standard_described_cancel *cancel, const field_path *item,
+                                   size_t *leaves) {
+    field_path path = {item, "operation", 0};
+    const described_operation *operation = operation_named(description, cancel->operation);
+    if (operation == NULL) {
+        return refuse_invalid(state, &path, "%s names an operation the description does not hold",
+                              "name in %s an operation as the description's operations list it");
+    }
+    if (operation->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
+        return refuse_invalid(state, &path, "%s names a release, which cancels nothing",
+                              "name in %s an operation answering a status");
+    }
+    if (is_named_in(description->blocking, description->blocking_count, cancel->operation)) {
+        return refuse_invalid(state, &path, "%s names a blocking operation, and a drop runs a cancel without waiting",
+                              "name in %s an operation that answers without waiting, or take it out of `blocking`");
+    }
+    if (!counts_input_leaves(description, operation, leaves)) {
+        return refuse_invalid(state, &path,
+                              "%s names an operation taking an input no copy can fill, which would hand a running "
+                              "call's holdings to a second call",
+                              "take in the operation %s names only scalars, TEXTs and POINTERs to structs of them, no "
+                              "struct reaching itself");
+    }
+    return 1;
+}
+
+static int cancels_an_operation(checking *state, const weivel_standard_description *description,
+                                const weivel_standard_described_cancel *cancel, const field_path *item) {
+    field_path path = {item, "cancelled", 0};
+    const described_operation *cancelled = operation_named(description, cancel->cancelled);
+    if (cancelled == NULL) {
+        return refuse_invalid(state, &path, "%s names an operation the description does not hold",
+                              "name in %s an operation as the description's operations list it");
+    }
+    if (cancelled->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
+        return refuse_invalid(state, &path, "%s names a release, which is never a running call",
+                              "name in %s an operation answering a status");
+    }
+    return 1;
+}
+
+/** No two cancels share a cancelling or a cancelled operation, so a running call is cancelled once. */
+static int cancels_once(checking *state, const weivel_standard_description *description, size_t at,
+                        const field_path *item) {
+    field_path operation = {item, "operation", 0};
+    field_path cancelled = {item, "cancelled", 0};
+    size_t before;
+    for (before = 0; before < at; before++) {
+        if (strcmp(description->cancels[before].operation, description->cancels[at].operation) == 0) {
+            return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &operation,
+                          "%s names an operation another cancel names, and an operation cancels at most one",
+                          "give the operation %s names one cancel");
+        }
+        if (strcmp(description->cancels[before].cancelled, description->cancels[at].cancelled) == 0) {
+            return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &cancelled,
+                          "%s names an operation another cancel cancels, and a running call is cancelled by one "
+                          "operation at most",
+                          "cancel the operation %s names by one operation");
+        }
+    }
+    return 1;
+}
+
+static int same_type(const char *one, const char *other) {
+    return (one == NULL && other == NULL) || (one != NULL && other != NULL && strcmp(one, other) == 0);
+}
+
+static int copies_one_leaf(checking *state, const weivel_standard_description *description,
+                           const weivel_standard_described_cancel *cancel, size_t at, const field_path *copies) {
+    field_path copy = {copies, NULL, at};
+    field_path to = {&copy, "to", 0};
+    field_path from = {&copy, "from", 0};
+    described_path_end filled;
+    described_path_end read;
+    size_t before;
+    if (!described_path_resolve(description, operation_named(description, cancel->operation), cancel->copies[at].to,
+                                &filled)) {
+        return refuse_invalid(state, &to, "%s names no scalar or TEXT the cancelling operation takes",
+                              "name in %s an input of the cancelling operation, then a member of each struct an "
+                              "input points at, ending at a scalar or a TEXT that is no leading `size`");
+    }
+    for (before = 0; before < at; before++) {
+        if (strcmp(cancel->copies[before].to, cancel->copies[at].to) == 0) {
+            return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &to, "%s names an input another copy fills",
+                          "fill each input once, so %s names it alone");
+        }
+    }
+    if (!described_path_resolve(description, operation_named(description, cancel->cancelled),
+                                cancel->copies[at].from, &read)) {
+        return refuse_invalid(state, &from, "%s names no scalar or TEXT the cancelled operation takes",
+                              "name in %s an input of the cancelled operation, then a member of each struct an input "
+                              "points at, ending at a scalar or a TEXT that is no leading `size`");
+    }
+    if (read.kind != filled.kind || !same_type(read.type, filled.type)) {
+        return refuse_invalid(state, &from, "%s names an input of another kind or type than the one it fills",
+                              "name in %s an input of the kind, and for a U32 the type, its `to` names");
+    }
+    return 1;
+}
+
+static int check_cancel(checking *state, const weivel_standard_description *description, size_t at,
+                        const field_path *item) {
+    const weivel_standard_described_cancel *cancel = &description->cancels[at];
+    field_path copies = {item, "copies", 0};
+    size_t leaves;
+    size_t copy;
+    if (!names_a_cancel(state, cancel, item) || !cancels_by_an_operation(state, description, cancel, item, &leaves) ||
+        !cancels_an_operation(state, description, cancel, item) || !cancels_once(state, description, at, item)) {
+        return 0;
+    }
+    for (copy = 0; copy < cancel->copy_count; copy++) {
+        if (!copies_one_leaf(state, description, cancel, copy, &copies)) {
+            return 0;
+        }
+    }
+    return cancel->copy_count == leaves ||
+           refuse_invalid(state, &copies, "%s leaves a scalar or TEXT of the cancelling operation uncopied",
+                          "name in %s a copy for every scalar and TEXT the cancelling operation takes");
+}
+
+static int cancels_running_calls(checking *state, const weivel_standard_description *description) {
+    field_path list = {state->root, "cancels", 0};
+    size_t at;
+    if (!require_array(state, description->cancels, description->cancel_count, state->root, "cancels")) {
+        return 0;
+    }
+    for (at = 0; at < description->cancel_count; at++) {
+        field_path item = {&list, NULL, at};
+        if (!check_cancel(state, description, at, &item)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int check_described(checking *state, const weivel_standard_description *description);
 
 static int encloses(const checking *state, const weivel_standard_description *nested) {
@@ -1297,8 +1529,8 @@ static int check_described(checking *state, const weivel_standard_description *d
         }
     }
     return blocks_only_in_operations(state, description) && follows_the_convention(state, description, definition) &&
-           borrows_only_where_lent(state, description) && refuses_without_definitions(state, description) &&
-           checks_every_nested(state, description);
+           borrows_only_where_lent(state, description) && cancels_running_calls(state, description) &&
+           refuses_without_definitions(state, description) && checks_every_nested(state, description);
 }
 
 weivel_status weivel_standard_description_check(const weivel_standard_description *description,

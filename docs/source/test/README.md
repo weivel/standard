@@ -21,6 +21,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [described_description_test.c](../../../test/described_description_test.c) - checking the described library's descriptions and refusing the broken ones
 - [description_fixture.c](../../../test/description_fixture.c) - a description written by hand, covering every kind, for the check's tests
 - [description_fixture.h](../../../test/description_fixture.h) - the fixture's types and the faults the tests plant
+- [description_cancels_test.c](../../../test/description_cancels_test.c) - the check of `cancels`: both forms of cancel accepted and each fault refused at its path
 - [description_memory_test.c](../../../test/description_memory_test.c) - the description check with each allocation failing in turn
 - [description_test.c](../../../test/description_test.c) - the description check: what it accepts and each fault it refuses
 - [event_bus_memory_test.c](../../../test/event_bus_memory_test.c) - a bus made, used and destroyed with each allocation failing in turn
