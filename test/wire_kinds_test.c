@@ -673,6 +673,7 @@ static void put_bare_description(handmade *made, const char *name, unsigned nest
     put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
+    put_u32(made, 0);
     put_u32(made, nested > 0 ? 1 : 0);
     if (nested > 0) {
         char inner[16];
@@ -761,6 +762,7 @@ static void a_received_description_within_its_limits_arrives_and_past_them_is_re
     put_u32(&made, 0);
     put_u32(&made, 0);
     put_u32(&made, 0);
+    put_u32(&made, 0);
     an_offer_is_refused(&made, "more nodes than the description limit");
     begin_offer(&made);
     put_text(&made, "d");
@@ -789,6 +791,7 @@ static void put_two_structs(handmade *made, uint32_t second_kind, const char *se
     put_text(made, third_name);
     put_u32(made, 1);
     put_member(made, "back", WEIVEL_STANDARD_DESCRIBED_STRUCT, "a");
+    put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
@@ -903,6 +906,50 @@ static void a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blockin
     nested.blocking_count = 1;
     nested_list[0] = &nested;
     changed.definitions = nested_list;
+    CHECK(weivel_standard_wire_fingerprint(&changed, second, NULL) == WEIVEL_STATUS_OK);
+    CHECK(memcmp(first, second, sizeof first) == 0);
+}
+
+/** A description crossing carries its cancels and their copies, which the fingerprint leaves out as it does `blocking`. */
+static void a_description_crosses_its_cancels_which_the_fingerprint_leaves_out(void) {
+    const weivel_standard_description *original = wire_cancellable_description();
+    weivel_standard_wire_contract *contract = contract_of(wire_carries_description_description());
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_description changed = *original;
+    uint8_t first[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    uint8_t second[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    crossing_table receiver;
+    offered arrived;
+    void *storage = NULL;
+    cancellable served;
+    const weivel_standard_description *laid_out;
+    size_t at;
+    memset(&served, 0, sizeof served);
+    served.size = (uint32_t)sizeof served;
+    memset(&receiver, 0, sizeof receiver);
+    CHECK(original->cancel_count == 2);
+    CHECK(cross_an_offer(contract, &served, original, &receiver, &arrived, &storage, &buffer) == WEIVEL_STATUS_OK);
+    laid_out = arrived.served_description;
+    CHECK(laid_out != NULL && laid_out != original);
+    if (laid_out != NULL && laid_out != original) {
+        CHECK(weivel_standard_description_check(laid_out, NULL) == WEIVEL_STATUS_OK);
+        CHECK(laid_out->cancel_count == original->cancel_count);
+        for (at = 0; at < laid_out->cancel_count && at < original->cancel_count; at++) {
+            const weivel_standard_described_cancel *read = &laid_out->cancels[at];
+            const weivel_standard_described_cancel *sent = &original->cancels[at];
+            CHECK(strcmp(read->operation, sent->operation) == 0 && strcmp(read->cancelled, sent->cancelled) == 0);
+            CHECK(read->copy_count == 1 && sent->copy_count == 1);
+            CHECK(strcmp(read->copies[0].to, sent->copies[0].to) == 0 &&
+                  strcmp(read->copies[0].from, sent->copies[0].from) == 0);
+        }
+    }
+    weivel_standard_wire_storage_release(storage);
+    free_table(&receiver);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(contract);
+    CHECK(weivel_standard_wire_fingerprint(original, first, NULL) == WEIVEL_STATUS_OK);
+    changed.cancels = NULL;
+    changed.cancel_count = 0;
     CHECK(weivel_standard_wire_fingerprint(&changed, second, NULL) == WEIVEL_STATUS_OK);
     CHECK(memcmp(first, second, sizeof first) == 0);
 }
@@ -1189,6 +1236,7 @@ static void put_shaded_description(handmade *made, uint32_t rare) {
     put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
+    put_u32(made, 0);
 }
 
 static void a_known_struct_is_held_to_its_form_enums_and_definitions_included(void) {
@@ -1250,6 +1298,7 @@ int main(void) {
     a_definition_lacking_a_release_is_never_sent();
     the_offered_operations_are_the_ones_held_within_its_size();
     a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blocking();
+    a_description_crosses_its_cancels_which_the_fingerprint_leaves_out();
     mutated_kinds_never_reach_past_the_payload();
     an_operation_count_past_the_bytes_is_refused_on_any_width();
     the_handles_must_record_the_description_of_each_id();

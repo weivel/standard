@@ -1114,7 +1114,7 @@ static void a_frame_carries_its_header_and_length(void) {
     }
     {
         unsigned version = WEIVEL_STANDARD_WIRE_VERSION;
-        CHECK(version == 3);
+        CHECK(version == 4);
     }
     weivel_standard_wire_buffer_release(&buffer);
     weivel_standard_wire_buffer_release(&buffer);

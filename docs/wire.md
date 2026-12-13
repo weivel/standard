@@ -27,7 +27,8 @@ codec only calls the functions the caller hands in.
 The encoding is positional: a struct crosses as its members in order, with no names. So two programs exchanging calls
 must describe the same revision of each contract, or each reads the other's bytes as something else.
 `weivel_standard_wire_fingerprint` hashes a description's canonical form, its names, kinds and order without any offset
-or size, and both sides hand the fingerprint to the handshake, which refuses programs whose contracts differ and says
+or size, and without `blocking` and `cancels`, which decide what the serving side does and not what the bytes mean, so
+two sides that disagree on them still read each other; both sides hand the fingerprint to the handshake, which refuses programs whose contracts differ and says
 so.
 
 A call has three parts, each encoded on its own: the inputs, the answers on OK, and the refusal on REFUSED. An
@@ -42,7 +43,9 @@ as a callback or answered, crosses as an id in a table the side handing it acros
 says whose it is, the sender's or the receiver's own, so a definition handed back reaches its owner as the very
 definition it handed out and never as a stand-in of a stand-in. The sender's carries the operations it offers, a
 bitmask, so the other side stands in for exactly those; a release is always offered. A description crosses in its
-canonical form, its names, kinds and order without any offset or size, and the reader lays it out itself: a struct
+canonical form, its names, kinds and order without any offset or size, its `blocking` and `cancels` included so a
+program serving a mirror it imported serves and cancels through it as the original would, and the reader lays it out
+itself: a struct
 whose name the contract's own description gives must have the same form and takes that struct's layout, a
 description defining a definition the reader knows must equal it and is that description, and any other struct is
 laid out by the reader's platform's C rules. So a 32-bit program and a 64-bit one, or TypeScript and C, exchange a

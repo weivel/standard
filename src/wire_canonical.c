@@ -8,7 +8,7 @@
 
 typedef struct emitting {
     const wire_canonical_sink *sink;
-    int with_blocking;
+    int for_serving;
     wire_canonical_fault fault;
 } emitting;
 
@@ -138,6 +138,33 @@ static int put_names(emitting *state, const char *const *names, size_t count) {
     return 1;
 }
 
+static int put_cancel(emitting *state, const weivel_standard_described_cancel *cancel) {
+    size_t at;
+    if (!put_text(state, cancel->operation) || !put_text(state, cancel->cancelled) ||
+        !put_count(state, cancel->copy_count)) {
+        return 0;
+    }
+    for (at = 0; at < cancel->copy_count; at++) {
+        if (!put_text(state, cancel->copies[at].to) || !put_text(state, cancel->copies[at].from)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int put_cancels(emitting *state, const weivel_standard_description *description) {
+    size_t at;
+    if (!put_count(state, description->cancel_count)) {
+        return 0;
+    }
+    for (at = 0; at < description->cancel_count; at++) {
+        if (!put_cancel(state, &description->cancels[at])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int put_description(emitting *state, const weivel_standard_description *given) {
     weivel_standard_description own;
     size_t at;
@@ -146,10 +173,11 @@ static int put_description(emitting *state, const weivel_standard_description *g
         !put_operations(state, &own)) {
         return 0;
     }
-    if (state->with_blocking && !put_names(state, own.blocking, own.blocking_count)) {
+    if (state->for_serving && !put_names(state, own.blocking, own.blocking_count)) {
         return 0;
     }
-    if (!put_names(state, own.borrowing, own.borrowing_count) || !put_count(state, own.definition_count)) {
+    if (!put_names(state, own.borrowing, own.borrowing_count) || (state->for_serving && !put_cancels(state, &own)) ||
+        !put_count(state, own.definition_count)) {
         return 0;
     }
     for (at = 0; at < own.definition_count; at++) {
@@ -161,10 +189,10 @@ static int put_description(emitting *state, const weivel_standard_description *g
 }
 
 wire_canonical_fault weivel_standard_wire_canonical_emit(const weivel_standard_description *description,
-                                                         int with_blocking, const wire_canonical_sink *sink) {
+                                                         int for_serving, const wire_canonical_sink *sink) {
     emitting state;
     state.sink = sink;
-    state.with_blocking = with_blocking;
+    state.for_serving = for_serving;
     state.fault = WIRE_CANONICAL_DONE;
     put_description(&state, description);
     return state.fault;
@@ -175,7 +203,11 @@ size_t weivel_standard_wire_canonical_nodes(const weivel_standard_description *g
     size_t nodes;
     size_t at;
     weivel_standard_sized_read(&own, sizeof own, given);
-    nodes = 1 + own.type_count + own.enum_count + own.operation_count + own.blocking_count + own.borrowing_count;
+    nodes = 1 + own.type_count + own.enum_count + own.operation_count + own.blocking_count + own.borrowing_count +
+            own.cancel_count;
+    for (at = 0; at < own.cancel_count; at++) {
+        nodes += own.cancels[at].copy_count;
+    }
     for (at = 0; at < own.type_count; at++) {
         nodes += own.types[at].member_count;
     }

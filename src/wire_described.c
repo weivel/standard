@@ -13,6 +13,8 @@ typedef weivel_standard_described_enum enum_t;
 typedef weivel_standard_described_enum_entry entry_t;
 typedef weivel_standard_described_operation operation_t;
 typedef weivel_standard_described_parameter parameter_t;
+typedef weivel_standard_described_cancel cancel_t;
+typedef weivel_standard_described_copy copy_t;
 
 /** The largest struct a received description may lay out, far past any a definition holds, so sizes never overflow. */
 #define LAID_OUT_STRUCT_LIMIT ((size_t)1024u * 1024u)
@@ -25,7 +27,9 @@ typedef weivel_standard_described_parameter parameter_t;
 #define SMALLEST_OPERATION 9u
 #define SMALLEST_PARAMETER 16u
 #define SMALLEST_NAME 1u
-#define SMALLEST_DESCRIPTION 25u
+#define SMALLEST_CANCEL 6u
+#define SMALLEST_COPY 2u
+#define SMALLEST_DESCRIPTION 29u
 
 typedef struct aligned_u32 {
     char before;
@@ -236,6 +240,60 @@ static int read_names(describing *state, const char *const **names, size_t *coun
     return 1;
 }
 
+static int read_copy(describing *state, copy_t *copy, const weivel_standard_field_path *path) {
+    copy_t read;
+    memset(&read, 0, sizeof read);
+    if (!count_node(state, path) || !read_required_name(state, &read.to, path) ||
+        !read_required_name(state, &read.from, path)) {
+        return 0;
+    }
+    if (copy != NULL) {
+        *copy = read;
+    }
+    return 1;
+}
+
+static int read_cancel(describing *state, cancel_t *cancel, const weivel_standard_field_path *path) {
+    weivel_standard_field_path list = {path, "copies", 0};
+    cancel_t read;
+    void *copies = NULL;
+    size_t at;
+    memset(&read, 0, sizeof read);
+    if (!count_node(state, path) || !read_required_name(state, &read.operation, path) ||
+        !read_required_name(state, &read.cancelled, path) ||
+        !read_items(state, SMALLEST_COPY, sizeof(copy_t), &read.copy_count, &copies, &list)) {
+        return 0;
+    }
+    for (at = 0; at < read.copy_count; at++) {
+        weivel_standard_field_path item = {&list, NULL, at};
+        if (!read_copy(state, copies == NULL ? NULL : (copy_t *)copies + at, &item)) {
+            return 0;
+        }
+    }
+    read.copies = copies;
+    if (cancel != NULL) {
+        *cancel = read;
+    }
+    return 1;
+}
+
+static int read_cancels(describing *state, description_t *read, const weivel_standard_field_path *path) {
+    weivel_standard_field_path list = {path, "cancels", 0};
+    void *cancels = NULL;
+    size_t at;
+    if (!read_items(state, SMALLEST_CANCEL, sizeof(cancel_t), &read->cancel_count, &cancels, &list)) {
+        return 0;
+    }
+    for (at = 0; at < read->cancel_count; at++) {
+        weivel_standard_field_path item = {&list, NULL, at};
+        if (!read_cancel(state, cancels == NULL ? NULL : (cancel_t *)cancels + at, &item)) {
+            return 0;
+        }
+    }
+    read->cancels = cancels;
+    return 1;
+}
+
 static int read_description_body(describing *state, unsigned nesting, const description_t **made,
                                  const weivel_standard_field_path *path);
 
@@ -350,7 +408,7 @@ static int read_description_body(describing *state, unsigned nesting, const desc
         !read_enums(state, &read, path) || !read_operations(state, &read, path) ||
         !read_names(state, &read.blocking, &read.blocking_count, "blocking", path) ||
         !read_names(state, &read.borrowing, &read.borrowing_count, "borrowing", path) ||
-        !take_scratch(state, read.type_count, &scratch, path) || !read_nested(state, &read, nesting, path)) {
+        !read_cancels(state, &read, path) || !take_scratch(state, read.type_count, &scratch, path) || !read_nested(state, &read, nesting, path)) {
         return 0;
     }
     *made = NULL;

@@ -26,14 +26,15 @@ typedef enum wire_canonical_fault {
 
 /**
  * Writes the canonical form of a description the check passed: everything but offsets, sizes, first shapes and
- * `answered_by`, `blocking` only when `with_blocking`, nested descriptions in order. Each description is read within
- * its own `size`.
+ * `answered_by`, `blocking` and `cancels` only `for_serving`, nested descriptions in order: both decide what the
+ * serving side does, never what the bytes mean, so a fingerprint leaves them out. Each description is read within its
+ * own `size`.
  */
 wire_canonical_fault weivel_standard_wire_canonical_emit(const weivel_standard_description *description,
-                                                         int with_blocking, const wire_canonical_sink *sink);
+                                                         int for_serving, const wire_canonical_sink *sink);
 
 /** The nodes a description counts as it crosses: one per type, member, enum, entry, operation, parameter, name of
- * `blocking` or `borrowing`, and nested description, its nested ones included. */
+ * `blocking` or `borrowing`, cancel, copy, and nested description, its nested ones included. */
 size_t weivel_standard_wire_canonical_nodes(const weivel_standard_description *description);
 
 /** How many structs a description holds, its nested ones counted apart; the most of any one of them. */

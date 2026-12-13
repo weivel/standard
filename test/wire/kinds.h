@@ -135,6 +135,30 @@ typedef struct ninefold {
     weivel_status (*ninth)(void *context, uint64_t value);
 } ninefold;
 
+/** What a handling is handed. First shape ends at `token`. */
+typedef struct handling_request {
+    uint32_t size;
+    uint64_t token;
+} handling_request;
+
+/**
+ * Waits and handles until cancelled, each running call cancelled by its own operation when the connection serving it
+ * drops: `cancel` copies `wait`'s ticket, `cancel_handling` the token of the request `handle` points at. First shape
+ * ends at `cancel_handling`.
+ */
+typedef struct cancellable {
+    uint32_t size;
+    void *context;
+    /** Waits until `ticket` is cancelled. @blocking until it is cancelled. */
+    weivel_status (*wait)(void *context, uint64_t ticket);
+    /** Ends the wait of `ticket`. @cancels wait as the wait's ticket names it. */
+    weivel_status (*cancel)(void *context, uint64_t ticket);
+    /** Handles `argument` until it is cancelled. @blocking until it is cancelled. */
+    weivel_status (*handle)(void *context, const handling_request *argument);
+    /** Ends the handling of `argument`. @cancels handle as the handling's token names it. */
+    weivel_status (*cancel_handling)(void *context, const handling_request *argument);
+} cancellable;
+
 WIRE_PROBE_API const weivel_standard_description *wire_takes_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_answers_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_description(void);
@@ -142,5 +166,6 @@ WIRE_PROBE_API const weivel_standard_description *wire_carries_description_descr
 WIRE_PROBE_API const weivel_standard_description *wire_ninefold_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_subscriptions_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_takes_offer_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_cancellable_description(void);
 
 #endif
