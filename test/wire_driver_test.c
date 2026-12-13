@@ -3534,14 +3534,20 @@ static void check_a_callback_with_no_reading_thread_is_refused(void) {
 }
 #endif
 
-int main(void) {
+int main(int argument_count, char **arguments) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
         return 1;
     }
 #if defined(WEIVEL_STANDARD_TESTING)
-    check_a_callback_with_no_reading_thread_is_refused();
-#else
+    if (argument_count > 1 && strcmp(arguments[1], "memory") == 0) {
+        check_a_callback_with_no_reading_thread_is_refused();
+        endpoints_end();
+        return check_summary("wire_driver_memory_test");
+    }
+#endif
+    (void)argument_count;
+    (void)arguments;
     check_a_call_crosses_two_drivers_over_the_transport();
     check_an_export_ends_a_connection_it_accepted();
     check_a_wrong_secret_never_lists();
@@ -3595,7 +3601,6 @@ int main(void) {
     check_calls_past_the_kept_runs_are_each_answered();
     check_destroy_under_blocking_answers_uses_nothing_freed();
     check_idle_reading_threads_return();
-#endif
     endpoints_end();
     return check_summary("wire_driver_test");
 }
