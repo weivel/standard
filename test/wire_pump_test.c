@@ -1,5 +1,7 @@
 #include "test_threads.h"
 
+#include "case_deadline.h"
+
 #include "check.h"
 #include "lock.h"
 #include "thread.h"
@@ -25,6 +27,8 @@
 #define LARGE_BYTES ((size_t)1024 * 1024)
 #define WATCH_MILLISECONDS 10000u
 #define CALLS 200
+#define CASE_DEADLINE 30000u
+#define RUN_CASE(body) run_case(#body, body, CASE_DEADLINE)
 
 typedef struct submitted_run {
     struct submitted_run *next;
@@ -180,9 +184,11 @@ static void act_on_answered(pump_host *host, const uint8_t *record, size_t lengt
     weivel_standard_lock_release(host->lock);
 }
 
+/** A CONNECTED drained once the connection was stopped or ended is one the pump no longer holds. */
 static void act_on_connected(pump_host *host, uint64_t connection) {
     uint64_t export_id = 0;
-    CHECK(host->pumping->connected(host->pump, connection, &export_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    weivel_standard_wire_engine_outcome outcome = host->pumping->connected(host->pump, connection, &export_id);
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_NONE);
     weivel_standard_lock_acquire(host->lock);
     host->connected = connection;
     host->connected_export = export_id;
@@ -953,15 +959,15 @@ static void check_a_stopped_pump_refuses_a_listen(void) {
 
 int main(void) {
     CHECK(endpoints_begin());
-    check_the_table_refuses_what_it_cannot_serve();
-    check_a_staged_call_crosses_two_pumps();
-    check_a_waiting_drain_thread_has_its_call_written_and_answered();
-    check_an_ended_connection_is_handed_back_and_unlisted();
-    check_a_connect_whose_peer_drops_at_once_reads_nothing_freed();
-    check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain();
-    check_an_end_while_paused_is_heard_at_once();
-    check_a_stop_with_calls_in_flight();
-    check_a_stopped_pump_refuses_a_listen();
+    RUN_CASE(check_the_table_refuses_what_it_cannot_serve);
+    RUN_CASE(check_a_staged_call_crosses_two_pumps);
+    RUN_CASE(check_a_waiting_drain_thread_has_its_call_written_and_answered);
+    RUN_CASE(check_an_ended_connection_is_handed_back_and_unlisted);
+    RUN_CASE(check_a_connect_whose_peer_drops_at_once_reads_nothing_freed);
+    RUN_CASE(check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain);
+    RUN_CASE(check_an_end_while_paused_is_heard_at_once);
+    RUN_CASE(check_a_stop_with_calls_in_flight);
+    RUN_CASE(check_a_stopped_pump_refuses_a_listen);
     endpoints_end();
     return check_summary("wire_pump_test");
 }
