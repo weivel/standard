@@ -180,31 +180,12 @@ void engine_shapes_free(engine *engine) {
     }
 }
 
-static int holds_within_size(const void *definition, size_t offset, size_t length) {
-    uint32_t size;
-    memcpy(&size, definition, sizeof size);
-    return offset <= size && length <= size - offset;
-}
-
 const void *engine_function_of(const engine_shape *shape, const void *definition, size_t operation) {
-    const void *function = NULL;
-    size_t offset;
-    if (definition == NULL || operation >= shape->operation_count) {
-        return NULL;
-    }
-    offset = shape->description->operations[operation].offset;
-    if (holds_within_size(definition, offset, sizeof(void (*)(void)))) {
-        memcpy(&function, (const char *)definition + offset, sizeof function);
-    }
-    return function;
+    return weivel_standard_offered_function(shape->description, definition, operation);
 }
 
 void *engine_context_of(const engine_shape *shape, const void *definition) {
-    void *context = NULL;
-    if (shape->context_offset != SIZE_MAX && holds_within_size(definition, shape->context_offset, sizeof context)) {
-        memcpy(&context, (const char *)definition + shape->context_offset, sizeof context);
-    }
-    return context;
+    return weivel_standard_context_of(definition, shape->context_offset);
 }
 
 size_t engine_release_named(const engine_shape *shape, const char *release) {
@@ -237,30 +218,14 @@ int engine_takes_refusal(const engine_shape *shape, size_t operation) {
 weivel_status engine_call_definition(const engine_shape *shape, const void *definition, size_t operation,
                                      void **arguments) {
     const void *function = engine_function_of(shape, definition, operation);
-    void *context = engine_context_of(shape, definition);
-    const engine_signature *signature = &shape->signatures[operation];
-    void *values[64];
-    void **all = values;
-    ffi_arg result = 0;
-    size_t at;
+    weivel_status answered = WEIVEL_STATUS_OK;
+    weivel_status status;
     if (function == NULL) {
         return WEIVEL_STATUS_REFUSED;
     }
-    if (signature->argument_count > 64) {
-        all = weivel_standard_memory_allocate(signature->argument_count * sizeof(void *));
-        if (all == NULL) {
-            return WEIVEL_STATUS_OUT_OF_MEMORY;
-        }
-    }
-    all[0] = &context;
-    for (at = 1; at < signature->argument_count; at++) {
-        all[at] = arguments[at - 1];
-    }
-    ffi_call((ffi_cif *)&signature->cif, (void (*)(void))(uintptr_t)function, &result, all);
-    if (all != values) {
-        weivel_standard_memory_release(all);
-    }
-    return (weivel_status)(int)result;
+    status = weivel_standard_signature_call(&shape->signatures[operation], function,
+                                            engine_context_of(shape, definition), arguments, &answered);
+    return status == WEIVEL_STATUS_OK ? answered : status;
 }
 
 void engine_call_release(const engine_shape *shape, const void *definition, size_t release, void *pointer) {

@@ -1,6 +1,7 @@
 The public headers, each one a part of the standard: the declarations, and in their comments the contract of every call, which is where a language implementation reads its behaviour. The conventions every header follows (sized structs that only grow, refusals as data, who frees what) are [the conventions doc](../../../conventions.md)'s, the manifest and its validation are [the manifests doc](../../../manifests.md)'s, and each service's meaning is in [the services doc](../../../services.md). `standard_api.h` is the one place the export macro is decided, so the static, shared and consumer builds differ in nothing else.
 
 <!-- generated: source-children -->
+- [calls.h](../../../../include/weivel/calls.h) - calling any operation of a definition laid out by a description, handed the native arguments
 - [closures.h](../../../../include/weivel/closures.h) - a C definition made at run time from its description, every operation a closure calling one callback
 - [description.h](../../../../include/weivel/description.h) - the description types, their kinds, roles and forms, and the check every binding runs first
 - [descriptions.h](../../../../include/weivel/descriptions.h) - the descriptions of the standard's definitions other definitions nest, and how a library serving one describes it
