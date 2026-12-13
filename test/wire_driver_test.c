@@ -2924,7 +2924,7 @@ static uint8_t *racing_big;
 static weivel_standard_lock *progress_lock;
 static long long progress_calls;
 static long long progress_refused;
-static volatile int racing_stop;
+static guarded_flag racing_stop;
 
 static weivel_status big_reflect(void *context, const probe_sample *sample, probe_reflection *reflection,
                                  weivel_standard_service_refusal *refusal) {
@@ -2965,7 +2965,7 @@ static void note_progress(weivel_status status) {
 
 static void pause_call_loop(void *argument) {
     pause_caller *caller = argument;
-    while (!racing_stop) {
+    while (!flag_read(&racing_stop)) {
         probe_sample sample;
         probe_reflection reflection;
         uint32_t inverted = 0;
@@ -3010,6 +3010,7 @@ static int pause_flow(uint32_t frames_high, int seconds) {
     int stalled = 0;
     int at;
     racing_big = calloc(1, BIG_BYTES);
+    flag_initialise(&racing_stop);
     progress_lock = weivel_standard_lock_create();
     memset(&bounds, 0, sizeof bounds);
     bounds.size = (uint32_t)sizeof bounds;
@@ -3058,12 +3059,13 @@ static int pause_flow(uint32_t frames_high, int seconds) {
     if (stalled) {
         return 1;
     }
-    racing_stop = 1;
+    flag_set(&racing_stop);
     for (at = 0; at < PAUSE_CALLERS; at++) {
         thread_join(&callers[at].thread);
     }
     free_host(&importer);
     free_host(&exporter);
+    flag_destroy(&racing_stop);
     return 0;
 }
 
@@ -3141,7 +3143,7 @@ typedef struct churn_caller {
 
 static void churn_loop(void *argument) {
     churn_caller *caller = argument;
-    while (!racing_stop) {
+    while (!flag_read(&racing_stop)) {
         if (caller->takes->visit(caller->takes->context, 3, &caller->heard->definition) != WEIVEL_STATUS_OK) {
             break;
         }
@@ -3158,7 +3160,7 @@ static int churn_flow(int rounds) {
         char endpoint[512];
         churn_caller callers[6];
         int at;
-        racing_stop = 0;
+        flag_initialise(&racing_stop);
         make_takes_provider(&provider);
         memset(&heard, 0, sizeof heard);
         heard.definition.size = (uint32_t)sizeof heard.definition;
@@ -3179,14 +3181,14 @@ static int churn_flow(int rounds) {
         sleep_milliseconds(20 + (round % 7) * 15);
         if (round % 2 == 0) {
             free_host(&exporter);
-            racing_stop = 1;
+            flag_set(&racing_stop);
             for (at = 0; at < 6; at++) {
                 thread_join(&callers[at].thread);
             }
             free_host(&importer);
         } else {
             weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted));
-            racing_stop = 1;
+            flag_set(&racing_stop);
             for (at = 0; at < 6; at++) {
                 thread_join(&callers[at].thread);
             }
@@ -3194,6 +3196,7 @@ static int churn_flow(int rounds) {
             free_host(&exporter);
         }
         weivel_standard_lock_destroy(heard.lock);
+        flag_destroy(&racing_stop);
     }
     return 0;
 }
@@ -3208,7 +3211,7 @@ typedef struct uaf_caller {
 
 static void uaf_loop(void *argument) {
     uaf_caller *caller = argument;
-    while (!racing_stop) {
+    while (!flag_read(&racing_stop)) {
         uint32_t inverted = 0;
         uint64_t doubled = 0;
         int64_t negated = 0;
@@ -3233,7 +3236,7 @@ static int end_under_writes(int rounds) {
         const probe *mirror = NULL;
         uaf_caller callers[4];
         int at;
-        racing_stop = 0;
+        flag_initialise(&racing_stop);
         CHECK(make_host(&exporter));
         CHECK(make_host(&importer));
         fresh_endpoint(endpoint, sizeof endpoint);
@@ -3255,12 +3258,13 @@ static int end_under_writes(int rounds) {
         sleep_milliseconds(50);
         weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted));
         sleep_milliseconds(300);
-        racing_stop = 1;
+        flag_set(&racing_stop);
         for (at = 0; at < 4; at++) {
             thread_join(&callers[at].thread);
         }
         free_host(&importer);
         free_host(&exporter);
+        flag_destroy(&racing_stop);
     }
     return 0;
 }
