@@ -1126,6 +1126,9 @@ static void finish_run(engine_run *run) {
     if (run->provider != NULL) {
         engine_provider_count(engine, run->provider, -1);
     }
+    if (run->kind == RUN_CANCEL) {
+        engine_cancel_finished(connection);
+    }
     engine_run_returned(connection);
     engine_run_free(run);
     engine_resubmit_releases(engine);

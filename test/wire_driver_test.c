@@ -93,6 +93,16 @@ typedef struct host {
     uint64_t let_go_count;
     /** Set when the host serves `receipt_cancellable` natively rather than the probe. */
     int serves_receipts;
+    /**
+     * How many `cancels_ran` calls came, for which connection, how many ENDs had come before the first, and what
+     * `count_cancels` of `watched` read as it came.
+     */
+    int cancels_ran;
+    uint64_t cancels_ran_connection;
+    int ended_before_cancels_ran;
+    int (*count_cancels)(void *watched);
+    void *watched;
+    int cancels_when_ran;
 } host;
 
 /** 1 while the gated release has not returned, the gate set: what comes then overtook it. Under the host's lock. */
@@ -221,6 +231,20 @@ static void on_ended(void *context, uint64_t connection, uint32_t why, const cha
     weivel_standard_lock_release(seen->lock);
 }
 
+static void on_cancels_ran(void *context, uint64_t connection) {
+    host *seen = context;
+    int cancels;
+    weivel_standard_lock_acquire(seen->lock);
+    cancels = seen->count_cancels == NULL ? 0 : seen->count_cancels(seen->watched);
+    if (seen->cancels_ran == 0) {
+        seen->cancels_ran_connection = connection;
+        seen->ended_before_cancels_ran = seen->ended;
+        seen->cancels_when_ran = cancels;
+    }
+    seen->cancels_ran++;
+    weivel_standard_lock_release(seen->lock);
+}
+
 static uint64_t read_seen(host *seen, const uint64_t *field) {
     uint64_t value;
     weivel_standard_lock_acquire(seen->lock);
@@ -269,6 +293,7 @@ static int make_host_serving(host *made, uint32_t thread_ceiling, int serves) {
     callbacks.serve = serves ? on_serve : NULL;
     callbacks.release = on_release;
     callbacks.let_go = on_let_go;
+    callbacks.cancels_ran = on_cancels_ran;
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
     options.callbacks = &callbacks;
@@ -2197,7 +2222,9 @@ typedef struct cancellable_pair {
     const cancellable *mirror;
 } cancellable_pair;
 
-static int make_cancellable_pair(cancellable_pair *made, cancellable_provider *provider, int finds_nothing) {
+/** As make_cancellable_pair, the exporter's pool held to `thread_ceiling` threads, 0 for the default. */
+static int make_cancellable_pair_at(cancellable_pair *made, cancellable_provider *provider, int finds_nothing,
+                                    uint32_t thread_ceiling) {
     const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
     char endpoint[512];
     uint64_t connection = 0;
@@ -2213,7 +2240,7 @@ static int make_cancellable_pair(cancellable_pair *made, cancellable_provider *p
     provider->lock = weivel_standard_lock_create();
     flag_initialise(&provider->entered);
     flag_initialise(&provider->let_go);
-    CHECK(make_host(&made->exporter));
+    CHECK(make_host_serving(&made->exporter, thread_ceiling, 0));
     CHECK(make_host(&made->importer));
     made->importer.capability = "cancellable";
     fresh_endpoint(endpoint, sizeof endpoint);
@@ -2228,6 +2255,10 @@ static int make_cancellable_pair(cancellable_pair *made, cancellable_provider *p
                         read_seen(&made->importer, &made->importer.mirror),
                         (const void **)&made->mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     return made->mirror != NULL;
+}
+
+static int make_cancellable_pair(cancellable_pair *made, cancellable_provider *provider, int finds_nothing) {
+    return make_cancellable_pair_at(made, provider, finds_nothing, 0);
 }
 
 static void free_cancellable_pair(cancellable_pair *made, cancellable_provider *provider) {
@@ -2355,6 +2386,115 @@ static void check_a_cancel_finding_nothing_leaves_the_drop_waiting(void) {
         flag_set(&provider.let_go);
         CHECK(await_ended(&made.exporter, 1));
         CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        join_cancellable_call(&call);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
+/* What a host hears once a drop's cancels ran (rev 59). */
+
+static int cancels_of(void *watched) {
+    uint64_t cancelled = 0;
+    uint32_t size = 0;
+    return cancels_seen(watched, &cancelled, &size);
+}
+
+static void watch_cancels(host *seen, cancellable_provider *provider) {
+    weivel_standard_lock_acquire(seen->lock);
+    seen->count_cancels = cancels_of;
+    seen->watched = provider;
+    weivel_standard_lock_release(seen->lock);
+}
+
+static int await_cancels_ran(host *seen) {
+    time_t deadline = time(NULL) + 10;
+    while (read_int(seen, &seen->cancels_ran) == 0) {
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
+}
+
+/** The report came once for `connection`, before its ENDED, after `cancels` cancels had run. */
+static void check_reported_once_before_ended(host *seen, uint64_t connection, int cancels) {
+    CHECK(read_int(seen, &seen->cancels_ran) == 1);
+    CHECK(read_seen(seen, &seen->cancels_ran_connection) == connection);
+    CHECK(read_int(seen, &seen->ended_before_cancels_ran) == 0);
+    CHECK(read_int(seen, &seen->cancels_when_ran) == cancels);
+}
+
+/** A drop whose one cancel stops the call reports once, after that cancel ran and before ENDED. */
+static void check_a_drop_reports_its_cancel_ran(void) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call call;
+    uint64_t connection;
+    if (make_cancellable_pair(&made, &provider, 0)) {
+        watch_cancels(&made.exporter, &provider);
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        connection = read_seen(&made.exporter, &made.exporter.accepted);
+        CHECK(start_cancellable_call(&call, made.mirror, 0, 42));
+        CHECK(wait_for(&provider.entered));
+        weivel_standard_wire_driver_end(made.exporter.driver, connection);
+        CHECK(await_ended(&made.exporter, 1));
+        check_reported_once_before_ended(&made.exporter, connection, 1);
+        CHECK(wait_for(&call.done));
+        sleep_milliseconds(50);
+        CHECK(read_int(&made.exporter, &made.exporter.cancels_ran) == 1);
+        join_cancellable_call(&call);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
+/** A drop that queued no cancel reports at once, while the call it could not cancel still runs. */
+static void check_a_drop_with_no_cancel_reports_at_once(void) {
+    served_pair made;
+    scalars_call gated;
+    uint64_t connection;
+    if (!make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        flag_set(&made.exporter.gate);
+        free_served_pair(&made);
+        return;
+    }
+    CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+    connection = read_seen(&made.exporter, &made.exporter.accepted);
+    CHECK(start_scalars_call(&gated, made.mirror, GATED_FLAGS));
+    CHECK(wait_for(&made.exporter.entered));
+    weivel_standard_wire_driver_end(made.exporter.driver, connection);
+    CHECK(await_cancels_ran(&made.exporter));
+    CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+    flag_set(&made.exporter.gate);
+    CHECK(await_ended(&made.exporter, 1));
+    check_reported_once_before_ended(&made.exporter, connection, 0);
+    join_scalars_call(&gated);
+    free_served_pair(&made);
+}
+
+/**
+ * A cancel that answers without stopping the call still reports, after it ran, while the call runs on; `ceiling` 1
+ * leaves the cancel no thread, so the pool refuses it, which counts as run.
+ */
+static void check_a_drop_reports_a_cancel_that_left_the_call_running(int finds_nothing, uint32_t ceiling) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call call;
+    uint64_t connection;
+    if (make_cancellable_pair_at(&made, &provider, finds_nothing, ceiling)) {
+        watch_cancels(&made.exporter, &provider);
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        connection = read_seen(&made.exporter, &made.exporter.accepted);
+        CHECK(start_cancellable_call(&call, made.mirror, 0, 7));
+        CHECK(wait_for(&provider.entered));
+        weivel_standard_wire_driver_end(made.exporter.driver, connection);
+        CHECK(await_cancels_ran(&made.exporter));
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        CHECK(!flag_read(&provider.let_go));
+        flag_set(&provider.let_go);
+        CHECK(await_ended(&made.exporter, 1));
+        check_reported_once_before_ended(&made.exporter, connection, ceiling == 1 ? 0 : 1);
+        CHECK(wait_for(&call.done));
         join_cancellable_call(&call);
     }
     free_cancellable_pair(&made, &provider);
@@ -2538,6 +2678,10 @@ int main(void) {
     check_a_drop_cancels_the_call_it_was_serving(0);
     check_a_drop_cancels_the_call_it_was_serving(1);
     check_a_cancel_finding_nothing_leaves_the_drop_waiting();
+    check_a_drop_reports_its_cancel_ran();
+    check_a_drop_with_no_cancel_reports_at_once();
+    check_a_drop_reports_a_cancel_that_left_the_call_running(1, 0);
+    check_a_drop_reports_a_cancel_that_left_the_call_running(0, 1);
     check_a_null_in_the_running_call_reaches_the_cancel_as_null();
     check_a_cancel_releases_the_handle_it_answered();
     check_a_host_cancel_releases_the_handle_it_answered();

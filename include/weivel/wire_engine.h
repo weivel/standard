@@ -50,9 +50,10 @@
  * into the RELEASE record; while the engine is pre-release a reshape serves only the version it lands in
  * (spec 10.10), so no binding below version 6 is served. Version 7 cancels what a dropped connection was serving
  * (spec 9.12): a SERVE may run a cancel its description names, whose answer reaches no one. It reshapes no record, so
- * a version 6 binding, which answers every SERVE, is still served.
+ * a version 6 binding, which answers every SERVE, is still served. Version 8 appends the CANCELS_RAN record, handed
+ * only to a binding built at version 8 or later, so a version 6 or 7 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 7u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 8u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -322,7 +323,14 @@ typedef enum weivel_standard_wire_engine_record_kind {
      * `u64` connection, `u32` providers: the connection's list was read whole, after the MIRROR record of each of
      * those providers; queued for an empty list too, so a host waits for this and never for a time.
      */
-    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED = 15
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED = 15,
+    /**
+     * `u64` connection: every cancel the connection's drop queued (spec 9.12) has finished, whatever it answered,
+     * refused or let go unrun, a drop that queued none included. Queued once per end, after the last of those cancels
+     * finished and before the connection's ENDED, so a host ending a run waits for this and never for a time (rev 59).
+     * A call the drop cancelled may still run on: ENDED waits for it, this does not.
+     */
+    WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN = 16
 } weivel_standard_wire_engine_record_kind;
 
 /** How an entry's contract compares with this side's; only an entry of OK reaches a MIRROR record, the rest are logged. */

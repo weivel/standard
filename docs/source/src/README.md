@@ -59,7 +59,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_engine.c](../../../src/wire_engine.c) - creating and destroying an engine, its clock, deadlines and the thread marks
 - [wire_engine_api.c](../../../src/wire_engine_api.c) - the engine's function table, and the staged calls this version refuses
 - [wire_engine_calls.c](../../../src/wire_engine_calls.c) - a C caller's call into a stand-in, waiting on its own condition until the answer is decoded
-- [wire_engine_cancel.c](../../../src/wire_engine_cancel.c) - the cancels a dropped connection runs: for each call it served that a cancel names, a run with its inputs copied
+- [wire_engine_cancel.c](../../../src/wire_engine_cancel.c) - the cancels a dropped connection runs: for each call it served that a cancel names, a run with its inputs copied, the drop reporting once they all ran
 - [wire_engine_connection.c](../../../src/wire_engine_connection.c) - a connection: opening, the handshake, feeding and its end in order
 - [wire_engine_copy.c](../../../src/wire_engine_copy.c) - a deep copy of a received description, kept while a stand-in made from it lives
 - [wire_engine_export.c](../../../src/wire_engine_export.c) - the exports, their providers, the list and its updates, and when a withdrawn provider is idle
