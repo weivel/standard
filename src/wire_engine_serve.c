@@ -678,10 +678,15 @@ static engine_record *unqueue_serves(engine *engine, engine_connection *connecti
     return taken;
 }
 
+/** Refuses a run whose SERVE record was taken back unhanded; a cancel's is let go, as no one awaits its answer. */
 static void refuse_unqueued_run(engine_connection *connection, uint64_t id) {
     engine_run *run = take_run_of(connection->engine, id, 1);
     call_target target;
     if (run == NULL) {
+        return;
+    }
+    if (run->kind == RUN_CANCEL) {
+        finish_run(run);
         return;
     }
     memset(&target, 0, sizeof target);
