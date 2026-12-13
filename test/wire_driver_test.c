@@ -3489,7 +3489,7 @@ static void check_idle_reading_threads_return(void) {
 #if defined(WEIVEL_STANDARD_TESTING)
 #include "allocation.h"
 
-/** As visit_each, with the next allocation in the process failing just before the callback. */
+/** As visit_each, with its own thread's next allocation failing just before the callback. */
 static weivel_status visit_with_no_memory(void *context, uint64_t values, const listener *visitor) {
     weivel_status status;
     (void)context;
@@ -3532,6 +3532,192 @@ static void check_a_callback_with_no_reading_thread_is_refused(void) {
     free_host(&exporter);
     weivel_standard_lock_destroy(heard.lock);
 }
+
+
+/** A `subscriptions` provider keeping each listener it was lent, its releases held by a gate. */
+typedef struct rw_keeping_subscriptions {
+    subscriptions definition;
+    guarded_flag gate;
+    const listener *kept[2];
+    int count;
+    char tokens[2];
+} rw_keeping_subscriptions;
+
+static weivel_status rw_subscribe_keeping(void *context, const listener *heard, subscription **answered) {
+    rw_keeping_subscriptions *provider = context;
+    int at = provider->count < 2 ? provider->count++ : 1;
+    provider->kept[at] = heard;
+    *answered = (subscription *)(void *)&provider->tokens[at];
+    return WEIVEL_STATUS_OK;
+}
+
+static void rw_release_kept_when_let(void *context, subscription *answered) {
+    rw_keeping_subscriptions *provider = context;
+    (void)answered;
+    while (!flag_read(&provider->gate)) {
+        sleep_milliseconds(1);
+    }
+}
+
+/** The importer side: the first subscription, released from inside the second listener's call. */
+typedef struct rw_releasing_listener {
+    listener definition;
+    const subscriptions *mirror;
+    subscription *first;
+    uint64_t fail_at;
+    guarded_flag released;
+} rw_releasing_listener;
+
+static weivel_status rw_hear_and_release_first(void *context, uint64_t value) {
+    rw_releasing_listener *heard = context;
+    (void)value;
+    weivel_standard_memory_fail_at(heard->fail_at);
+    heard->mirror->release_subscription(heard->mirror->context, heard->first);
+    weivel_standard_memory_fail_at(0);
+    flag_set(&heard->released);
+    return WEIVEL_STATUS_OK;
+}
+
+/**
+ * The reading thread's allocation, counted from inside `hear`, that starting a second reading thread makes; the two
+ * before it go to sending the release (measured).
+ */
+#define RW_READING_THREAD_ALLOCATION 3
+
+static int rw_logged_no_wait;
+
+static void rw_log_no_wait(void *context, uint32_t level, const char *text) {
+    (void)context;
+    (void)level;
+    if (text != NULL && strstr(text, "without waiting") != NULL) {
+        rw_logged_no_wait = 1;
+    }
+}
+
+typedef struct rw_exporter_call {
+    const listener *target;
+    weivel_status status;
+    guarded_flag done;
+    started_thread thread;
+} rw_exporter_call;
+
+static int rw_done_within_two_seconds(guarded_flag *flag) {
+    time_t deadline = time(NULL) + 3;
+    while (!flag_read(flag) && time(NULL) < deadline) {
+        sleep_milliseconds(1);
+    }
+    return flag_read(flag);
+}
+
+static void rw_call_kept_listener(void *argument) {
+    rw_exporter_call *call = argument;
+    call->status = call->target->hear(call->target->context, 1);
+    flag_set(&call->done);
+}
+
+/**
+ * One attempt: the exporter calls the importer's second listener, whose call (on the importer's reading thread)
+ * releases the first subscription while the exporter holds its release of the first listener behind a gate, with the
+ * reading thread's `fail_at`th allocation from there failing. Answers 1 when the release returned at once with the
+ * gate still closed and the engine logged it, 0 when the failure fell elsewhere.
+ */
+static int rw_release_without_wait_attempt(uint64_t fail_at) {
+    host exporter;
+    host importer;
+    rw_keeping_subscriptions provider;
+    rw_releasing_listener second;
+    listener first_listener;
+    char endpoint[512];
+    uint64_t connection = 0;
+    const subscriptions *mirror = NULL;
+    subscription *first = NULL;
+    subscription *other = NULL;
+    rw_exporter_call call;
+    int returned_at_once = 0;
+    memset(&provider, 0, sizeof provider);
+    provider.definition.size = (uint32_t)sizeof provider.definition;
+    provider.definition.context = &provider;
+    provider.definition.subscribe = rw_subscribe_keeping;
+    provider.definition.release_subscription = rw_release_kept_when_let;
+    flag_initialise(&provider.gate);
+    memset(&first_listener, 0, sizeof first_listener);
+    first_listener.size = (uint32_t)sizeof first_listener;
+    first_listener.hear = hear_nothing;
+    memset(&second, 0, sizeof second);
+    second.definition.size = (uint32_t)sizeof second.definition;
+    second.definition.context = &second;
+    second.definition.hear = rw_hear_and_release_first;
+    second.fail_at = fail_at;
+    flag_initialise(&second.released);
+    memset(&call, 0, sizeof call);
+    flag_initialise(&call.done);
+    rw_logged_no_wait = 0;
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    {
+        weivel_standard_wire_driver_callbacks callbacks;
+        weivel_standard_wire_driver_options options;
+        weivel_standard_wire_driver_destroy(importer.driver);
+        memset(&callbacks, 0, sizeof callbacks);
+        callbacks.size = (uint32_t)sizeof callbacks;
+        callbacks.context = &importer;
+        callbacks.mirror = on_mirror;
+        callbacks.withdrawn = on_withdrawn;
+        callbacks.provider_idle = on_idle;
+        callbacks.ended = on_ended;
+        callbacks.listed = on_listed;
+        callbacks.connected = on_connected;
+        callbacks.release = on_release;
+        callbacks.let_go = on_let_go;
+        callbacks.cancels_ran = on_cancels_ran;
+        callbacks.log = rw_log_no_wait;
+        memset(&options, 0, sizeof options);
+        options.size = (uint32_t)sizeof options;
+        options.callbacks = &callbacks;
+        CHECK(weivel_standard_wire_driver_create(&options, &importer.driver) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    importer.capability = "subscriptions";
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider.definition, wire_subscriptions_description(), endpoint, "subscriptions",
+                      "fixture", "fixture.identity");
+    CHECK(weivel_standard_wire_driver_api()->contract(weivel_standard_wire_driver_engine(importer.driver),
+                                                      "subscriptions", wire_subscriptions_description(),
+                                                      NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.mirror));
+    CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(importer.driver),
+                                                      read_seen(&importer, &importer.mirror),
+                                                      (const void **)&mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (mirror != NULL && mirror->subscribe(mirror->context, &first_listener, &first) == WEIVEL_STATUS_OK &&
+        mirror->subscribe(mirror->context, &second.definition, &other) == WEIVEL_STATUS_OK &&
+        provider.kept[1] != NULL) {
+        second.mirror = mirror;
+        second.first = first;
+        call.target = provider.kept[1];
+        CHECK(thread_start(&call.thread, rw_call_kept_listener, &call));
+        returned_at_once = rw_done_within_two_seconds(&call.done) && !flag_read(&provider.gate);
+        if (!returned_at_once) {
+            weivel_standard_wire_driver_end(importer.driver, connection);
+        }
+        flag_set(&provider.gate);
+        thread_join(&call.thread);
+    }
+    flag_set(&provider.gate);
+    free_host(&importer);
+    free_host(&exporter);
+    return returned_at_once && call.status == WEIVEL_STATUS_OK && flag_read(&second.released) && rw_logged_no_wait;
+}
+
+/**
+ * A release through a stand-in, made from a call on the reading thread when no other reading thread can be had (here,
+ * no memory for one), returns without waiting for the peer to release what its handle's call lent, and the engine
+ * logs that it did; with memory, the same release waits for the gate.
+ */
+static void check_a_release_with_no_reading_thread_returns_and_logs(void) {
+    CHECK(rw_release_without_wait_attempt(RW_READING_THREAD_ALLOCATION));
+    CHECK(!rw_release_without_wait_attempt(0));
+}
 #endif
 
 int main(int argument_count, char **arguments) {
@@ -3542,6 +3728,7 @@ int main(int argument_count, char **arguments) {
 #if defined(WEIVEL_STANDARD_TESTING)
     if (argument_count > 1 && strcmp(arguments[1], "memory") == 0) {
         check_a_callback_with_no_reading_thread_is_refused();
+        check_a_release_with_no_reading_thread_returns_and_logs();
         endpoints_end();
         return check_summary("wire_driver_memory_test");
     }
