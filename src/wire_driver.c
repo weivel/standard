@@ -228,6 +228,8 @@ struct weivel_standard_wire_driver {
     /** Guards the connections, the listeners and `stopping`. */
     weivel_standard_lock *lock;
     driver_connection *connections;
+    /** Connections destroy stopped, their records freed only once nothing of the driver runs. */
+    driver_connection *stopped;
     driver_listener *listeners;
     int stopping;
     weivel_standard_thread *drain;
@@ -945,22 +947,45 @@ static size_t write_now(void *context, const uint8_t *bytes, size_t length) {
 /** One of a connection's reading threads, all joined when the connection closes. */
 typedef struct driver_reader {
     struct driver_reader *next;
+    driver_connection *connection;
     weivel_standard_thread *thread;
+    /** Set under the connection's lock as the thread returns, so the next thread added joins it. */
+    int finished;
 } driver_reader;
 
 static void read_connection(void *argument);
 
-/** Starts one more reading thread for the connection, unless it is closing; the caller holds its lock. */
+/** Joins the reading threads that returned once idle; the caller holds the connection's lock. */
+static void join_finished_locked(driver_connection *connection) {
+    driver_reader **link = &connection->readers;
+    while (*link != NULL) {
+        driver_reader *reader = *link;
+        if (reader->finished) {
+            *link = reader->next;
+            weivel_standard_thread_join(reader->thread);
+            weivel_standard_memory_release(reader);
+        } else {
+            link = &reader->next;
+        }
+    }
+}
+
+/**
+ * Starts one more reading thread for the connection, unless it is closing, with the pool's stack, since it makes calls
+ * as a pool thread does; the caller holds its lock.
+ */
 static int add_reader_locked(driver_connection *connection) {
     driver_reader *reader;
     if (connection->closing) {
         return 0;
     }
+    join_finished_locked(connection);
     reader = weivel_standard_memory_allocate_zeroed(1, sizeof *reader);
     if (reader == NULL) {
         return 0;
     }
-    reader->thread = weivel_standard_thread_start(read_connection, connection, 0);
+    reader->connection = connection;
+    reader->thread = weivel_standard_thread_start(read_connection, reader, WEIVEL_STANDARD_WIRE_DRIVER_STACK_BYTES);
     if (reader->thread == NULL) {
         weivel_standard_memory_release(reader);
         return 0;
@@ -1197,34 +1222,54 @@ static void read_while_held(driver_connection *connection) {
     thread_reading = NULL;
 }
 
-/** Waits, idle, until no thread holds the connection's reading and takes it; answers 0 once reading ended. */
+/**
+ * Waits, idle, until no thread holds the connection's reading and takes it; answers 0 once reading ended, or when
+ * another reading thread is already idle, so a connection keeps one idle reading thread at most.
+ */
 static int take_reading(driver_connection *connection) {
-    int taken;
+    int taken = 0;
     weivel_standard_lock_acquire(connection->lock);
-    connection->idle_readers++;
-    while (connection->reading_held && !connection->reading_ended) {
+    for (;;) {
+        if (connection->reading_ended) {
+            break;
+        }
+        if (!connection->reading_held) {
+            connection->reading_held = 1;
+            taken = 1;
+            break;
+        }
+        if (connection->idle_readers > 0) {
+            break;
+        }
+        connection->idle_readers++;
         weivel_standard_lock_wait(connection->lock);
+        connection->idle_readers--;
     }
-    connection->idle_readers--;
-    taken = !connection->reading_ended;
-    connection->reading_held = taken;
     weivel_standard_lock_release(connection->lock);
     return taken;
 }
 
+static void finish_reader(driver_reader *reader) {
+    weivel_standard_lock_acquire(reader->connection->lock);
+    reader->finished = 1;
+    weivel_standard_lock_release(reader->connection->lock);
+}
+
 /**
  * A reading thread of the connection: the first is started with it, and one more each time a FED run lets go of the
- * reading while no other is idle. Each is joined when the connection closes, so none outlives its record.
+ * reading while no other is idle; one finding another idle returns, joined by the next thread added or when the
+ * connection closes, so none outlives its record.
  */
 static void read_connection(void *argument) {
-    driver_connection *connection = argument;
+    driver_reader *reader = argument;
+    driver_connection *connection = reader->connection;
     if (connection->chunk == NULL) {
         end_reading(connection);
-        return;
     }
-    while (take_reading(connection)) {
+    while (connection->chunk != NULL && take_reading(connection)) {
         read_while_held(connection);
     }
+    finish_reader(reader);
 }
 
 /** Waits for an OUTGOING record; answers 0 once the connection is closing. */
@@ -1522,17 +1567,33 @@ static void join_readers(driver_connection *connection) {
  * transport where no reader did, which gives its place in the listener's census back. Never called holding the
  * driver's lock, which the reader takes on its way out.
  */
-static void close_connection(driver_connection *connection) {
+static void stop_connection_threads(driver_connection *connection) {
+    weivel_standard_wire_connection *transport;
     interrupt_transport(connection);
     signal_connection(connection, &connection->closing, 1);
     join_readers(connection);
     if (!connection->writer_joined) {
         weivel_standard_thread_join(connection->writer);
     }
-    weivel_standard_wire_connection_close(connection->transport);
+    weivel_standard_lock_acquire(connection->driver->lock);
+    weivel_standard_lock_acquire(connection->lock);
+    transport = connection->transport;
+    connection->transport = NULL;
+    connection->writer_joined = 1;
+    weivel_standard_lock_release(connection->lock);
+    weivel_standard_lock_release(connection->driver->lock);
+    weivel_standard_wire_connection_close(transport);
+}
+
+static void free_connection_record(driver_connection *connection) {
     weivel_standard_lock_destroy(connection->lock);
     weivel_standard_memory_release(connection->chunk);
     weivel_standard_memory_release(connection);
+}
+
+static void close_connection(driver_connection *connection) {
+    stop_connection_threads(connection);
+    free_connection_record(connection);
 }
 
 /**
@@ -2197,7 +2258,21 @@ static void stop_connections(weivel_standard_wire_driver *driver) {
         }
         interrupt_transport(connection);
         driver->api->end(driver->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
-        close_connection(connection);
+        stop_connection_threads(connection);
+        connection->next = driver->stopped;
+        driver->stopped = connection;
+    }
+}
+
+/**
+ * Frees the records of the connections destroy stopped, once the pool, the drain and the lane have returned: a call
+ * answered on the pool, a host's serve or a release may still write through a record until then.
+ */
+static void free_stopped_connections(weivel_standard_wire_driver *driver) {
+    while (driver->stopped != NULL) {
+        driver_connection *connection = driver->stopped;
+        driver->stopped = connection->next;
+        free_connection_record(connection);
     }
 }
 
@@ -2289,6 +2364,7 @@ void weivel_standard_wire_driver_destroy(weivel_standard_wire_driver *driver) {
     weivel_standard_thread_join(driver->drain);
     stop_lane(driver);
     free_connections(driver);
+    free_stopped_connections(driver);
     if (driver->engine != NULL) {
         driver->api->destroy(driver->engine);
     }

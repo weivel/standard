@@ -3355,6 +3355,136 @@ static void check_calls_past_the_kept_runs_are_each_answered(void) {
     free_host(&exporter);
 }
 
+
+static void subscribe_in_turn(void *argument) {
+    churn_caller *caller = argument;
+    while (!flag_read(&racing_stop)) {
+        if (caller->takes->subscribe(caller->takes->context, 7, &caller->heard->definition) != WEIVEL_STATUS_OK) {
+            sleep_milliseconds(1);
+        }
+    }
+}
+
+/**
+ * Destroying an exporter while its pool threads answer @blocking calls frees no connection record a pool thread still
+ * writes through: destroy frees them only once the pool, the drain and the lane returned.
+ */
+static void check_destroy_under_blocking_answers_uses_nothing_freed(void) {
+    int round;
+    for (round = 0; round < 6; round++) {
+        host exporter;
+        host importer;
+        takes_definition provider;
+        counting_listener heard;
+        char endpoint[512];
+        churn_caller callers[6];
+        int at;
+        flag_initialise(&racing_stop);
+        make_takes_provider(&provider);
+        memset(&heard, 0, sizeof heard);
+        heard.definition.size = (uint32_t)sizeof heard.definition;
+        heard.definition.context = &heard;
+        heard.definition.hear = hear_counted;
+        heard.lock = weivel_standard_lock_create();
+        CHECK(make_host(&exporter));
+        CHECK(make_host(&importer));
+        fresh_endpoint(endpoint, sizeof endpoint);
+        provide_described(&exporter, &provider, wire_takes_definition_description(), endpoint, "takes", "fixture",
+                          "fixture.identity");
+        callers[0].takes = connect_takes(&importer, endpoint);
+        for (at = 0; at < 6; at++) {
+            callers[at].takes = callers[0].takes;
+            callers[at].heard = &heard;
+            CHECK(thread_start(&callers[at].thread, subscribe_in_turn, &callers[at]));
+        }
+        sleep_milliseconds(100);
+        free_host(&exporter);
+        flag_set(&racing_stop);
+        for (at = 0; at < 6; at++) {
+            thread_join(&callers[at].thread);
+        }
+        free_host(&importer);
+        weivel_standard_lock_destroy(heard.lock);
+        flag_destroy(&racing_stop);
+    }
+}
+
+#if defined(__linux__)
+#include <dirent.h>
+
+static int live_threads(void) {
+    DIR *tasks = opendir("/proc/self/task");
+    struct dirent *entry;
+    int count = 0;
+    if (tasks == NULL) {
+        return -1;
+    }
+    while ((entry = readdir(tasks)) != NULL) {
+        count += entry->d_name[0] != '.';
+    }
+    closedir(tasks);
+    return count;
+}
+#else
+static int live_threads(void) {
+    return -1;
+}
+#endif
+
+#define NESTING_CALLERS 16
+#define NESTING_VISITS 20
+
+static void visit_in_turn(void *argument) {
+    churn_caller *caller = argument;
+    int visit;
+    for (visit = 0; visit < NESTING_VISITS; visit++) {
+        CHECK(caller->takes->visit(caller->takes->context, 2, &caller->heard->definition) == WEIVEL_STATUS_OK);
+    }
+}
+
+/**
+ * The reading threads that many callbacks at once made a connection start return once idle but one: after the calls
+ * unwind, the process runs about as many threads as before them (counted where the system lists them).
+ */
+static void check_idle_reading_threads_return(void) {
+    host exporter;
+    host importer;
+    takes_definition provider;
+    counting_listener heard;
+    char endpoint[512];
+    churn_caller callers[NESTING_CALLERS];
+    int before;
+    int at;
+    make_takes_provider(&provider);
+    memset(&heard, 0, sizeof heard);
+    heard.definition.size = (uint32_t)sizeof heard.definition;
+    heard.definition.context = &heard;
+    heard.definition.hear = hear_counted;
+    heard.lock = weivel_standard_lock_create();
+    CHECK(make_host_serving(&exporter, 1, 0));
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider, wire_takes_definition_description(), endpoint, "takes", "fixture",
+                      "fixture.identity");
+    callers[0].takes = connect_takes(&importer, endpoint);
+    CHECK(callers[0].takes->visit(callers[0].takes->context, 1, &heard.definition) == WEIVEL_STATUS_OK);
+    sleep_milliseconds(200);
+    before = live_threads();
+    for (at = 0; at < NESTING_CALLERS; at++) {
+        callers[at].takes = callers[0].takes;
+        callers[at].heard = &heard;
+        CHECK(thread_start(&callers[at].thread, visit_in_turn, &callers[at]));
+    }
+    for (at = 0; at < NESTING_CALLERS; at++) {
+        thread_join(&callers[at].thread);
+    }
+    sleep_milliseconds(300);
+    CHECK(before < 0 || live_threads() <= before + 3);
+    free_host(&importer);
+    free_host(&exporter);
+    weivel_standard_lock_destroy(heard.lock);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -3411,6 +3541,8 @@ int main(void) {
     check_ends_and_destroys_under_callbacks_use_nothing_freed();
     check_writes_racing_an_end_use_nothing_freed();
     check_calls_past_the_kept_runs_are_each_answered();
+    check_destroy_under_blocking_answers_uses_nothing_freed();
+    check_idle_reading_threads_return();
     endpoints_end();
     return check_summary("wire_driver_test");
 }

@@ -109,12 +109,14 @@ static int pop_written(engine_connection *connection) {
  * queue is empty or the transport would block, when an OUTGOING record hands the connection to the host's writer.
  *
  * @implNote Each `try_write` counts as a run in flight, so an end that comes meanwhile finishes, and ENDED is queued,
- * only once it returned: a host frees what `try_write`'s context names on ENDED.
+ * only once it returned: a host frees what `try_write`'s context names on ENDED. The writer holds a reference of its
+ * own throughout, since returning that run may retire the connection, whatever its caller holds.
  */
 static void write_by_combining(engine_connection *connection) {
     engine *engine = connection->engine;
     int handed = 0;
     int drained_feed = 0;
+    engine_connection_retain(connection);
     for (;;) {
         const uint8_t *bytes;
         size_t left;
@@ -156,6 +158,7 @@ static void write_by_combining(engine_connection *connection) {
     if (drained_feed) {
         engine_resume_if_drained(engine, connection);
     }
+    engine_connection_release(connection);
 }
 
 static int queue_frame(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made,
