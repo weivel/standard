@@ -296,9 +296,12 @@ non-blocking call into a C definition the engine serves is made by the thread th
 and its answer written by that thread, so a round trip costs the transport's wakes and the engine's own work; blocking
 calls, releases, cancels and every HOST or HOST_NATIVE SERVE keep the pool. Before such a call waits for what only its
 connection's reading brings (a stand-in call's answer, a release's lent calls), or when the connection is interrupted
-under it, the thread hands its reading to a pool thread, which gives it back once the reader waits for it, and hands
-the calls its feed read after that one to the pool, so none waits behind it; with no
-thread to take it, the stand-in call is refused unsent. The thread holding a connection's reading, once reading ends
+under it, the thread lets go of its reading, which another reading thread of the same connection takes up (one
+started when none is idle, never a pool thread, all joined when the connection closes), and hands the calls its feed
+read after that one to the pool, so none waits behind it. Only with no reading thread to be had (no memory or thread,
+or the connection closing) is the stand-in call refused unsent, and a release then returns without that wait, logged.
+Whether a connection's reading is paused is read from the engine after every RESUME, and each `try_write` counts as a
+run in flight, so ENDED never comes while one is still running. The thread holding a connection's reading, once reading ends
 (the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
 transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the
 end at once while this side's engine still waits out the calls in flight before ENDED, nothing uses the transport

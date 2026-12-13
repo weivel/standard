@@ -113,7 +113,12 @@ typedef struct weivel_standard_events {
     /**
      * Ends a subscription and frees it. Once it returns, the listener is never heard again: a release from another
      * thread while the listener is being heard waits for `hear` to return. A release from inside that listener's own
-     * `hear` returns at once and takes effect when `hear` returns. A subscription its plugin's closed events ended is
+     * `hear` returns at once and takes effect when `hear` returns. Through a stand-in of a subscription received across
+     * processes, a release made by a C caller waits the same way for the calls into the listener its subscribe lent,
+     * but for two cases, in which it returns at once and the engine logs a warning: the release was made on a thread
+     * marked as the engine's (spec 10.7), or it was made from a call running on a connection's reading thread and no
+     * other thread could be had to read that connection meanwhile (no memory or thread, or the connection closing).
+     * A subscription its plugin's closed events ended is
      * released the same way. A no-op for NULL and for a subscription this definition did not make, which a release
      * cannot answer as malformed; releasing one subscription twice is undefined.
      */

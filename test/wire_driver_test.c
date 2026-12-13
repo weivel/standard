@@ -3126,7 +3126,9 @@ static int park_flow(uint32_t ceiling, int same_connection) {
     free_host(&first);
     free_host(&exporter);
     weivel_standard_lock_destroy(heard.lock);
-    return status_two == WEIVEL_STATUS_OK && status_three == WEIVEL_STATUS_OK ? 0 : 4;
+    return status_one == WEIVEL_STATUS_OK && status_two == WEIVEL_STATUS_OK && status_three == WEIVEL_STATUS_OK
+               ? 0
+               : 4;
 }
 
 
