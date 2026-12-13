@@ -810,12 +810,18 @@ static int transport_is_full(pump_host *importer, uint64_t importing, uint32_t c
 static uint32_t pause_the_importer(pump_host *importer, uint64_t importing, gate *held) {
     uint32_t calls = 1;
     uint64_t call = 0;
+    unsigned long long began;
+    int full = 0;
     CHECK(start_scalars_call(importer, 0, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_entered(held, 1));
-    while (calls < MOST_HELD_CALLS && !transport_is_full(importer, importing, calls)) {
+    began = milliseconds_now();
+    while (!full && calls < MOST_HELD_CALLS && milliseconds_now() - began < WATCH_MILLISECONDS) {
         CHECK(start_scalars_call(importer, calls++, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        full = transport_is_full(importer, importing, calls);
     }
-    CHECK(frames_wait_for_the_writer(importer, importing));
+    CHECK(calls < MOST_HELD_CALLS);
+    CHECK(milliseconds_now() - began < WATCH_MILLISECONDS);
+    CHECK(full);
     gate_allow(held, 1);
     CHECK(await_condition_of(importer, importing, reading_paused));
     return calls;
