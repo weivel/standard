@@ -625,6 +625,8 @@ struct engine {
     void *wake_context;
     weivel_standard_wire_engine_submit submit;
     void *submit_context;
+    weivel_standard_wire_engine_waits waits;
+    void *waits_context;
     uint64_t seed;
     uint32_t withdrawal_milliseconds;
 
@@ -887,6 +889,8 @@ void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lendin
 engine_run *engine_take_run(engine *engine, uint64_t id);
 /** Hands each cancel run made at a drop to the pool or the binding, each linked by `next`. */
 void engine_cancels_submit(engine *engine, engine_run *cancels);
+/** 1 when the calling thread may wait for what a connection's reading brings: the host's `waits`, or 1 without one. */
+int engine_may_wait(engine *engine);
 
 /* wire_engine_cancel.c */
 /**

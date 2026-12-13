@@ -36,6 +36,10 @@ void engine_set_thread_cause(uint64_t cause) {
     thread_cause = cause;
 }
 
+int engine_may_wait(engine *engine) {
+    return engine->waits == NULL || engine->waits(engine->waits_context);
+}
+
 int engine_thread_marked(engine *engine) {
     return thread_marked == engine;
 }
@@ -149,6 +153,8 @@ static engine_outcome engine_create(const weivel_standard_wire_engine_options *o
     made->wake_context = read.wake_context;
     made->submit = read.submit;
     made->submit_context = read.submit_context;
+    made->waits = read.waits;
+    made->waits_context = read.waits_context;
     made->seed = read.seed;
     made->withdrawal_milliseconds = take_or(read.withdrawal_milliseconds, ENGINE_DEFAULT_WITHDRAWAL);
     *handle = (weivel_standard_wire_engine *)(void *)made;

@@ -48,6 +48,12 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *st
 /** Writes all `length` bytes; END_OF_STREAM when the other side has gone or the stream was interrupted. */
 weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length);
 
+/**
+ * Writes what the stream takes now, never waiting for the other end to read, and answers how many bytes; 0 when it
+ * would wait, or once the stream ended or was interrupted.
+ */
+size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length);
+
 void weivel_standard_wire_stream_interrupt(wire_stream *stream);
 void weivel_standard_wire_stream_close(wire_stream *stream);
 void weivel_standard_wire_stream_listener_interrupt(wire_stream_listener *listener);

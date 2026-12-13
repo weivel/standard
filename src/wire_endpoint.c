@@ -789,6 +789,17 @@ weivel_standard_wire_outcome weivel_standard_wire_send(weivel_standard_wire_conn
     return write_whole(connection, bytes, length);
 }
 
+size_t weivel_standard_wire_try_send(weivel_standard_wire_connection *connection, const void *bytes, size_t length) {
+    size_t sent;
+    if (connection == NULL || bytes == NULL || length == 0) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(connection->write_lock);
+    sent = weivel_standard_wire_stream_try_send(connection->stream, bytes, length);
+    weivel_standard_lock_release(connection->write_lock);
+    return sent;
+}
+
 void weivel_standard_wire_connection_retain(weivel_standard_wire_connection *connection) {
     if (connection != NULL) {
         weivel_standard_lock_acquire(connection->reference_lock);

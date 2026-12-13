@@ -1696,14 +1696,18 @@ static int counted_releases(counted_provider *provider) {
     return releases;
 }
 
-/** An exporter at a pool ceiling of 1 serving `provider` through the engine, and an importer holding its mirror. */
+/**
+ * An exporter serving `provider` through the engine, at a pool ceiling of 1 unless made otherwise, and an importer
+ * holding its mirror.
+ */
 typedef struct counted_pair {
     host exporter;
     host importer;
     const probe *mirror;
 } counted_pair;
 
-static int make_counted_pair(counted_pair *made, counted_provider *provider) {
+/** As make_counted_pair, the exporter's pool held to `thread_ceiling` threads, 0 for the default. */
+static int make_counted_pair_at(counted_pair *made, counted_provider *provider, uint32_t thread_ceiling) {
     char endpoint[512];
     uint64_t connection = 0;
     memset(made, 0, sizeof *made);
@@ -1716,7 +1720,7 @@ static int make_counted_pair(counted_pair *made, counted_provider *provider) {
     provider->lock = weivel_standard_lock_create();
     flag_initialise(&provider->entered);
     flag_initialise(&provider->gate);
-    CHECK(make_host_serving(&made->exporter, 1, 0));
+    CHECK(make_host_serving(&made->exporter, thread_ceiling, 0));
     CHECK(make_host(&made->importer));
     fresh_endpoint(endpoint, sizeof endpoint);
     provide_probe(&made->exporter, &provider->definition, endpoint);
@@ -1731,6 +1735,10 @@ static int make_counted_pair(counted_pair *made, counted_provider *provider) {
                                                       (const void **)&made->mirror) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     return made->mirror != NULL;
+}
+
+static int make_counted_pair(counted_pair *made, counted_provider *provider) {
+    return make_counted_pair_at(made, provider, 1);
 }
 
 static void free_counted_pair(counted_pair *made, counted_provider *provider) {
@@ -2709,6 +2717,175 @@ static void check_a_host_cancel_releases_the_handle_it_answered(void) {
     free_served_pair(&made);
 }
 
+/* Calls made where they are read (spec 10.6). */
+
+/**
+ * At a pool ceiling of 1, with its one thread held by a blocking call, a second blocking call is refused for want of a
+ * thread while a non-blocking call is made on the reader that read it, so the cancel lets the first call go.
+ */
+static void check_a_nonblocking_call_runs_on_the_reader_while_the_pool_is_full(void) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call held;
+    cancellable_call refused;
+    if (make_cancellable_pair_at(&made, &provider, 0, 1)) {
+        CHECK(start_cancellable_call(&held, made.mirror, CALLS_WAIT, 7));
+        CHECK(wait_for(&provider.entered));
+        CHECK(start_cancellable_call(&refused, made.mirror, CALLS_WAIT, 8));
+        CHECK(wait_for(&refused.done));
+        CHECK(refused.status == WEIVEL_STATUS_REFUSED);
+        CHECK(made.mirror->cancel(made.mirror->context, 7) == WEIVEL_STATUS_OK);
+        CHECK(wait_for(&held.done));
+        CHECK(held.status == WEIVEL_STATUS_OK);
+        join_cancellable_call(&refused);
+        join_cancellable_call(&held);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
+#define CONCURRENT_CALLERS 16
+#define CALLS_EACH 200
+
+/** One of many threads calling through one connection at once, each answer checked against its own call. */
+typedef struct concurrent_caller {
+    const probe *mirror;
+    uint64_t first;
+    int wrong;
+    started_thread thread;
+} concurrent_caller;
+
+static int answers_its_call(const probe *mirror, uint64_t value) {
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    return mirror->scalars(mirror->context, (uint32_t)value, value, (int64_t)value, 2.0 * (double)value,
+                           (size_t)value, &inverted, &doubled, &negated, &half, &grown) == WEIVEL_STATUS_OK &&
+           inverted == ~(uint32_t)value && doubled == value * 2 && negated == -(int64_t)value &&
+           half == (double)value && grown == (size_t)value + 1;
+}
+
+static void call_in_turn(void *argument) {
+    concurrent_caller *caller = argument;
+    uint64_t at;
+    for (at = 0; at < CALLS_EACH; at++) {
+        if (!answers_its_call(caller->mirror, caller->first + at)) {
+            caller->wrong++;
+        }
+    }
+}
+
+/**
+ * Many threads calling through one connection at once each get their own call's answer: frames written by the thread
+ * that made them and by the writer thread never interleave, in either direction.
+ */
+static void check_concurrent_calls_each_get_their_own_answer(void) {
+    counted_pair made;
+    counted_provider provider;
+    concurrent_caller callers[CONCURRENT_CALLERS];
+    size_t at;
+    if (make_counted_pair_at(&made, &provider, 0)) {
+        for (at = 0; at < CONCURRENT_CALLERS; at++) {
+            memset(&callers[at], 0, sizeof callers[at]);
+            callers[at].mirror = made.mirror;
+            callers[at].first = (uint64_t)(at + 1) * 100000u;
+            CHECK(thread_start(&callers[at].thread, call_in_turn, &callers[at]));
+        }
+        for (at = 0; at < CONCURRENT_CALLERS; at++) {
+            thread_join(&callers[at].thread);
+            CHECK(callers[at].wrong == 0);
+        }
+    }
+    free_counted_pair(&made, &provider);
+}
+
+/** An importer's listener counting what it hears. */
+typedef struct counting_listener {
+    listener definition;
+    weivel_standard_lock *lock;
+    int heard;
+} counting_listener;
+
+static weivel_status hear_counted(void *context, uint64_t value) {
+    counting_listener *heard = context;
+    (void)value;
+    weivel_standard_lock_acquire(heard->lock);
+    heard->heard++;
+    weivel_standard_lock_release(heard->lock);
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status subscribe_nowhere(void *context, uint64_t topic, const listener *heard) {
+    (void)context;
+    (void)topic;
+    (void)heard;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status visit_each(void *context, uint64_t values, const listener *visitor) {
+    uint64_t at;
+    (void)context;
+    for (at = 0; at < values; at++) {
+        weivel_status status = visitor->hear(visitor->context, at);
+        if (status != WEIVEL_STATUS_OK) {
+            return status;
+        }
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+#define VISITS 50
+#define VALUES_A_VISIT 3
+
+/**
+ * A non-blocking call made on the reader that read it calls back across into the caller's listener, whose answer only
+ * that connection's reading brings: the reading is handed on before the call waits, so every visit is answered, and
+ * handed back between them.
+ */
+static void check_a_call_calling_back_from_the_reader_is_answered(void) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
+    host exporter;
+    host importer;
+    takes_definition provider;
+    counting_listener heard;
+    char endpoint[512];
+    uint64_t connection = 0;
+    const takes_definition *mirror = NULL;
+    int visit;
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = subscribe_nowhere;
+    provider.visit = visit_each;
+    memset(&heard, 0, sizeof heard);
+    heard.definition.size = (uint32_t)sizeof heard.definition;
+    heard.definition.context = &heard;
+    heard.definition.hear = hear_counted;
+    heard.lock = weivel_standard_lock_create();
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    importer.capability = "takes";
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider, wire_takes_definition_description(), endpoint, "takes", "fixture",
+                      "fixture.identity");
+    CHECK(api->contract(weivel_standard_wire_driver_engine(importer.driver), "takes",
+                        wire_takes_definition_description(), NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.mirror));
+    CHECK(api->stand_in(weivel_standard_wire_driver_engine(importer.driver), read_seen(&importer, &importer.mirror),
+                        (const void **)&mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    for (visit = 0; mirror != NULL && visit < VISITS; visit++) {
+        CHECK(mirror->visit(mirror->context, VALUES_A_VISIT, &heard.definition) == WEIVEL_STATUS_OK);
+    }
+    weivel_standard_lock_acquire(heard.lock);
+    CHECK(mirror == NULL || heard.heard == VISITS * VALUES_A_VISIT);
+    weivel_standard_lock_release(heard.lock);
+    free_host(&importer);
+    free_host(&exporter);
+    weivel_standard_lock_destroy(heard.lock);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -2757,6 +2934,9 @@ int main(void) {
     check_an_end_the_engine_starts_fails_the_importers_call_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();
     check_destroy_delivers_what_a_release_callback_queues();
+    check_a_nonblocking_call_runs_on_the_reader_while_the_pool_is_full();
+    check_concurrent_calls_each_get_their_own_answer();
+    check_a_call_calling_back_from_the_reader_is_answered();
     endpoints_end();
     return check_summary("wire_driver_test");
 }

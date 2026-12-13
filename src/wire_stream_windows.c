@@ -365,13 +365,9 @@ typedef LONG(NTAPI *query_file)(HANDLE, pipe_status_block *, void *, ULONG, int)
 #define FILE_PIPE_LOCAL_INFORMATION_CLASS 24
 #define FILE_PIPE_CONNECTED_STATE 3
 
-/**
- * 1 while what this end wrote still waits for the other end to read it, and that end is still connected: the
- * outbound quota is only whole again once the other end read everything.
- */
-static int other_end_still_reading(HANDLE pipe) {
+/** Reads the pipe's local information; 0 when the system cannot say. */
+static int read_pipe_information(HANDLE pipe, pipe_local_information *information) {
     static query_file query;
-    pipe_local_information information;
     pipe_status_block status;
     if (query == NULL) {
         HMODULE system = GetModuleHandleW(L"ntdll.dll");
@@ -380,11 +376,17 @@ static int other_end_still_reading(HANDLE pipe) {
             return 0;
         }
     }
-    memset(&information, 0, sizeof information);
-    if (query(pipe, &status, &information, sizeof information, FILE_PIPE_LOCAL_INFORMATION_CLASS) < 0) {
-        return 0;
-    }
-    return information.state == FILE_PIPE_CONNECTED_STATE &&
+    memset(information, 0, sizeof *information);
+    return query(pipe, &status, information, sizeof *information, FILE_PIPE_LOCAL_INFORMATION_CLASS) >= 0;
+}
+
+/**
+ * 1 while what this end wrote still waits for the other end to read it, and that end is still connected: the
+ * outbound quota is only whole again once the other end read everything.
+ */
+static int other_end_still_reading(HANDLE pipe) {
+    pipe_local_information information;
+    return read_pipe_information(pipe, &information) && information.state == FILE_PIPE_CONNECTED_STATE &&
            information.write_quota_available < information.outbound_quota;
 }
 
@@ -725,6 +727,32 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *strea
         sent += moved;
     }
     return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/**
+ * @implNote A pipe has no write that gives up when it would wait, so this writes no more than the free room the pipe
+ * reports, which the system then takes whole: the wait for that overlapped write to finish never waits for the other
+ * end to read.
+ */
+size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
+    pipe_local_information information;
+    OVERLAPPED overlapped;
+    DWORD part;
+    DWORD moved = 0;
+    if (is_stopped(stream->stop_event) || !read_pipe_information(stream->pipe, &information) ||
+        information.state != FILE_PIPE_CONNECTED_STATE || information.write_quota_available == 0) {
+        return 0;
+    }
+    part = chunk_of(length) < information.write_quota_available ? chunk_of(length) : information.write_quota_available;
+    memset(&overlapped, 0, sizeof overlapped);
+    overlapped.hEvent = stream->write_event;
+    if (!WriteFile(stream->pipe, bytes, part, NULL, &overlapped) && GetLastError() != ERROR_IO_PENDING) {
+        return 0;
+    }
+    if (!GetOverlappedResult(stream->pipe, &overlapped, &moved, TRUE)) {
+        return 0;
+    }
+    return moved;
 }
 
 /**

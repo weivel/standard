@@ -34,6 +34,9 @@ void weivel_standard_wire_proven(weivel_standard_wire_connection *connection);
 weivel_standard_wire_outcome weivel_standard_wire_receive(weivel_standard_wire_connection *connection, void *bytes,
                                                           size_t length);
 
+/** Writes what the transport takes now without waiting, under the connection's write lock; answers how many bytes. */
+size_t weivel_standard_wire_try_send(weivel_standard_wire_connection *connection, const void *bytes, size_t length);
+
 /** Writes all `length` bytes under the connection's write lock, on a connection the engine runs. */
 weivel_standard_wire_outcome weivel_standard_wire_send(weivel_standard_wire_connection *connection,
                                                        const void *bytes, size_t length);

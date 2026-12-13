@@ -604,6 +604,19 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *strea
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
+size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
+#if defined(MSG_NOSIGNAL)
+    int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
+#else
+    int flags = MSG_DONTWAIT;
+#endif
+    ssize_t put;
+    do {
+        put = send(stream->socket, bytes, length, flags);
+    } while (put < 0 && errno == EINTR);
+    return put > 0 ? (size_t)put : 0;
+}
+
 void weivel_standard_wire_stream_interrupt(wire_stream *stream) {
     shutdown(stream->socket, SHUT_RDWR);
 }

@@ -14,6 +14,7 @@
 
 static const char ENDED_REFUSAL[] = "the connection to the program providing it ended";
 static const char BOUND_REFUSAL[] = "too many things are held or in flight across this connection";
+static const char NO_READER_REFUSAL[] = "this program had no thread to read the connection while the call waited";
 static const char REFUSED_ACROSS[] = "the program across refused the call";
 
 void engine_send_release_of(engine_connection *connection, const engine_stand_in *stand_in, size_t operation,
@@ -503,6 +504,9 @@ static weivel_status call_across(engine_stand_in *stand_in, engine_connection *c
     weivel_status status;
     wait.next = NULL;
     wait.cause = cause_of_call(connection->engine);
+    if (!engine_may_wait(connection->engine)) {
+        return refuse_locally(stand_in, operation, arguments, NO_READER_REFUSAL);
+    }
     if (marked) {
         mark_loop_waiting(connection->engine, &wait);
     }
@@ -567,6 +571,9 @@ static void await_lent_released(engine_connection *connection, const engine_rece
         if (engine_thread_runs_into(connection, received->lent[at])) {
             return;
         }
+    }
+    if (!engine_may_wait(connection->engine)) {
+        return;
     }
     weivel_standard_lock_acquire(connection->lock);
     while (connection->state != STATE_ENDED && lent_still_reaches(connection, received)) {
