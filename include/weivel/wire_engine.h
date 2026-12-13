@@ -180,8 +180,10 @@ typedef size_t (*weivel_standard_wire_engine_try_write)(void *context, const uin
 /**
  * Tells a connection's host, in place of an OUTGOING or RESUME record, that its writer takes over or its paused reading
  * may read again: `kind` is that record's. Called on the thread that made it, holding no lock of the engine's, and
- * counted as a run in flight, so never after the connection's ENDED record. Once the connection began ending it is
- * called only with OUTGOING, once, on which `take` answers ENDED. Never blocks.
+ * counted as a run in flight, so never after the connection's ENDED record, which waits for every call to return. The
+ * end calls it once with OUTGOING, on which `take` answers ENDED; an OUTGOING or RESUME already on its way when the end
+ * began may still arrive after that one. It must not wait on the engine, a record or a drain; it may take a lock of
+ * the host's own that is held only for a bounded time.
  */
 typedef void (*weivel_standard_wire_engine_signal)(void *context, uint32_t kind);
 

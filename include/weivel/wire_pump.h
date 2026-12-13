@@ -78,7 +78,7 @@ typedef struct weivel_standard_wire_pump_functions {
      * Listens at `endpoint` and serves `export_id` on every connection accepted, each proving `secret`.
      *
      * @return DONE; MALFORMED for a NULL argument or a secret not 32 to 256 bytes; REFUSED with `refusal` filled when
-     * the transport refused the listen; OUT_OF_MEMORY.
+     * the transport refused the listen; ENDED once the pump is stopping; OUT_OF_MEMORY.
      */
     weivel_standard_wire_engine_outcome (*listen)(weivel_standard_wire_pump *pump, uint64_t export_id,
                                                   const char *endpoint, const uint8_t *secret, size_t secret_length,
@@ -93,8 +93,8 @@ typedef struct weivel_standard_wire_pump_functions {
                                                    const uint8_t *secret, size_t secret_length, uint64_t *connection,
                                                    weivel_standard_refusal *refusal);
     /**
-     * Ends a connection, an import's or one an export accepted: its reading is interrupted and the engine ends it in
-     * spec 9.6's order; its ENDED record follows.
+     * Ends a connection, an import's or one an export accepted: the engine ends it in spec 9.6's order and its reading
+     * is interrupted; its ENDED record follows.
      *
      * @return DONE; ENDED when the connection had ended; MALFORMED for an id the engine never made.
      */

@@ -306,7 +306,8 @@ under it, the thread lets go of its reading, which another reading thread of the
 started when none is idle, never a pool thread, all joined when the connection closes), and hands the calls its feed
 read after that one to the pool, so none waits behind it. Only with no reading thread to be had (no memory or thread,
 or the connection closing) is the stand-in call refused unsent, and a release then returns without that wait, logged.
-Whether a connection's reading is paused is read from the engine after every RESUME, and each `try_write` counts as a
+Whether a connection's reading is paused is read from the engine after every RESUME, and an interrupt wakes a paused
+reading too, which then ends the connection rather than wait for a resume; each `try_write` counts as a
 run in flight, so ENDED never comes while one is still running. The thread holding a connection's reading, once reading ends
 (the peer left, the engine refused a frame, or the host or the pump interrupted it), joins the writer and closes the
 transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the

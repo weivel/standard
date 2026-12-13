@@ -48,6 +48,8 @@ typedef struct pump_connection {
     weivel_standard_lock *lock;
     int write_wanted;
     int closing;
+    /** Set once the transport was interrupted, so a reading the engine holds paused ends rather than wait on. */
+    int interrupted;
     /**
      * The connection's reading: held by one of its reading threads at a time, the others idle, never by a host's
      * thread; ended once a holder's read failed and it ended the connection.
@@ -292,19 +294,26 @@ static int hand_reading_on(void *context) {
 }
 
 /**
- * Interrupts the connection's transport, letting go of its reading when its holder is making FED runs, so a read that
- * fails at once ends the connection, closing the transport the other side hears, without waiting for those runs.
+ * Interrupts the connection's transport, letting go of its reading when its holder is making FED runs and waking it
+ * when it waits out a pause, so the reading ends the connection at once, closing the transport the other side hears,
+ * without waiting for those runs or a resume.
  */
 static void interrupt_reading(pump_connection *connection, weivel_standard_wire_connection *transport) {
     weivel_standard_wire_interrupt(transport);
     weivel_standard_lock_acquire(connection->lock);
+    connection->interrupted = 1;
     hand_on_locked(connection);
+    weivel_standard_lock_wake_waiters(connection->lock);
     weivel_standard_lock_release(connection->lock);
+}
+
+static int stops_reading_locked(const pump_connection *connection) {
+    return connection->closing || connection->interrupted;
 }
 
 /**
  * Waits while the engine holds the connection's reading paused, asking the engine, the one record of a pause, after
- * every RESUME it signalled; answers 0 once the connection is closing.
+ * every RESUME it signalled; answers 0 once the connection is closing or its transport was interrupted.
  */
 static int await_resume(pump_connection *connection) {
     weivel_standard_wire_pump *pump = connection->pump;
@@ -313,7 +322,7 @@ static int await_resume(pump_connection *connection) {
     for (;;) {
         uint64_t resumes = connection->resumes;
         int paused;
-        if (connection->closing) {
+        if (stops_reading_locked(connection)) {
             break;
         }
         weivel_standard_lock_release(connection->lock);
@@ -323,16 +332,16 @@ static int await_resume(pump_connection *connection) {
             connection->pause_seen = 0;
             break;
         }
-        if (connection->resumes == resumes && !connection->closing) {
+        if (connection->resumes == resumes && !stops_reading_locked(connection)) {
             weivel_standard_lock_wait(connection->lock);
         }
     }
-    open = !connection->closing;
+    open = !stops_reading_locked(connection);
     weivel_standard_lock_release(connection->lock);
     return open;
 }
 
-/** Waits out a pause a feed answered, whichever thread fed it; answers 0 once the connection is closing. */
+/** Waits out a pause a feed answered, whichever thread fed it; answers 0 once the reading is to end. */
 static int await_resume_if_paused(pump_connection *connection) {
     int seen;
     weivel_standard_lock_acquire(connection->lock);
@@ -554,6 +563,12 @@ static int start_connection_locked(weivel_standard_wire_pump *pump, pump_connect
     return started && connection->writer != NULL;
 }
 
+/**
+ * Opens and starts a connection over `transport`, which it owns from here on.
+ *
+ * @implNote Once the pump's lock is let go the connection's reading may end it and the host's `ended` free its record,
+ * so only the id copied under the lock is used after.
+ */
 static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_pump *pump,
                                                            weivel_standard_wire_connection *transport, uint32_t role,
                                                            uint64_t export_id, const uint8_t *secret,
@@ -562,6 +577,7 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     uint8_t nonce[WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES];
     pump_connection *connection = weivel_standard_memory_allocate_zeroed(1, sizeof *connection);
     weivel_standard_wire_engine_outcome outcome;
+    uint64_t opened = 0;
     int started = 0;
     if (connection == NULL || (connection->lock = weivel_standard_lock_create()) == NULL) {
         weivel_standard_memory_release(connection);
@@ -582,6 +598,7 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     outcome = pump->stopping ? WEIVEL_STANDARD_WIRE_ENGINE_ENDED
                              : pump->api->open(pump->engine, &opening, &connection->id);
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        opened = connection->id;
         started = start_connection_locked(pump, connection);
     }
     weivel_standard_lock_release(pump->lock);
@@ -591,10 +608,10 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
         return outcome;
     }
     if (id != NULL) {
-        *id = connection->id;
+        *id = opened;
     }
     if (!started) {
-        pump->api->end(pump->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY, NULL);
+        pump->api->end(pump->engine, opened, WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY, NULL);
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -696,11 +713,24 @@ static weivel_standard_wire_engine_outcome engine_outcome_of(weivel_standard_wir
                                                          : WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
 }
 
+/** Starts the listener's accepting thread and lists it, under the pump's lock so a stop that began meanwhile sees it. */
+static weivel_standard_wire_engine_outcome start_listener_locked(weivel_standard_wire_pump *pump,
+                                                                 pump_listener *listener) {
+    listener->accepting = weivel_standard_thread_start(accept_connections, listener, 0);
+    if (listener->accepting == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    }
+    listener->next = pump->listeners;
+    pump->listeners = listener;
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
 static weivel_standard_wire_engine_outcome pump_listen(weivel_standard_wire_pump *pump, uint64_t export_id,
                                                        const char *endpoint, const uint8_t *secret,
                                                        size_t secret_length, weivel_standard_refusal *refusal) {
     pump_listener *listener;
-    weivel_standard_wire_outcome outcome;
+    weivel_standard_wire_outcome listened;
+    weivel_standard_wire_engine_outcome outcome;
     if (pump == NULL || endpoint == NULL || export_id == 0 || !secret_is_usable(secret, secret_length)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
@@ -708,26 +738,23 @@ static weivel_standard_wire_engine_outcome pump_listen(weivel_standard_wire_pump
     if (listener == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
-    outcome = weivel_standard_wire_listen(endpoint, &listener->transport, refusal);
-    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+    listened = weivel_standard_wire_listen(endpoint, &listener->transport, refusal);
+    if (listened != WEIVEL_STANDARD_WIRE_DONE) {
         weivel_standard_memory_release(listener);
-        return engine_outcome_of(outcome);
+        return engine_outcome_of(listened);
     }
     listener->pump = pump;
     listener->export_id = export_id;
     memcpy(listener->secret, secret, secret_length);
     listener->secret_length = secret_length;
-    listener->accepting = weivel_standard_thread_start(accept_connections, listener, 0);
-    if (listener->accepting == NULL) {
+    weivel_standard_lock_acquire(pump->lock);
+    outcome = pump->stopping ? WEIVEL_STANDARD_WIRE_ENGINE_ENDED : start_listener_locked(pump, listener);
+    weivel_standard_lock_release(pump->lock);
+    if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         weivel_standard_wire_listener_close(listener->transport);
         weivel_standard_memory_release(listener);
-        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
-    weivel_standard_lock_acquire(pump->lock);
-    listener->next = pump->listeners;
-    pump->listeners = listener;
-    weivel_standard_lock_release(pump->lock);
-    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    return outcome;
 }
 
 static weivel_standard_wire_engine_outcome pump_connect(weivel_standard_wire_pump *pump, const char *endpoint,
@@ -746,11 +773,14 @@ static weivel_standard_wire_engine_outcome pump_connect(weivel_standard_wire_pum
                            connection);
 }
 
+/** Ends the connection in the engine before interrupting it, so the reading the interrupt ends never ends it first. */
 static weivel_standard_wire_engine_outcome pump_end(weivel_standard_wire_pump *pump, uint64_t id) {
     pump_connection *connection;
+    weivel_standard_wire_engine_outcome outcome;
     if (pump == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
+    outcome = pump->api->end(pump->engine, id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
     weivel_standard_lock_acquire(pump->lock);
     for (connection = pump->connections; connection != NULL && connection->id != id; connection = connection->next) {
     }
@@ -758,7 +788,7 @@ static weivel_standard_wire_engine_outcome pump_end(weivel_standard_wire_pump *p
         interrupt_reading(connection, connection->transport);
     }
     weivel_standard_lock_release(pump->lock);
-    return pump->api->end(pump->engine, id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+    return outcome;
 }
 
 static weivel_standard_wire_engine_outcome pump_accepted(weivel_standard_wire_pump *pump, uint64_t export_id,
@@ -925,20 +955,11 @@ static void pump_stop(weivel_standard_wire_pump *pump) {
     stop_connections(pump);
 }
 
-static void free_connections(pump_connection *connections) {
-    while (connections != NULL) {
-        pump_connection *connection = connections;
-        connections = connection->next;
-        close_connection(connection);
-    }
-}
-
 static void pump_destroy(weivel_standard_wire_pump *pump) {
     if (pump == NULL) {
         return;
     }
     pump_stop(pump);
-    free_connections(pump->connections);
     while (pump->stopped != NULL) {
         pump_connection *connection = pump->stopped;
         pump->stopped = connection->next;
