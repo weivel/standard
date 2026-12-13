@@ -713,7 +713,7 @@ static weivel_standard_wire_engine_outcome engine_outcome_of(weivel_standard_wir
                                                          : WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
 }
 
-/** Starts the listener's accepting thread and lists it, under the pump's lock so a stop that began meanwhile sees it. */
+/** Starts the listener's accepting thread and lists it under the pump's lock, so a stop begun meanwhile sees it. */
 static weivel_standard_wire_engine_outcome start_listener_locked(weivel_standard_wire_pump *pump,
                                                                  pump_listener *listener) {
     listener->accepting = weivel_standard_thread_start(accept_connections, listener, 0);

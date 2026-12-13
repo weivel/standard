@@ -668,6 +668,8 @@ static int reading_paused(pump_host *host, uint64_t connection) {
 }
 
 #define FRAMES_BEHIND_THE_WRITER 4096u
+#define FULL_TRANSPORT_MILLISECONDS 50u
+#define CALLS_BETWEEN_LOOKS 1024u
 
 /**
  * 1 once the connection's writer has its frames and more wait behind what it writes than the other side reads in the
@@ -789,16 +791,28 @@ static int await_condition_of(pump_host *host, uint64_t connection, int (*condit
 }
 
 /**
+ * 1, looked at every CALLS_BETWEEN_LOOKS calls, once frames still wait for the writer a while after the last call, so
+ * the transport is full rather than just behind.
+ */
+static int transport_is_full(pump_host *importer, uint64_t importing, uint32_t calls) {
+    if (calls % CALLS_BETWEEN_LOOKS != 0 || !frames_wait_for_the_writer(importer, importing)) {
+        return 0;
+    }
+    sleep_milliseconds(FULL_TRANSPORT_MILLISECONDS);
+    return frames_wait_for_the_writer(importer, importing);
+}
+
+/**
  * Pauses the importer's reading: one call holds the exporter's reading in the gated provider, more calls fill the
- * transport until the importer's writer has them and more wait behind, and one answer let through is then read while
- * they wait.
+ * transport, however much it buffers, until the importer's writer has them and more wait behind, and one answer let
+ * through is then read while they wait.
  */
 static uint32_t pause_the_importer(pump_host *importer, uint64_t importing, gate *held) {
     uint32_t calls = 1;
     uint64_t call = 0;
     CHECK(start_scalars_call(importer, 0, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_entered(held, 1));
-    while (!frames_wait_for_the_writer(importer, importing) && calls < MOST_HELD_CALLS) {
+    while (calls < MOST_HELD_CALLS && !transport_is_full(importer, importing, calls)) {
         CHECK(start_scalars_call(importer, calls++, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     }
     CHECK(frames_wait_for_the_writer(importer, importing));
