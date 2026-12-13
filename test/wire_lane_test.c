@@ -490,7 +490,6 @@ static driver_connection *add_connection(weivel_standard_wire_driver *driver, ui
     CHECK(connection != NULL);
     connection->driver = driver;
     connection->id = id;
-    connection->paused = 1;
     connection->lock = weivel_standard_lock_create();
     CHECK(connection->lock != NULL);
     weivel_standard_lock_acquire(driver->lock);
@@ -523,6 +522,23 @@ static int await_flag(driver_connection *connection, const int *flag, int wanted
         weivel_standard_thread_sleep(1);
     }
     return connection_flag(connection, flag) == wanted;
+}
+
+static uint64_t resumes_of(driver_connection *connection) {
+    uint64_t resumes;
+    weivel_standard_lock_acquire(connection->lock);
+    resumes = connection->resumes;
+    weivel_standard_lock_release(connection->lock);
+    return resumes;
+}
+
+/** Waits until the drain handed the connection `wanted` RESUME records. */
+static int await_resumes(driver_connection *connection, uint64_t wanted) {
+    unsigned long long began = (unsigned long long)weivel_standard_wire_stream_now();
+    while (!passed(began, 10000u) && resumes_of(connection) != wanted) {
+        weivel_standard_thread_sleep(1);
+    }
+    return resumes_of(connection) == wanted;
 }
 
 /** Queues a record in the engine as the engine queues its own, which wakes the drain. */
@@ -578,7 +594,7 @@ static void check_the_drain_signals_past_thousands_of_held_records(void) {
     queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, 9);
     queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, 9);
     CHECK(await_flag(connection, &connection->write_wanted, 1));
-    CHECK(await_flag(connection, &connection->paused, 0));
+    CHECK(await_resumes(connection, 1));
     CHECK(read_locked(&seen.let_goes) == 0);
     open_every_gate();
     CHECK(await_at_least(&seen.let_goes, (int)HELD_PAST_ENTRIES, 10000u));
@@ -607,7 +623,7 @@ static void check_the_drain_signals_while_the_lane_has_no_memory(void) {
     queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, 9);
     queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, 9);
     CHECK(await_flag(connection, &connection->write_wanted, 1));
-    CHECK(await_flag(connection, &connection->paused, 0));
+    CHECK(await_resumes(connection, 1));
     signal_connection(connection, &connection->write_wanted, 0);
     queue_signal(driver, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, 9);
     CHECK(await_flag(connection, &connection->write_wanted, 1));
