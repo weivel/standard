@@ -79,17 +79,18 @@
  * definition is refused by the description check when the library is loaded.
  *
  * Cancels. An operation whose doc carries `@cancels <operation> [<to>=<from> ...]`, then prose, cancels a running call
- * of the operation it names, of the same definition, which is no release: called with inputs copied from that call,
- * it makes the call answer soon. The pairs are the words after the name that hold `=`, and they end at the first word
- * that holds none. Each `<to>` and `<from>` is a path: an input parameter's name, then `.member` through each pointer
- * to a struct, as `argument.token`. The operation takes as inputs only scalars, texts and pointers to structs whose
- * members are scalars, texts or such pointers, no struct reaching itself; each scalar or text it takes, a leading
- * `size` aside, is copied from the same path of the cancelled operation's inputs unless a pair names another, and
- * must be one of the same kind and, for a `uint32_t`, the same enum. Every copy is resolved here and listed in the
- * description's `cancels`. Refused: a release or a `@blocking` operation carrying the tag, a tag naming no operation
- * of the definition or a release, a word holding `=` that is no `<to>=<from>`, a pair whose `<to>` is no scalar or
- * text the operation takes or is named twice, a copy whose source is no scalar or text of the cancelled operation's
- * inputs or of another kind or enum, an input no copy can fill, and two operations cancelling one.
+ * of the operation it names, of the same definition, which is no release: called with inputs copied from that call, it
+ * makes the call answer soon. The pairs are the words after the name that hold `=`, and they end at the first word that
+ * holds none. Each `<to>` and `<from>` is a path: an input parameter's name, then `.member` through each pointer to a
+ * struct, as `argument.token`. The operation takes as inputs only scalars, texts and pointers to structs whose members
+ * are scalars, texts or such pointers, no struct reaching itself and none reached twice; each scalar or text it takes,
+ * a leading `size` aside, is copied from the same path of the cancelled operation's inputs unless a pair names another,
+ * and must be one of the same kind and, for a `uint32_t`, the same enum. Every copy is resolved here and listed in the
+ * description's `cancels`. Refused: a release or a `@blocking` operation carrying the tag, a tag naming no operation of
+ * the definition, a release or the tagged operation itself, a second tag on one operation, a word holding `=` that is
+ * no `<to>=<from>`, a pair whose `<to>` is no scalar or text the operation takes or is named twice, a copy whose source
+ * is no scalar or text of the cancelled operation's inputs or of another kind or enum, an input no copy can fill, and
+ * two operations cancelling one.
  *
  * Shapes. A struct whose first member is `uint32_t size` must say `First shape ends at `<member>`` in its doc (or
  * `first shape ends at`, as after "Its"), the member or a definition's operation, two such lines agreeing; a struct

@@ -25,11 +25,14 @@ typedef struct struct_trail {
     const struct struct_trail *outer;
 } struct_trail;
 
+/** `reached` lists the structs the cancelling operation's inputs reach, each at most once, so the walk stays linear. */
 typedef struct cancelling {
     const describe_model *model;
     describe_refusal *refusal;
     const describe_type *definition;
     describe_operation *operation;
+    const describe_type **reached;
+    size_t reached_count;
 } cancelling;
 
 static int is_name_character(char character) {
@@ -209,17 +212,39 @@ static describe_outcome refuse_uncopiable(const cancelling *state, const char *p
                        path, "", "");
 }
 
-static describe_outcome collect_item(const cancelling *state, leaf_list *leaves, const describe_item *item,
-                                     char *path, const struct_trail *trail);
+static int is_reached(const cancelling *state, const describe_type *type) {
+    size_t at;
+    for (at = 0; at < state->reached_count; at++) {
+        if (state->reached[at] == type) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
-static describe_outcome collect_struct(const cancelling *state, leaf_list *leaves, const describe_type *type,
+static describe_outcome collect_item(cancelling *state, leaf_list *leaves, const describe_item *item, char *path,
+                                     const struct_trail *trail);
+
+static describe_outcome collect_struct(cancelling *state, leaf_list *leaves, const describe_type *type,
                                        const char *prefix, const struct_trail *outer) {
     struct_trail trail;
+    const describe_type **slot;
     describe_outcome outcome = DESCRIBE_DONE;
     size_t at;
     if (type == NULL || is_on_trail(outer, type)) {
         return refuse_uncopiable(state, prefix);
     }
+    if (is_reached(state, type)) {
+        return refuse_here(state,
+                           "the operation `%s` is tagged `@cancels` and reaches the struct `%s` again at `%s`; a "
+                           "cancel's inputs reach each struct once",
+                           type->name, prefix, "");
+    }
+    DESCRIBE_APPEND(state->reached, state->reached_count, slot);
+    if (slot == NULL) {
+        return DESCRIBE_OUT_OF_MEMORY;
+    }
+    *slot = type;
     trail.type = type;
     trail.outer = outer;
     for (at = 0; outcome == DESCRIBE_DONE && at < type->member_count; at++) {
@@ -231,8 +256,8 @@ static describe_outcome collect_struct(const cancelling *state, leaf_list *leave
 }
 
 /** Adds the leaves `item`, named by `path`, which this takes, holds to `leaves`. */
-static describe_outcome collect_item(const cancelling *state, leaf_list *leaves, const describe_item *item,
-                                     char *path, const struct_trail *trail) {
+static describe_outcome collect_item(cancelling *state, leaf_list *leaves, const describe_item *item, char *path,
+                                     const struct_trail *trail) {
     describe_outcome outcome;
     if (path == NULL) {
         return DESCRIBE_OUT_OF_MEMORY;
@@ -247,7 +272,7 @@ static describe_outcome collect_item(const cancelling *state, leaf_list *leaves,
     return outcome;
 }
 
-static describe_outcome collect_inputs(const cancelling *state, leaf_list *leaves) {
+static describe_outcome collect_inputs(cancelling *state, leaf_list *leaves) {
     const describe_operation *operation = state->operation;
     describe_outcome outcome = DESCRIBE_DONE;
     size_t at;
@@ -400,6 +425,10 @@ static describe_outcome find_cancelled(const cancelling *state, const cancels_ta
         return refuse_here(state, "the operation `%s` is tagged `@cancels %s`, and `%s` has no operation `%s`",
                            operation->cancelled, state->definition->name, operation->cancelled);
     }
+    if (*cancelled == operation) {
+        return refuse_here(state, "the operation `%s` is tagged `@cancels %s`, and an operation never cancels itself",
+                           operation->cancelled, "", "");
+    }
     if ((*cancelled)->returns == KIND(NOTHING)) {
         return refuse_here(state, "the operation `%s` is tagged `@cancels %s`, which is a release, never a running "
                                   "call",
@@ -438,6 +467,11 @@ static describe_outcome resolve_operation_cancels(cancelling *state, const char 
     describe_outcome outcome = refuse_misplaced_tag(state);
     memset(&tag, 0, sizeof tag);
     memset(&leaves, 0, sizeof leaves);
+    if (outcome == DESCRIBE_DONE && after_tag(after) != NULL) {
+        outcome = refuse_here(state, "the operation `%s` is tagged `@cancels` twice, and an operation cancels at most "
+                                     "one; keep one tag",
+                              "", "", "");
+    }
     if (outcome == DESCRIBE_DONE) {
         outcome = read_tag(state, after, &tag);
     }
@@ -452,6 +486,9 @@ static describe_outcome resolve_operation_cancels(cancelling *state, const char 
     }
     release_pairs(tag.pairs, tag.pair_count);
     release_leaves(&leaves);
+    weivel_standard_memory_release(state->reached);
+    state->reached = NULL;
+    state->reached_count = 0;
     return outcome;
 }
 
@@ -460,6 +497,7 @@ describe_outcome describe_resolve_cancels(describe_model *model, describe_refusa
     describe_outcome outcome = DESCRIBE_DONE;
     size_t type;
     size_t at;
+    memset(&state, 0, sizeof state);
     state.model = model;
     state.refusal = refusal;
     for (type = 0; outcome == DESCRIBE_DONE && type < model->type_count; type++) {

@@ -19,72 +19,35 @@ typedef weivel_standard_described_parameter described_parameter;
 
 /** Keeps a block the cancel run owns, freed with it; 0 when out of memory, the block then freed here. */
 static int keep_block(engine_run *run, void *block) {
-    void **grown;
     if (block == NULL) {
         return 0;
     }
-    grown = weivel_standard_memory_reallocate(run->blocks, (run->block_count + 1) * sizeof *grown);
-    if (grown == NULL) {
-        weivel_standard_memory_release(block);
-        return 0;
+    if (run->block_count == run->block_capacity) {
+        size_t capacity = run->block_capacity == 0 ? 4 : run->block_capacity * 2;
+        void **grown = weivel_standard_memory_reallocate(run->blocks, capacity * sizeof *grown);
+        if (grown == NULL) {
+            weivel_standard_memory_release(block);
+            return 0;
+        }
+        run->blocks = grown;
+        run->block_capacity = capacity;
     }
-    run->blocks = grown;
     run->blocks[run->block_count++] = block;
     return 1;
 }
 
-static void set_leading_size(const described_type *type, unsigned char *made) {
+/** A zeroed struct of `type`, its `size` set, kept by the cancel run `context`, for a pointer a copy leads through. */
+static void *make_struct(void *context, const described_type *type) {
+    engine_run *run = context;
+    unsigned char *block = weivel_standard_memory_allocate_zeroed(1, type->size == 0 ? 1 : type->size);
     uint32_t size = (uint32_t)type->size;
-    if (type->member_count > 0 && described_is_leading_size(&type->members[0])) {
-        memcpy(made, &size, sizeof size);
-    }
-}
-
-/** A zeroed struct of `type` with its `size` set and every struct it points at made too, into `*made`. */
-static int make_struct(engine_run *run, const weivel_standard_description *description, const described_type *type,
-                       void **made) {
-    unsigned char *block;
-    size_t at;
-    if (type == NULL) {
-        return 0;
-    }
-    block = weivel_standard_memory_allocate_zeroed(1, type->size == 0 ? 1 : type->size);
     if (!keep_block(run, block)) {
-        return 0;
+        return NULL;
     }
-    set_leading_size(type, block);
-    for (at = 0; at < type->member_count; at++) {
-        const weivel_standard_described_member *member = &type->members[at];
-        void *pointed = NULL;
-        if (member->kind != WEIVEL_STANDARD_DESCRIBED_POINTER) {
-            continue;
-        }
-        if (!make_struct(run, description, described_type_named(description, member->type), &pointed)) {
-            return 0;
-        }
-        memcpy(block + member->offset, &pointed, sizeof pointed);
+    if (type->member_count > 0 && described_is_leading_size(&type->members[0])) {
+        memcpy(block, &size, sizeof size);
     }
-    *made = block;
-    return 1;
-}
-
-/** Gives each input of the cancel that points at a struct a struct of its own, so every copy has a place. */
-static int make_input_structs(engine_run *run, const weivel_standard_description *description,
-                              const described_operation *operation) {
-    size_t at;
-    for (at = 1; at < operation->parameter_count; at++) {
-        const described_parameter *parameter = &operation->parameters[at];
-        void *made = NULL;
-        if (parameter->role != WEIVEL_STANDARD_DESCRIBED_INPUT ||
-            parameter->kind != WEIVEL_STANDARD_DESCRIBED_POINTER) {
-            continue;
-        }
-        if (!make_struct(run, description, described_type_named(description, parameter->type), &made)) {
-            return 0;
-        }
-        memcpy(&run->variables[at - 1], &made, sizeof made);
-    }
-    return 1;
+    return block;
 }
 
 static char *copy_text(const char *text) {
@@ -102,14 +65,16 @@ static int copy_leaf(engine_run *cancel, const weivel_standard_description *desc
                      const weivel_standard_described_copy *copy, void *const *running) {
     described_path_end end;
     const unsigned char *from = described_path_address(description, cancelled, copy->from, running);
-    unsigned char *to = described_path_address(description, operation, copy->to, (void *const *)cancel->arguments);
+    unsigned char *to;
     const char *text;
     char *copied;
-    if (to == NULL || !described_path_resolve(description, operation, copy->to, &end)) {
-        return 0;
-    }
     if (from == NULL) {
         return 1;
+    }
+    to = described_path_address_making(description, operation, copy->to, (void *const *)cancel->arguments,
+                                       make_struct, cancel);
+    if (to == NULL || !described_path_resolve(description, operation, copy->to, &end)) {
+        return 0;
     }
     if (end.kind != WEIVEL_STANDARD_DESCRIBED_TEXT) {
         memcpy(to, from, described_copied_size(end.kind));
@@ -178,7 +143,7 @@ static engine_run *cancel_for(engine_connection *connection, const engine_run *r
         return NULL;
     }
     made = engine_run_prepare(connection->engine, running->shape, operation);
-    if (made == NULL || !make_input_structs(made, description, &description->operations[operation])) {
+    if (made == NULL) {
         engine_run_free(made);
         return NULL;
     }

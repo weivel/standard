@@ -272,6 +272,11 @@ static void cancels_a_release(waiter_description *described) {
     described->cancels[0].cancelled = "release_note";
 }
 
+static void cancels_itself(waiter_description *described) {
+    described->cancels[0].cancelled = "cancel";
+    described->ticket[0].from = "ticket";
+}
+
 static void cancels_by_one_operation_twice(waiter_description *described) {
     described->cancels[1].operation = "cancel";
     described->cancels[1].copies = described->ticket;
@@ -338,6 +343,7 @@ static const refused_case REFUSED[] = {
      "no copy can fill"},
     {"a cancel of an operation not held", cancels_no_operation, INVALID, "cancels[0].cancelled", "does not hold"},
     {"a cancel of a release", cancels_a_release, INVALID, "cancels[0].cancelled", "names a release"},
+    {"an operation cancelling itself", cancels_itself, INVALID, "cancels[0].cancelled", "never cancels itself"},
     {"one operation cancelling twice", cancels_by_one_operation_twice, DUPLICATE, "cancels[1].operation",
      "cancels at most one"},
     {"one operation cancelled twice", cancels_one_operation_twice, DUPLICATE, "cancels[1].cancelled",
@@ -412,11 +418,92 @@ static void reads_an_older_description_as_cancelling_nothing(void) {
     CHECK(weivel_standard_description_check(&described.description, NULL) == WEIVEL_STATUS_OK);
 }
 
+#define CHAIN_LEVELS 64
+
+typedef struct chain_link {
+    uint32_t size;
+    const struct chain_link *a;
+    const struct chain_link *b;
+} chain_link;
+
+/** A chain of `CHAIN_LEVELS` structs, each pointing twice at the next, the last holding only its `size`. */
+typedef struct doubling_chain {
+    char names[CHAIN_LEVELS + 1][16];
+    weivel_standard_described_member links[CHAIN_LEVELS][3];
+    weivel_standard_described_member last[1];
+    weivel_standard_described_member definition[2];
+    weivel_standard_described_type types[CHAIN_LEVELS + 2];
+    weivel_standard_described_parameter taken[2];
+    weivel_standard_described_operation operations[2];
+    weivel_standard_described_cancel cancel;
+    weivel_standard_description description;
+} doubling_chain;
+
+static const weivel_standard_described_member CHAIN_SIZE = MEMBER(chain_link, size, KIND(U32), NO_KIND, NULL);
+
+static void describe_links(doubling_chain *chain) {
+    size_t at;
+    for (at = 0; at <= CHAIN_LEVELS; at++) {
+        snprintf(chain->names[at], sizeof chain->names[at], "link_%u", (unsigned)at);
+    }
+    for (at = 0; at < CHAIN_LEVELS; at++) {
+        weivel_standard_described_member a = MEMBER(chain_link, a, KIND(POINTER), KIND(STRUCT), NULL);
+        weivel_standard_described_member b = MEMBER(chain_link, b, KIND(POINTER), KIND(STRUCT), NULL);
+        a.type = chain->names[at + 1];
+        b.type = chain->names[at + 1];
+        chain->links[at][0] = CHAIN_SIZE;
+        chain->links[at][1] = a;
+        chain->links[at][2] = b;
+        chain->types[at] = type_of(chain->names[at], sizeof(chain_link), chain->links[at], 3);
+    }
+    chain->last[0] = CHAIN_SIZE;
+    chain->types[CHAIN_LEVELS] = type_of(chain->names[CHAIN_LEVELS], sizeof(uint32_t), chain->last, 1);
+}
+
+static void describe_doubling_chain(doubling_chain *chain) {
+    weivel_standard_described_parameter argument = INPUT("argument", KIND(POINTER), KIND(STRUCT), NULL);
+    memset(chain, 0, sizeof *chain);
+    describe_links(chain);
+    memcpy(chain->definition, DEFINITION, sizeof chain->definition);
+    chain->types[CHAIN_LEVELS + 1] = type_of("waiter", sizeof(waiter), chain->definition, 2);
+    argument.type = chain->names[0];
+    chain->taken[0] = (weivel_standard_described_parameter)CONTEXT_PARAMETER;
+    chain->taken[1] = argument;
+    chain->operations[0] = operation_of("handle", offsetof(waiter, handle), KIND(STATUS), chain->taken, 2);
+    chain->operations[1] =
+        operation_of("cancel_handling", offsetof(waiter, cancel_handling), KIND(STATUS), chain->taken, 2);
+    chain->cancel.operation = "cancel_handling";
+    chain->cancel.cancelled = "handle";
+    chain->description.size = (uint32_t)sizeof chain->description;
+    chain->description.definition = "waiter";
+    chain->description.types = chain->types;
+    chain->description.type_count = CHAIN_LEVELS + 2;
+    chain->description.operations = chain->operations;
+    chain->description.operation_count = 2;
+    chain->description.cancels = &chain->cancel;
+    chain->description.cancel_count = 1;
+}
+
+/**
+ * A cancel's inputs reaching one struct twice are refused at the second reach. Walked path by path, this chain would
+ * take 2^64 steps, and its leafless last link let it pass as copying nothing.
+ */
+static void refuses_inputs_reaching_one_struct_twice(void) {
+    static doubling_chain chain;
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    describe_doubling_chain(&chain);
+    CHECK(weivel_standard_description_check(&chain.description, &refusal) == WEIVEL_STATUS_MALFORMED);
+    check_text(refusal.path, "types[63].members[2].type", "inputs reaching one struct twice");
+    CHECK(refusal.detail != NULL && strstr(refusal.detail, "reach each struct once") != NULL);
+    weivel_standard_refusal_release(&refusal);
+}
+
 int main(void) {
     size_t at;
     accepts_both_forms_of_cancel();
     accepts_copies_in_any_order_and_no_cancels();
     reads_an_older_description_as_cancelling_nothing();
+    refuses_inputs_reaching_one_struct_twice();
     for (at = 0; at < COUNT_OF(REFUSED); at++) {
         refuses_by_path(&REFUSED[at]);
     }

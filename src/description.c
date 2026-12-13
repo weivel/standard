@@ -1242,49 +1242,115 @@ static int points_at_a_struct(uint32_t kind, uint32_t element) {
     return kind == WEIVEL_STANDARD_DESCRIBED_POINTER && element == WEIVEL_STANDARD_DESCRIBED_STRUCT;
 }
 
-/** Adds the leaves of a struct a cancel points at to `*leaves`; 0 when it holds a kind no copy carries or loops. */
-static int counts_struct_leaves(const weivel_standard_description *description, const described_type *type,
-                                const struct_trail *outer, size_t *leaves) {
+/**
+ * A walk through the structs a cancelling operation's inputs point at, counting the leaves a copy must fill. Each
+ * struct is reached at most once, which keeps the walk, and every cancel the engine builds, linear in the description.
+ */
+typedef struct input_walk {
+    checking *state;
+    const weivel_standard_description *description;
+    const field_path *cancelling;
+    unsigned char *reached;
+    size_t leaves;
+} input_walk;
+
+static int refuse_uncopiable(input_walk *walk) {
+    return refuse_invalid(walk->state, walk->cancelling,
+                          "%s names an operation taking an input no copy can fill, which would hand a running call's "
+                          "holdings to a second call",
+                          "take in the operation %s names only scalars, TEXTs and POINTERs to structs of them, no "
+                          "struct reaching itself");
+}
+
+static int refuse_reached_twice(input_walk *walk, const field_path *reference) {
+    return refuse_invalid(walk->state, reference,
+                          "%s points at a struct the cancelling operation's inputs reach already, and a cancel's "
+                          "inputs reach each struct once",
+                          "point %s at a struct no other input or member of the cancelling operation reaches");
+}
+
+static int walks_struct(input_walk *walk, const described_type *type, const struct_trail *outer);
+
+/** Counts the leaf a reference names, or walks the struct it points at; `reference` is the path of its `type`. */
+static int walks_reference(input_walk *walk, uint32_t kind, uint32_t element, const char *type_name,
+                           const field_path *reference, const struct_trail *outer) {
+    const described_type *type;
+    size_t type_at;
+    if (described_is_copied_kind(kind)) {
+        walk->leaves++;
+        return 1;
+    }
+    type = points_at_a_struct(kind, element) ? type_named(walk->description, type_name) : NULL;
+    if (type == NULL || is_on_trail(outer, type)) {
+        return refuse_uncopiable(walk);
+    }
+    type_at = (size_t)(type - walk->description->types);
+    if (is_marked(walk->reached, type_at)) {
+        return refuse_reached_twice(walk, reference);
+    }
+    mark(walk->reached, type_at);
+    return walks_struct(walk, type, outer);
+}
+
+static int walks_struct(input_walk *walk, const described_type *type, const struct_trail *outer) {
+    field_path types = {walk->state->root, "types", 0};
+    field_path item = {&types, NULL, (size_t)(type - walk->description->types)};
+    field_path members = {&item, "members", 0};
     struct_trail trail;
     size_t at;
-    if (type == NULL || is_on_trail(outer, type)) {
-        return 0;
-    }
     trail.type = type;
     trail.outer = outer;
     for (at = 0; at < type->member_count; at++) {
         const described_member *member = &type->members[at];
-        if (described_is_leading_size(member)) {
-            continue;
-        }
-        if (described_is_copied_kind(member->kind)) {
-            (*leaves)++;
-        } else if (!points_at_a_struct(member->kind, member->element) ||
-                   !counts_struct_leaves(description, type_named(description, member->type), &trail, leaves)) {
+        field_path held = {&members, NULL, at};
+        field_path reference = {&held, "type", 0};
+        if (!described_is_leading_size(member) &&
+            !walks_reference(walk, member->kind, member->element, member->type, &reference, &trail)) {
             return 0;
         }
     }
     return 1;
 }
 
-/** Counts the leaves a cancelling operation takes; 0 when an input is a kind no copy carries. */
-static int counts_input_leaves(const weivel_standard_description *description, const described_operation *operation,
-                               size_t *leaves) {
+static int walks_inputs(input_walk *walk, const described_operation *operation) {
+    field_path operations = {walk->state->root, "operations", 0};
+    field_path item = {&operations, NULL, (size_t)(operation - walk->description->operations)};
+    field_path parameters = {&item, "parameters", 0};
     size_t at;
-    *leaves = 0;
     for (at = 1; at < operation->parameter_count; at++) {
         const described_parameter *parameter = &operation->parameters[at];
-        if (parameter->role != WEIVEL_STANDARD_DESCRIBED_INPUT) {
-            continue;
-        }
-        if (described_is_copied_kind(parameter->kind)) {
-            (*leaves)++;
-        } else if (!points_at_a_struct(parameter->kind, parameter->element) ||
-                   !counts_struct_leaves(description, type_named(description, parameter->type), NULL, leaves)) {
+        field_path taken = {&parameters, NULL, at};
+        field_path reference = {&taken, "type", 0};
+        if (parameter->role == WEIVEL_STANDARD_DESCRIBED_INPUT &&
+            !walks_reference(walk, parameter->kind, parameter->element, parameter->type, &reference, NULL)) {
             return 0;
         }
     }
     return 1;
+}
+
+/** Counts the leaves a cancelling operation takes into `*leaves`; 0, refused, when an input is one no copy fills. */
+static int counts_input_leaves(checking *state, const weivel_standard_description *description,
+                               const described_operation *operation, const field_path *cancelling, size_t *leaves) {
+    input_walk walk;
+    unsigned char marks[MARKED_ON_THE_STACK / 8];
+    int walked;
+    walk.state = state;
+    walk.description = description;
+    walk.cancelling = cancelling;
+    walk.leaves = 0;
+    if (description->type_count <= MARKED_ON_THE_STACK) {
+        memset(marks, 0, sizeof marks);
+        walk.reached = marks;
+    } else if ((walk.reached = weivel_standard_memory_allocate_zeroed(description->type_count / 8 + 1, 1)) == NULL) {
+        return refuse_memory(state);
+    }
+    walked = walks_inputs(&walk, operation);
+    if (walk.reached != marks) {
+        weivel_standard_memory_release(walk.reached);
+    }
+    *leaves = walk.leaves;
+    return walked;
 }
 
 static int is_named_in(const char *const *names, size_t count, const char *name) {
@@ -1333,14 +1399,7 @@ static int cancels_by_an_operation(checking *state, const weivel_standard_descri
         return refuse_invalid(state, &path, "%s names a blocking operation, and a drop runs a cancel without waiting",
                               "name in %s an operation that answers without waiting, or take it out of `blocking`");
     }
-    if (!counts_input_leaves(description, operation, leaves)) {
-        return refuse_invalid(state, &path,
-                              "%s names an operation taking an input no copy can fill, which would hand a running "
-                              "call's holdings to a second call",
-                              "take in the operation %s names only scalars, TEXTs and POINTERs to structs of them, no "
-                              "struct reaching itself");
-    }
-    return 1;
+    return counts_input_leaves(state, description, operation, &path, leaves);
 }
 
 static int cancels_an_operation(checking *state, const weivel_standard_description *description,
@@ -1354,6 +1413,10 @@ static int cancels_an_operation(checking *state, const weivel_standard_descripti
     if (cancelled->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
         return refuse_invalid(state, &path, "%s names a release, which is never a running call",
                               "name in %s an operation answering a status");
+    }
+    if (strcmp(cancel->cancelled, cancel->operation) == 0) {
+        return refuse_invalid(state, &path, "%s names the cancelling operation, and an operation never cancels itself",
+                              "name in %s an operation other than the cancelling one");
     }
     return 1;
 }

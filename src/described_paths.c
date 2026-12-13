@@ -141,9 +141,20 @@ int described_path_resolve(const weivel_standard_description *description,
     return 1;
 }
 
-void *described_path_address(const weivel_standard_description *description,
-                             const weivel_standard_described_operation *operation, const char *path,
-                             void *const *arguments) {
+/** The struct `make` makes for the NULL pointer the walk stands on, or NULL when it stands on no pointer to one. */
+static void *made_for_step(const path_walk *walk, described_struct_maker make, void *context) {
+    const described_type *type;
+    if (walk->kind != (uint32_t)WEIVEL_STANDARD_DESCRIBED_POINTER ||
+        walk->element != (uint32_t)WEIVEL_STANDARD_DESCRIBED_STRUCT) {
+        return NULL;
+    }
+    type = described_type_named(walk->description, walk->type);
+    return type == NULL ? NULL : make(context, type);
+}
+
+void *described_path_address_making(const weivel_standard_description *description,
+                                    const weivel_standard_described_operation *operation, const char *path,
+                                    void *const *arguments, described_struct_maker make, void *context) {
     path_walk walk;
     size_t parameter;
     unsigned char *at;
@@ -154,10 +165,20 @@ void *described_path_address(const weivel_standard_description *description,
     while (at != NULL && walk_has_step(&walk)) {
         unsigned char *pointed;
         memcpy(&pointed, at, sizeof pointed);
+        if (pointed == NULL && make != NULL) {
+            pointed = made_for_step(&walk, make, context);
+            memcpy(at, &pointed, sizeof pointed);
+        }
         if (pointed == NULL || !walk_step(&walk)) {
             return NULL;
         }
         at = pointed + walk.member->offset;
     }
     return at;
+}
+
+void *described_path_address(const weivel_standard_description *description,
+                             const weivel_standard_described_operation *operation, const char *path,
+                             void *const *arguments) {
+    return described_path_address_making(description, operation, path, arguments, NULL, NULL);
 }

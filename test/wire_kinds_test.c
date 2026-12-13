@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MOST_PARAMETERS 8
 #define MOST_ENTRIES 64
@@ -954,6 +955,89 @@ static void a_description_crosses_its_cancels_which_the_fingerprint_leaves_out(v
     CHECK(memcmp(first, second, sizeof first) == 0);
 }
 
+static void put_described_member(handmade *made, const char *name, uint32_t kind, uint32_t element, const char *type) {
+    put_text(made, name);
+    put_u32(made, kind);
+    put_u32(made, element);
+    put_text(made, type);
+    put_text(made, NULL);
+    put_text(made, NULL);
+}
+
+static void put_input(handmade *made, const char *name, uint32_t kind, uint32_t element, const char *type) {
+    put_text(made, name);
+    put_u32(made, kind);
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_INPUT);
+    put_u32(made, element);
+    put_text(made, type);
+    put_text(made, NULL);
+    put_text(made, NULL);
+}
+
+static void put_taking_the_chain(handmade *made, const char *name) {
+    put_text(made, name);
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_STATUS);
+    put_u32(made, 2);
+    put_input(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_input(made, "argument", WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, "link_0");
+}
+
+/** `levels` structs, each pointing twice at the next, the last holding a U64. */
+static void put_doubling_links(handmade *made, unsigned levels) {
+    char name[16];
+    char next[16];
+    unsigned at;
+    for (at = 0; at < levels; at++) {
+        snprintf(name, sizeof name, "link_%u", at);
+        snprintf(next, sizeof next, "link_%u", at + 1);
+        put_text(made, name);
+        put_u32(made, 3);
+        put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+        put_described_member(made, "a", WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, next);
+        put_described_member(made, "b", WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, next);
+    }
+    snprintf(name, sizeof name, "link_%u", levels);
+    put_text(made, name);
+    put_u32(made, 2);
+    put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+    put_described_member(made, "v", WEIVEL_STANDARD_DESCRIBED_U64, 0, NULL);
+}
+
+/** A received definition whose `cancel_handling` takes a chain of `levels` structs, each pointing twice at the next. */
+static void put_doubling_chain(handmade *made, unsigned levels) {
+    put_text(made, "w");
+    put_u32(made, levels + 2);
+    put_text(made, "w");
+    put_u32(made, 2);
+    put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+    put_described_member(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_doubling_links(made, levels);
+    put_u32(made, 0);
+    put_u32(made, 2);
+    put_taking_the_chain(made, "handle");
+    put_taking_the_chain(made, "cancel_handling");
+    put_u32(made, 0);
+    put_u32(made, 0);
+    put_u32(made, 1);
+    put_text(made, "cancel_handling");
+    put_text(made, "handle");
+    put_u32(made, 0);
+    put_u32(made, 0);
+}
+
+/**
+ * A received description whose cancel's inputs reach one struct twice is refused as it is read. Walked path by path,
+ * this one would take 2^40 steps on the reader thread.
+ */
+static void a_received_cancel_reaching_one_struct_twice_is_refused_at_once(void) {
+    static handmade made;
+    clock_t began = clock();
+    begin_offer(&made);
+    put_doubling_chain(&made, 40);
+    an_offer_is_refused(&made, "fails its check");
+    CHECK(clock() - began < 5 * CLOCKS_PER_SEC);
+}
+
 static uint64_t fuzz_state = 0xC2B2AE3D27D4EB4Full;
 
 static uint64_t next_random(void) {
@@ -1299,6 +1383,7 @@ int main(void) {
     the_offered_operations_are_the_ones_held_within_its_size();
     a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blocking();
     a_description_crosses_its_cancels_which_the_fingerprint_leaves_out();
+    a_received_cancel_reaching_one_struct_twice_is_refused_at_once();
     mutated_kinds_never_reach_past_the_payload();
     an_operation_count_past_the_bytes_is_refused_on_any_width();
     the_handles_must_record_the_description_of_each_id();

@@ -570,6 +570,7 @@ typedef struct engine_run {
     /** A cancel: the structs and texts its inputs were copied into. */
     void **blocks;
     size_t block_count;
+    size_t block_capacity;
 } engine_run;
 
 /** A queued record. */

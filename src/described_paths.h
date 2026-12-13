@@ -46,6 +46,17 @@ void *described_path_address(const weivel_standard_description *description,
                              const weivel_standard_described_operation *operation, const char *path,
                              void *const *arguments);
 
+/** Makes a zeroed struct of `type`, its leading `size` set, for a NULL pointer a path passes; NULL when it cannot. */
+typedef void *(*described_struct_maker)(void *context, const weivel_standard_described_type *type);
+
+/**
+ * As `described_path_address`, but a NULL pointer on the way is first pointed at a struct `make` makes, so the path
+ * always leads somewhere; NULL only when `make` answers NULL or the path resolves to nothing.
+ */
+void *described_path_address_making(const weivel_standard_description *description,
+                                    const weivel_standard_described_operation *operation, const char *path,
+                                    void *const *arguments, described_struct_maker make, void *context);
+
 /** The bytes a copied kind takes in a parameter or a member. */
 size_t described_copied_size(uint32_t kind);
 

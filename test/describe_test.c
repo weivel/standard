@@ -876,6 +876,11 @@ static const refused_case REFUSED_CASES[] = {
     {REFUSED("cancels_nothing_named.h"), 8, "the operation `cancel` is tagged `@cancels` and names no operation"},
     {REFUSED("cancels_unknown.h"), 8, "the operation `cancel` is tagged `@cancels linger`, and `probe_waiter` has no "
                                       "operation `linger`"},
+    {REFUSED("cancels_itself.h"), 8, "the operation `cancel` is tagged `@cancels cancel`, and an operation never "
+                                     "cancels itself"},
+    {REFUSED("cancels_tagged_twice.h"), 8, "the operation `cancel` is tagged `@cancels` twice"},
+    {REFUSED("cancels_reached_twice.h"), 19, "the operation `cancel` is tagged `@cancels` and reaches the struct "
+                                             "`probe_note` again at `pair.second`"},
     {REFUSED("cancels_twice.h"), 10, "the operation `stop` is tagged `@cancels wait`, which `cancel` cancels already"},
     {REFUSED("cancels_bad_pair.h"), 8, "the operation `cancel` is tagged `@cancels` with `ticket=`, which is no "
                                        "`<to>=<from>` pair"},

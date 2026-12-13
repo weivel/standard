@@ -2136,12 +2136,16 @@ static weivel_status cancel_ticket(void *context, uint64_t ticket) {
     return cancel_running(context, ticket, 0);
 }
 
+/** The `size` a cancel reports for a request that reached it NULL. */
+#define REQUEST_WAS_NULL UINT32_MAX
+
 static weivel_status handle_request(void *context, const handling_request *argument) {
-    return run_until_cancelled(context, argument->token);
+    return run_until_cancelled(context, argument == NULL ? 0 : argument->token);
 }
 
 static weivel_status cancel_request(void *context, const handling_request *argument) {
-    return cancel_running(context, argument->token, argument->size);
+    return argument == NULL ? cancel_running(context, 0, REQUEST_WAS_NULL)
+                            : cancel_running(context, argument->token, argument->size);
 }
 
 static int cancels_seen(cancellable_provider *provider, uint64_t *cancelled, uint32_t *size) {
@@ -2203,6 +2207,8 @@ static void free_cancellable_pair(cancellable_pair *made, cancellable_provider *
     weivel_standard_lock_destroy(provider->lock);
 }
 
+enum { CALLS_WAIT, CALLS_HANDLE, CALLS_HANDLE_WITH_NULL };
+
 /** One `wait` or `handle` call through the mirror, made on a thread of its own. */
 typedef struct cancellable_call {
     const cancellable *mirror;
@@ -2218,8 +2224,12 @@ static void make_cancellable_call(void *argument) {
     handling_request request;
     request.size = (uint32_t)sizeof request;
     request.token = call->ticket;
-    call->status = call->handles ? call->mirror->handle(call->mirror->context, &request)
-                                 : call->mirror->wait(call->mirror->context, call->ticket);
+    if (call->handles == CALLS_WAIT) {
+        call->status = call->mirror->wait(call->mirror->context, call->ticket);
+    } else {
+        call->status =
+            call->mirror->handle(call->mirror->context, call->handles == CALLS_HANDLE_WITH_NULL ? NULL : &request);
+    }
     flag_set(&call->done);
 }
 
@@ -2235,6 +2245,28 @@ static int start_cancellable_call(cancellable_call *call, const cancellable *mir
 static void join_cancellable_call(cancellable_call *call) {
     thread_join(&call->thread);
     flag_destroy(&call->done);
+}
+
+/** A NULL pointer in the running call reaches the cancel as NULL, never as a struct the engine made up. */
+static void check_a_null_in_the_running_call_reaches_the_cancel_as_null(void) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call call;
+    uint64_t cancelled = 1;
+    uint32_t size = 0;
+    if (make_cancellable_pair(&made, &provider, 0)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_cancellable_call(&call, made.mirror, CALLS_HANDLE_WITH_NULL, 0));
+        CHECK(wait_for(&provider.entered));
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(await_ended(&made.exporter, 1));
+        CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        CHECK(size == REQUEST_WAS_NULL);
+        CHECK(cancelled == 0);
+        CHECK(wait_for(&call.done));
+        join_cancellable_call(&call);
+    }
+    free_cancellable_pair(&made, &provider);
 }
 
 /**
@@ -2331,6 +2363,7 @@ int main(void) {
     check_a_drop_cancels_the_call_it_was_serving(0);
     check_a_drop_cancels_the_call_it_was_serving(1);
     check_a_cancel_finding_nothing_leaves_the_drop_waiting();
+    check_a_null_in_the_running_call_reaches_the_cancel_as_null();
     check_an_ending_import_is_heard_by_the_exporter_at_once();
     check_an_end_the_engine_starts_fails_the_importers_call_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();
