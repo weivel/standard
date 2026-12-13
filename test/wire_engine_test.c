@@ -975,6 +975,156 @@ static void check_records_past_their_high_water_pause_and_resume(void) {
     free(to_exporter);
 }
 
+/* A connection's signal. */
+
+/** What a connection's `signal` saw; `written` first, as `hold_bytes` takes the context the two share. */
+typedef struct signalled {
+    held_bytes written;
+    weivel_standard_lock *lock;
+    int outgoing;
+    int resumes;
+    int ended_drained;
+    int after_ended;
+    int holds_resume;
+    int resume_entered;
+} signalled;
+
+static int signalled_read(signalled *seen, const int *field) {
+    int value;
+    weivel_standard_lock_acquire(seen->lock);
+    value = *field;
+    weivel_standard_lock_release(seen->lock);
+    return value;
+}
+
+static void signalled_set(signalled *seen, int *field, int value) {
+    weivel_standard_lock_acquire(seen->lock);
+    *field = value;
+    weivel_standard_lock_release(seen->lock);
+}
+
+/** Counts each signal, and holds a RESUME while `holds_resume` is set. */
+static void count_signal(void *context, uint32_t kind) {
+    signalled *seen = context;
+    weivel_standard_lock_acquire(seen->lock);
+    seen->outgoing += kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING;
+    seen->resumes += kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME;
+    seen->after_ended += seen->ended_drained;
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME) {
+        seen->resume_entered = 1;
+        while (seen->holds_resume) {
+            weivel_standard_lock_release(seen->lock);
+            sleep_milliseconds(1);
+            weivel_standard_lock_acquire(seen->lock);
+        }
+    }
+    weivel_standard_lock_release(seen->lock);
+}
+
+static uint64_t open_signalled(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
+                               signalled *seen) {
+    weivel_standard_wire_engine_opening opening;
+    uint8_t nonce[32];
+    uint64_t connection = 0;
+    memset(nonce, 0x41, sizeof nonce);
+    memset(&opening, 0, sizeof opening);
+    opening.size = (uint32_t)sizeof opening;
+    opening.role = WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED;
+    opening.secret = PAIR_SECRET;
+    opening.secret_length = 32;
+    opening.nonce = nonce;
+    opening.try_write = hold_bytes;
+    opening.try_write_context = seen;
+    opening.signal = count_signal;
+    CHECK(api->open(engine, &opening, &connection) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    return connection;
+}
+
+static signalled *make_signalled(void) {
+    signalled *seen = calloc(1, sizeof *seen);
+    CHECK(seen != NULL);
+    seen->lock = weivel_standard_lock_create();
+    CHECK(seen->lock != NULL);
+    return seen;
+}
+
+static void free_signalled(signalled *seen) {
+    weivel_standard_lock_destroy(seen->lock);
+    free(seen);
+}
+
+/**
+ * The end signals OUTGOING once, and once its ENDED record was drained no signal reaches the host, whatever the engine
+ * still tries to tell it, so the host may free what the signal's context names on ENDED.
+ */
+static void check_a_signal_never_follows_the_ended_record(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *engine = bare_engine(api, NULL);
+    signalled *seen = make_signalled();
+    uint64_t id = open_signalled(api, engine, seen);
+    engine_connection *connection = engine_find_connection(ENGINE_OF(engine), id);
+    CHECK(connection != NULL);
+    CHECK(api->end(engine, id, 0, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(seen->outgoing == 1);
+    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 1);
+    signalled_set(seen, &seen->ended_drained, 1);
+    engine_signal(ENGINE_OF(engine), connection, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME);
+    engine_signal(ENGINE_OF(engine), connection, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING);
+    CHECK(seen->after_ended == 0 && seen->outgoing == 1 && seen->resumes == 0);
+    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING) == 0);
+    engine_connection_release(connection);
+    api->destroy(engine);
+    free_signalled(seen);
+}
+
+typedef struct resuming {
+    weivel_standard_wire_engine *engine;
+    engine_connection *connection;
+} resuming;
+
+static void signal_resume(void *argument) {
+    resuming *signalling = argument;
+    engine_signal(ENGINE_OF(signalling->engine), signalling->connection, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME);
+}
+
+static int await_resume_entered(signalled *seen) {
+    unsigned long long began = milliseconds_now();
+    while (!signalled_read(seen, &seen->resume_entered) && milliseconds_now() - began < 10000u) {
+        sleep_milliseconds(1);
+    }
+    return signalled_read(seen, &seen->resume_entered);
+}
+
+/**
+ * A RESUME already running when the connection ends holds its ENDED record back until it returns; the end's own
+ * OUTGOING still comes at once, so a RESUME may reach the host after it.
+ */
+static void check_the_ended_record_waits_for_a_running_signal(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *engine = bare_engine(api, NULL);
+    signalled *seen = make_signalled();
+    uint64_t id = open_signalled(api, engine, seen);
+    resuming signalling;
+    started_thread resumer;
+    signalling.engine = engine;
+    signalling.connection = engine_find_connection(ENGINE_OF(engine), id);
+    CHECK(signalling.connection != NULL);
+    seen->holds_resume = 1;
+    CHECK(thread_start(&resumer, signal_resume, &signalling));
+    CHECK(await_resume_entered(seen));
+    CHECK(api->end(engine, id, 0, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(signalled_read(seen, &seen->outgoing) == 1);
+    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 0);
+    signalled_set(seen, &seen->holds_resume, 0);
+    thread_join(&resumer);
+    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 1);
+    engine_connection_release(signalling.connection);
+    api->destroy(engine);
+    free_signalled(seen);
+}
+
 static void check_stand_ins_past_their_bound_refuse_the_part(void) {
     pair made;
     weivel_standard_wire_engine_bounds narrow;
@@ -2117,6 +2267,8 @@ int main(void) {
     RUN(check_a_provider_added_while_connected_is_mirrored);
     RUN(check_a_withdrawal_past_its_deadline_ends_the_holder);
     RUN(check_records_past_their_high_water_pause_and_resume);
+    RUN(check_a_signal_never_follows_the_ended_record);
+    RUN(check_the_ended_record_waits_for_a_running_signal);
     RUN(check_stand_ins_past_their_bound_refuse_the_part);
     RUN(check_entries_past_their_bound_refuse_the_call_locally);
     RUN(check_a_release_returns_once_what_its_call_lent_is_released);

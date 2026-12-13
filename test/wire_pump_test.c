@@ -7,6 +7,7 @@
 #include "wire/probe.h"
 #include "wire_bytes.h"
 #include "weivel/wire_pump.h"
+#include "wire_engine_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,8 @@ typedef struct submitted_run {
     struct pump_host *host;
     uint64_t run;
     weivel_standard_thread *thread;
+    /** Set under the host's lock once the run returned, so the next submit joins it. */
+    int finished;
 } submitted_run;
 
 /** One side: its pump, what its drain saw, and the runs its `submit` was handed. */
@@ -54,6 +57,8 @@ typedef struct pump_host {
     uint32_t ended_outcome;
     uint64_t answered_call;
     uint32_t answered_status;
+    uint64_t answered_count;
+    uint64_t answered_ok;
     uint8_t answers[64];
     size_t answers_length;
     weivel_standard_thread *loop;
@@ -71,6 +76,24 @@ static void wake(void *context) {
 static void make_run(void *argument) {
     submitted_run *run = argument;
     run->host->api->run(run->host->engine, run->run, NULL, NULL);
+    weivel_standard_lock_acquire(run->host->lock);
+    run->finished = 1;
+    weivel_standard_lock_release(run->host->lock);
+}
+
+/** Joins the runs that returned, so a test handing thousands of runs to `submit` keeps few threads; holds the lock. */
+static void join_finished_runs_locked(pump_host *host) {
+    submitted_run **link = &host->runs;
+    while (*link != NULL) {
+        submitted_run *run = *link;
+        if (run->finished) {
+            *link = run->next;
+            weivel_standard_thread_join(run->thread);
+            free(run);
+        } else {
+            link = &run->next;
+        }
+    }
 }
 
 static int submit(void *context, uint64_t run, uint32_t flags) {
@@ -83,6 +106,7 @@ static int submit(void *context, uint64_t run, uint32_t flags) {
     made->host = host;
     made->run = run;
     weivel_standard_lock_acquire(host->lock);
+    join_finished_runs_locked(host);
     host->submitted++;
     made->next = host->runs;
     host->runs = made;
@@ -151,6 +175,8 @@ static void act_on_answered(pump_host *host, const uint8_t *record, size_t lengt
     host->answers_length = answers < sizeof host->answers ? answers : sizeof host->answers;
     memcpy(host->answers, record + 20, host->answers_length);
     host->answered_call = wire_get_u64(record + 8);
+    host->answered_count++;
+    host->answered_ok += host->answered_status == WEIVEL_STATUS_OK;
     weivel_standard_lock_release(host->lock);
 }
 
@@ -257,7 +283,7 @@ static int await_field(pump_host *host, const uint64_t *field) {
     return field_of(host, field) != 0;
 }
 
-static int make_pump_host(pump_host *made, int looping) {
+static int make_pump_host(pump_host *made, int looping, const weivel_standard_wire_engine_bounds *bounds) {
     weivel_standard_wire_pump_options options;
     memset(made, 0, sizeof *made);
     made->pumping = weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
@@ -268,6 +294,7 @@ static int make_pump_host(pump_host *made, int looping) {
     made->area.out_capacity = RECORD_AREA;
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
+    options.bounds = bounds;
     options.wake = wake;
     options.wake_context = made;
     options.submit = submit;
@@ -401,12 +428,11 @@ static int answered_scalars(const pump_host *host, uint32_t flags) {
            wire_get_u64(host->answers + 28) == 3;
 }
 
-/** Makes one staged call into the mirror, as a JavaScript consumer does, and drains until its ANSWERED record. */
-static int call_scalars_staged(pump_host *importer, uint32_t flags) {
+/** Makes one staged call into the mirror, as a JavaScript consumer does, its answer left for a later drain. */
+static weivel_standard_wire_engine_outcome start_scalars_call(pump_host *importer, uint32_t flags, uint64_t *call) {
     uint8_t inputs[SCALARS_INPUTS];
     uint8_t out[RECORD_AREA];
     weivel_standard_wire_engine_area area;
-    uint64_t call = 0;
     stage_scalars(inputs, flags);
     memset(&area, 0, sizeof area);
     area.size = (uint32_t)sizeof area;
@@ -415,9 +441,14 @@ static int call_scalars_staged(pump_host *importer, uint32_t flags) {
     area.in_length = sizeof inputs;
     area.out = out;
     area.out_capacity = sizeof out;
+    return importer->api->call(importer->engine, &area, field_of(importer, &importer->entry), SCALARS_OPERATION, call);
+}
+
+/** Makes one staged call and drains until its ANSWERED record. */
+static int call_scalars_staged(pump_host *importer, uint32_t flags) {
+    uint64_t call = 0;
     set_field(importer, &importer->answered_call, 0);
-    if (importer->api->call(importer->engine, &area, field_of(importer, &importer->entry), SCALARS_OPERATION,
-                            &call) != WEIVEL_STANDARD_WIRE_ENGINE_DONE ||
+    if (start_scalars_call(importer, flags, &call) != WEIVEL_STANDARD_WIRE_ENGINE_DONE ||
         !drain_until(importer, &importer->answered_call)) {
         return 0;
     }
@@ -439,8 +470,8 @@ static void check_a_staged_call_crosses_two_pumps(void) {
     uint64_t provider_id;
     uint64_t connection = 0;
     uint32_t flags;
-    CHECK(make_pump_host(&exporter, 1));
-    CHECK(make_pump_host(&importer, 0));
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
     fresh_endpoint(endpoint, sizeof endpoint);
     provider_id = provide_probe(&exporter, &provider, endpoint, &export_id);
     connect_importer(&importer, endpoint, &connection);
@@ -496,8 +527,8 @@ static void check_a_waiting_drain_thread_has_its_call_written_and_answered(void)
     ending_watch watch;
     weivel_standard_thread *watching;
     CHECK(bytes != NULL);
-    CHECK(make_pump_host(&exporter, 1));
-    CHECK(make_pump_host(&importer, 0));
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
     fresh_endpoint(endpoint, sizeof endpoint);
     provider_id = provide_probe(&exporter, &provider, endpoint, &export_id);
     connect_importer(&importer, endpoint, &connection);
@@ -539,8 +570,8 @@ static void check_an_ended_connection_is_handed_back_and_unlisted(void) {
     uint64_t connection = 0;
     uint64_t accepted[2] = {0, 0};
     size_t count = 0;
-    CHECK(make_pump_host(&exporter, 1));
-    CHECK(make_pump_host(&importer, 0));
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
     fresh_endpoint(endpoint, sizeof endpoint);
     provider_id = provide_probe(&exporter, &provider, endpoint, &export_id);
     connect_importer(&importer, endpoint, &connection);
@@ -583,12 +614,354 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     pumping->destroy(NULL);
 }
 
+static void accept_and_close(void *argument) {
+    weivel_standard_wire_listener *listener = argument;
+    weivel_standard_wire_connection *transport = NULL;
+    if (weivel_standard_wire_accept(listener, &transport, NULL) == WEIVEL_STANDARD_WIRE_DONE) {
+        weivel_standard_wire_connection_close(transport);
+    }
+}
+
+#define DROPPED_CONNECTS 20
+
+/**
+ * A connect whose other side closes at once: the reading ends the connection and the host's drain hands its ENDED back
+ * while connect may still be returning, and connect reads nothing of the connection's record once it let go of the
+ * pump's lock. A pipe the other side closed before the connect finished is refused instead.
+ */
+static void check_a_connect_whose_peer_drops_at_once_reads_nothing_freed(void) {
+    pump_host importer;
+    int round;
+    CHECK(make_pump_host(&importer, 1, NULL));
+    for (round = 0; round < DROPPED_CONNECTS; round++) {
+        char endpoint[512];
+        uint64_t connection = 0;
+        weivel_standard_wire_listener *listener;
+        weivel_standard_thread *acceptor;
+        weivel_standard_wire_engine_outcome outcome;
+        fresh_endpoint(endpoint, sizeof endpoint);
+        listener = listen_at(endpoint);
+        CHECK(listener != NULL);
+        acceptor = weivel_standard_thread_start(accept_and_close, listener, 0);
+        CHECK(acceptor != NULL);
+        set_field(&importer, &importer.ended, 0);
+        outcome = importer.pumping->connect(importer.pump, endpoint, TEST_SECRET, 32, &connection, NULL);
+        weivel_standard_thread_join(acceptor);
+        CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            CHECK(await_field(&importer, &importer.ended));
+            CHECK(field_of(&importer, &importer.ended) == connection);
+        }
+        weivel_standard_wire_listener_close(listener);
+    }
+    free_pump_host(&importer);
+}
+
+static int reading_paused(pump_host *host, uint64_t connection) {
+    return engine_reading_paused(host->engine, connection);
+}
+
+#define FRAMES_BEHIND_THE_WRITER 4096u
+
+/**
+ * 1 once the connection's writer has its frames and more wait behind what it writes than the other side reads in the
+ * one read it makes before its next call holds it again.
+ */
+static int frames_wait_for_the_writer(pump_host *host, uint64_t id) {
+    engine_connection *connection = engine_find_connection(ENGINE_OF(host->engine), id);
+    int waiting;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    waiting = connection->handed_to_writer != 0 && connection->queued_frames > FRAMES_BEHIND_THE_WRITER;
+    weivel_standard_lock_release(connection->lock);
+    engine_connection_release(connection);
+    return waiting;
+}
+
+static uint32_t records_queued(pump_host *host) {
+    engine *queued = ENGINE_OF(host->engine);
+    uint32_t count;
+    weivel_standard_lock_acquire(queued->queue);
+    count = (uint32_t)queued->record_count;
+    weivel_standard_lock_release(queued->queue);
+    return count;
+}
+
+/** Holds every call of the provider past the first `allowed` until more are allowed. */
+typedef struct gate {
+    weivel_standard_lock *lock;
+    uint32_t entered;
+    uint32_t allowed;
+} gate;
+
+static uint32_t gate_read(gate *held, const uint32_t *field) {
+    uint32_t value;
+    weivel_standard_lock_acquire(held->lock);
+    value = *field;
+    weivel_standard_lock_release(held->lock);
+    return value;
+}
+
+static void gate_allow(gate *held, uint32_t allowed) {
+    weivel_standard_lock_acquire(held->lock);
+    held->allowed = allowed;
+    weivel_standard_lock_release(held->lock);
+}
+
+static int await_entered(gate *held, uint32_t entered) {
+    unsigned long long began = milliseconds_now();
+    while (gate_read(held, &held->entered) < entered && milliseconds_now() - began < WATCH_MILLISECONDS) {
+        sleep_milliseconds(1);
+    }
+    return gate_read(held, &held->entered) >= entered;
+}
+
+static weivel_status gated_scalars(void *context, uint32_t flags, uint64_t big, int64_t delta, double ratio,
+                                   size_t amount, uint32_t *inverted, uint64_t *doubled, int64_t *negated,
+                                   double *half, size_t *grown) {
+    gate *held = context;
+    uint32_t number;
+    weivel_standard_lock_acquire(held->lock);
+    number = ++held->entered;
+    while (number > held->allowed) {
+        weivel_standard_lock_release(held->lock);
+        sleep_milliseconds(1);
+        weivel_standard_lock_acquire(held->lock);
+    }
+    weivel_standard_lock_release(held->lock);
+    return scalars(NULL, flags, big, delta, ratio, amount, inverted, doubled, negated, half, grown);
+}
+
+static probe a_gated_provider(gate *held) {
+    probe provider = a_provider();
+    memset(held, 0, sizeof *held);
+    held->lock = weivel_standard_lock_create();
+    CHECK(held->lock != NULL);
+    provider.context = held;
+    provider.scalars = gated_scalars;
+    return provider;
+}
+
+#define NO_BOUND (1u << 24)
+#define EVERY_CALL_ALLOWED UINT32_MAX
+#define MOST_HELD_CALLS 200000u
+
+/** An exporter that queues every answer an importer does not read, and serves every call it reads. */
+static weivel_standard_wire_engine_bounds unbounded_exporter(void) {
+    weivel_standard_wire_engine_bounds bounds;
+    memset(&bounds, 0, sizeof bounds);
+    bounds.size = (uint32_t)sizeof bounds;
+    bounds.frames_high = NO_BOUND;
+    bounds.frames_bound = NO_BOUND;
+    bounds.nonblocking_per_connection = NO_BOUND;
+    bounds.nonblocking_per_export = NO_BOUND;
+    return bounds;
+}
+
+/**
+ * An importer whose reading pauses whenever more than one of its frames waits to be written, and that makes every call
+ * it is asked to however many wait.
+ */
+static weivel_standard_wire_engine_bounds pausing_importer(void) {
+    weivel_standard_wire_engine_bounds bounds;
+    memset(&bounds, 0, sizeof bounds);
+    bounds.size = (uint32_t)sizeof bounds;
+    bounds.frames_high = 1;
+    bounds.frames_bound = NO_BOUND;
+    bounds.nonblocking_per_connection = NO_BOUND;
+    return bounds;
+}
+
+static int await_condition_of(pump_host *host, uint64_t connection, int (*condition)(pump_host *, uint64_t)) {
+    unsigned long long began = milliseconds_now();
+    while (!condition(host, connection) && milliseconds_now() - began < WATCH_MILLISECONDS) {
+        sleep_milliseconds(1);
+    }
+    return condition(host, connection);
+}
+
+/**
+ * Pauses the importer's reading: one call holds the exporter's reading in the gated provider, more calls fill the
+ * transport until the importer's writer has them and more wait behind, and one answer let through is then read while
+ * they wait.
+ */
+static uint32_t pause_the_importer(pump_host *importer, uint64_t importing, gate *held) {
+    uint32_t calls = 1;
+    uint64_t call = 0;
+    CHECK(start_scalars_call(importer, 0, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_entered(held, 1));
+    while (!frames_wait_for_the_writer(importer, importing) && calls < MOST_HELD_CALLS) {
+        CHECK(start_scalars_call(importer, calls++, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    CHECK(frames_wait_for_the_writer(importer, importing));
+    gate_allow(held, 1);
+    CHECK(await_condition_of(importer, importing, reading_paused));
+    return calls;
+}
+
+#define HELD_RECORDS 5000u
+
+/** Queues records the exporter's host never drains, ahead of everything the connection does. */
+static void hold_records(pump_host *host) {
+    uint8_t record[16];
+    uint32_t at;
+    memset(record, 0, sizeof record);
+    wire_put_u32(record, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG);
+    wire_put_u32(record + 4, (uint32_t)sizeof record);
+    for (at = 0; at < HELD_RECORDS; at++) {
+        engine_queue_record(ENGINE_OF(host->engine), NULL, record, sizeof record);
+    }
+}
+
+static int await_records_queued(pump_host *host, uint32_t least) {
+    unsigned long long began = milliseconds_now();
+    while (records_queued(host) < least && milliseconds_now() - began < WATCH_MILLISECONDS) {
+        sleep_milliseconds(1);
+    }
+    return records_queued(host) >= least;
+}
+
+/**
+ * Neither host drains a record while calls cross: the exporter's host never does, behind thousands of records it holds,
+ * and the importer's only once every answer arrived. The importer's reading pauses while its writer has its calls, and
+ * every answer still reaches the importer's queue: the engine tells each pump's writer to write and the importer's
+ * reading to resume on the connection itself, never through a record waiting behind the held ones or for a drain.
+ */
+static void check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain(void) {
+    pump_host exporter;
+    pump_host importer;
+    gate held;
+    probe provider = a_gated_provider(&held);
+    weivel_standard_wire_engine_bounds exporter_bounds = unbounded_exporter();
+    weivel_standard_wire_engine_bounds importer_bounds = pausing_importer();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    uint32_t calls;
+    CHECK(make_pump_host(&exporter, 0, &exporter_bounds));
+    CHECK(make_pump_host(&importer, 0, &importer_bounds));
+    hold_records(&exporter);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &importing);
+    CHECK(drain_until(&importer, &importer.entry));
+    calls = pause_the_importer(&importer, importing, &held);
+    gate_allow(&held, EVERY_CALL_ALLOWED);
+    CHECK(await_records_queued(&importer, calls));
+    CHECK(records_queued(&exporter) > HELD_RECORDS);
+    drain_records(&importer);
+    CHECK(field_of(&importer, &importer.answered_count) == calls);
+    CHECK(field_of(&importer, &importer.answered_ok) == calls);
+    drain_records(&exporter);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    weivel_standard_lock_destroy(held.lock);
+}
+
+/**
+ * Ending a connection whose reading the engine holds paused, its host draining nothing: the paused reading ends it at
+ * once and closes the transport, so the other side hears the end before this side's ENDED is drained, which follows.
+ */
+static void check_an_end_while_paused_is_heard_at_once(void) {
+    pump_host exporter;
+    pump_host importer;
+    gate held;
+    probe provider = a_gated_provider(&held);
+    weivel_standard_wire_engine_bounds exporter_bounds = unbounded_exporter();
+    weivel_standard_wire_engine_bounds importer_bounds = pausing_importer();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    CHECK(make_pump_host(&exporter, 1, &exporter_bounds));
+    CHECK(make_pump_host(&importer, 0, &importer_bounds));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &importing);
+    CHECK(drain_until(&importer, &importer.entry));
+    CHECK(await_field(&exporter, &exporter.connected));
+    pause_the_importer(&importer, importing, &held);
+    CHECK(importer.pumping->end(importer.pump, importing) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    gate_allow(&held, EVERY_CALL_ALLOWED);
+    CHECK(await_field(&exporter, &exporter.ended));
+    CHECK(field_of(&importer, &importer.ended) == 0);
+    CHECK(drain_until(&importer, &importer.ended));
+    CHECK(field_of(&importer, &importer.ended) == importing);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    weivel_standard_lock_destroy(held.lock);
+}
+
+static void open_gate_later(void *argument) {
+    sleep_milliseconds(100);
+    gate_allow(argument, EVERY_CALL_ALLOWED);
+}
+
+#define GATED_CALLS 8u
+
+/**
+ * Stopping both pumps while calls are in flight: the importer's calls waiting on the stopped connection are answered
+ * REFUSED, and the exporter's stop waits for the call its reading thread is making, whose answer finds the connection
+ * ended.
+ */
+static void check_a_stop_with_calls_in_flight(void) {
+    pump_host exporter;
+    pump_host importer;
+    gate held;
+    probe provider = a_gated_provider(&held);
+    weivel_standard_thread *opener;
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    uint32_t calls;
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &importing);
+    CHECK(drain_until(&importer, &importer.entry));
+    for (calls = 0; calls < GATED_CALLS; calls++) {
+        uint64_t call = 0;
+        CHECK(start_scalars_call(&importer, calls, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    CHECK(await_entered(&held, 1));
+    importer.pumping->stop(importer.pump);
+    drain_records(&importer);
+    CHECK(field_of(&importer, &importer.answered_count) == GATED_CALLS);
+    CHECK(field_of(&importer, &importer.answered_ok) == 0);
+    opener = weivel_standard_thread_start(open_gate_later, &held, 0);
+    CHECK(opener != NULL);
+    exporter.pumping->stop(exporter.pump);
+    CHECK(gate_read(&held, &held.allowed) == EVERY_CALL_ALLOWED);
+    weivel_standard_thread_join(opener);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    weivel_standard_lock_destroy(held.lock);
+}
+
+/** A listen once the pump is stopping is refused, as a connect is, so no listener outlives the stop. */
+static void check_a_stopped_pump_refuses_a_listen(void) {
+    pump_host host;
+    char endpoint[512];
+    CHECK(make_pump_host(&host, 0, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    host.pumping->stop(host.pump);
+    CHECK(host.pumping->listen(host.pump, 1, endpoint, TEST_SECRET, 32, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    free_pump_host(&host);
+}
+
 int main(void) {
     CHECK(endpoints_begin());
     check_the_table_refuses_what_it_cannot_serve();
     check_a_staged_call_crosses_two_pumps();
     check_a_waiting_drain_thread_has_its_call_written_and_answered();
     check_an_ended_connection_is_handed_back_and_unlisted();
+    check_a_connect_whose_peer_drops_at_once_reads_nothing_freed();
+    check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain();
+    check_an_end_while_paused_is_heard_at_once();
+    check_a_stop_with_calls_in_flight();
+    check_a_stopped_pump_refuses_a_listen();
     endpoints_end();
     return check_summary("wire_pump_test");
 }
