@@ -36,6 +36,10 @@ void engine_set_thread_cause(uint64_t cause) {
     thread_cause = cause;
 }
 
+int engine_may_wait(engine *engine) {
+    return engine->waits == NULL || engine->waits(engine->waits_context);
+}
+
 int engine_thread_marked(engine *engine) {
     return thread_marked == engine;
 }
@@ -149,6 +153,8 @@ static engine_outcome engine_create(const weivel_standard_wire_engine_options *o
     made->wake_context = read.wake_context;
     made->submit = read.submit;
     made->submit_context = read.submit_context;
+    made->waits = read.waits;
+    made->waits_context = read.waits_context;
     made->seed = read.seed;
     made->withdrawal_milliseconds = take_or(read.withdrawal_milliseconds, ENGINE_DEFAULT_WITHDRAWAL);
     *handle = (weivel_standard_wire_engine *)(void *)made;
@@ -546,6 +552,20 @@ void engine_resume_if_drained(engine *engine, engine_connection *connection) {
     if (connection != NULL && drained_below_low_water(engine, connection)) {
         engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, NULL, connection->id);
     }
+}
+
+int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id) {
+    engine *engine = ENGINE_OF(handle);
+    engine_connection *connection = engine == NULL ? NULL : engine_find_connection(engine, id);
+    int paused;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(engine->queue);
+    paused = connection->paused != 0;
+    weivel_standard_lock_release(engine->queue);
+    engine_connection_release(connection);
+    return paused;
 }
 
 static engine_outcome engine_records(weivel_standard_wire_engine *handle, weivel_standard_wire_engine_area *area,

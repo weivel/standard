@@ -625,6 +625,8 @@ struct engine {
     void *wake_context;
     weivel_standard_wire_engine_submit submit;
     void *submit_context;
+    weivel_standard_wire_engine_waits waits;
+    void *waits_context;
     uint64_t seed;
     uint32_t withdrawal_milliseconds;
 
@@ -763,6 +765,11 @@ uint32_t engine_state_of(engine_connection *connection);
 /** 1 when a log line about the connection is within its rate. */
 int engine_may_log(engine_connection *connection);
 void engine_run_returned(engine_connection *connection);
+/**
+ * 1 while the engine holds the connection's reading paused, its one record of a pause, so a host reading it waits on this
+ * and no order of PAUSE and RESUME can strand it; 0 for a connection no longer known.
+ */
+int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id);
 /** A cancel a drop queued finished, run or let go; the last one reports CANCELS_RAN. Before its run is counted out. */
 void engine_cancel_finished(engine_connection *connection);
 
@@ -887,6 +894,8 @@ void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lendin
 engine_run *engine_take_run(engine *engine, uint64_t id);
 /** Hands each cancel run made at a drop to the pool or the binding, each linked by `next`. */
 void engine_cancels_submit(engine *engine, engine_run *cancels);
+/** 1 when the calling thread may wait for what a connection's reading brings: the host's `waits`, or 1 without one. */
+int engine_may_wait(engine *engine);
 
 /* wire_engine_cancel.c */
 /**

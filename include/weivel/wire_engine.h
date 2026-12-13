@@ -28,7 +28,8 @@
  * set of tables serve the process.
  *
  * Threads. feed and end of one connection: one thread at a time. take and writable: the connection's writer thread,
- * only after an OUTGOING record. records: the one drain thread. run: a pool thread `submit` handed it to. destroy:
+ * only after an OUTGOING record. records: the one drain thread. run: a pool thread `submit` handed it to, or a FED
+ * run's feeding thread once its feed returned. destroy:
  * nothing else in flight or following. Every other call: any thread. No lock is held while a provider, a release,
  * `wake`, `submit` or `try_write` runs, nor while a thread waits.
  */
@@ -51,15 +52,23 @@
  * (spec 10.10), so no binding below version 6 is served. Version 7 cancels what a dropped connection was serving
  * (spec 9.12): a SERVE may run a cancel its description names, whose answer reaches no one. It reshapes no record, so
  * a version 6 binding, which answers every SERVE, is still served. Version 8 appends the CANCELS_RAN record, handed
- * only to a binding built at version 8 or later, so a version 6 or 7 binding is still served.
+ * only to a binding built at version 8 or later, so a version 6 or 7 binding is still served. Version 9 appends the
+ * FED flag of `submit` and the `waits` option, the flag passed only to a binding built at version 9 or later.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 8u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 9u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
  * ceiling, running it on the next thread that comes free, and answers 0 for it only when it has no memory to note it.
  */
 #define WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE 2u
+
+/**
+ * A bit of `submit`'s `flags`: the run is a non-blocking call `feed` read on the calling thread, into a C definition the
+ * engine serves, which a host may make on that thread once `feed` returned rather than on the pool (spec 10.6), saving
+ * the hand-off. A host that does so keeps the thread off its reading for as long as the call runs, and answers `waits`.
+ */
+#define WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED 4u
 
 /** The bytes of a nonce each opening hands in. */
 #define WEIVEL_STANDARD_WIRE_ENGINE_NONCE_BYTES 32u
@@ -154,6 +163,16 @@ typedef void (*weivel_standard_wire_engine_wake)(void *context);
  */
 typedef int (*weivel_standard_wire_engine_submit)(void *context, uint64_t run, uint32_t flags);
 
+/**
+ * Called on a thread about to wait in the engine for what only a connection's reading can bring: a stand-in call's
+ * answer, or a release's wait for the calls into what the handle's call lent. A host that makes FED runs on its reader
+ * hands that reading to another thread here when the waiting thread is one, so the wait never waits on itself; it
+ * answers 0 only when no thread can be had for it, and the call is then refused without being sent, or the release
+ * does not wait and the engine logs a warning. Asked only when a wait is needed. Never
+ * blocks; NULL answers 1 every time.
+ */
+typedef int (*weivel_standard_wire_engine_waits)(void *context);
+
 /** Writes what the transport takes of `bytes` without blocking and answers how many, 0 when it would block. */
 typedef size_t (*weivel_standard_wire_engine_try_write)(void *context, const uint8_t *bytes, size_t length);
 
@@ -177,6 +196,8 @@ typedef struct weivel_standard_wire_engine_options {
      * for the default, 30000, and UINT32_MAX for none.
      */
     uint32_t withdrawal_milliseconds;
+    weivel_standard_wire_engine_waits waits;
+    void *waits_context;
 } weivel_standard_wire_engine_options;
 
 /** Which side of the handshake a connection is. */

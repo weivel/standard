@@ -6,7 +6,7 @@
  * The standard's blocking driver of the wire engine (`weivel/wire_engine.h`) for a C host program, over the default
  * transport (`weivel/wire_endpoint.h`), so a C program writes no wire code of its own. It runs, per connection, a
  * reader that blocks in a read and feeds the engine and a writer an OUTGOING record wakes; per listen, an accepting
- * thread; one drain thread, one timer thread, one release thread and the pool every call the engine makes runs on.
+ * thread; one drain thread, one timer thread, one release thread and the pool the engine's other calls run on.
  * The host hands it a callback table, each callback's thread named on it: the drain thread calls MIRROR, LISTED,
  * WITHDRAWN, LOG and CONNECTED's; a pool thread SERVE's and RELEASE's; and the release thread LET_GO, PROVIDER_IDLE,
  * CANCELS_RAN and ENDED's. SERVE, RELEASE and LET_GO are the records of a provider the host serves HOST or HOST_NATIVE
@@ -25,6 +25,24 @@
  * drain hands it, bounded per connection by the holdings one side hands across (spec 9.7), so the drain never waits on
  * it; a record the lane has no memory for waits in the drain, the records behind it with it, while the drain still
  * wakes every connection's writer and reader, so a `release` waiting for a stand-in call's answer is never held up.
+ *
+ * Calls made where they are read (spec 10.6). A non-blocking call (not `@blocking`) into a C definition the engine
+ * serves, a provider's or one lent across, is made on the reading thread that read it, once its bytes were fed, and its
+ * answer is written by that thread while the connection is idle; a frame reaches the writer thread only once a write
+ * would wait. Blocking calls, releases, cancels and every SERVE of a HOST or HOST_NATIVE provider keep the pool. So a
+ * C provider's non-blocking operation, which by its contract never blocks, holds its connection's reading for as long
+ * as it runs: it must never wait for another thread, a lock held across a call, I/O or a time, and a long computation
+ * delays every later frame of that connection. It may call a stand-in, a callback into what its caller lent included:
+ * before that call waits, its thread lets go of the connection's reading, which another reading thread of the same
+ * connection takes up, one started when none is idle; those threads are the connection's own, never the pool's, so
+ * they count against no ceiling, and all are joined when the connection closes. An end of the connection under such a
+ * call lets go of the reading the same way, so the other side hears the end at once. Only when no reading thread can
+ * be had (no memory or thread, or the connection closing) is that stand-in call refused unsent, and a release through
+ * a stand-in then returns without waiting for the calls into what its handle's call lent, the engine logging it.
+ *
+ * Writing without waiting. A socket is written with a send that does not wait. A pipe has no such write, so the driver
+ * writes no more than the free room the pipe reports; while the other end has a read pending that the room cannot
+ * fill, Windows reports none, and every frame then goes through the writer thread: correct, only slower.
  *
  * Threads. Every call here may come from any thread but the driver's own, and none may come from a callback but
  * through the engine's table, which a callback may call. A drain-thread or release-thread callback never blocks: it

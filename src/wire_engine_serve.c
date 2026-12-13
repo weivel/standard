@@ -8,7 +8,8 @@
 /**
  * @file
  * Serving: the frames that reach this side's providers and definitions, each call decoded on the feeder in wire order
- * and made on a pool thread (`submit`, then `run`), its answer encoded and sent by combining, and every answer
+ * and made on a pool thread (`submit`, then `run`), or a non-blocking one on the feeding thread once its feed returned
+ * where the binding takes FED runs, its answer encoded and sent by combining, and every answer
  * released at once through its provider unless an id keeps it.
  */
 
@@ -118,9 +119,9 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
     return take_run_of(engine, id, 0);
 }
 
-/** Hands a run to the pool; answers 0 when the pool is at its ceiling, the run then taken back. */
-static int submit_run(engine *engine, engine_run *run) {
-    uint32_t flags = run->blocking;
+/** Hands a run to the pool with `flags` beside its own; answers 0 at the pool's ceiling, the run then taken back. */
+static int submit_run_flagged(engine *engine, engine_run *run, uint32_t flags) {
+    flags |= run->blocking;
     if (run->kind == RUN_RELEASE) {
         flags |= WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE;
     }
@@ -130,6 +131,15 @@ static int submit_run(engine *engine, engine_run *run) {
     }
     engine_take_run(engine, run->id);
     return 0;
+}
+
+static int submit_run(engine *engine, engine_run *run) {
+    return submit_run_flagged(engine, run, 0);
+}
+
+/** A non-blocking call the feeder read, which a binding of version 9 or later may make on the feeding thread. */
+static uint32_t fed_flags(const engine *engine, const engine_run *run) {
+    return engine->version >= 9u && !run->blocking ? WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED : 0u;
 }
 
 /** Releases are never refused: one the pool cannot take now waits for the next run to end. */
@@ -807,7 +817,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     }
     if (is_host_provider(target.provider)) {
         serve_on_host(connection, run, &target);
-    } else if (!submit_run(connection->engine, run)) {
+    } else if (!submit_run_flagged(connection->engine, run, fed_flags(connection->engine, run))) {
         refuse_counted_run(connection, run, &target, POOL_REFUSAL, WEIVEL_STATUS_REFUSED);
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;

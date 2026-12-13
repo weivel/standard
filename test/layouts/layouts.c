@@ -358,6 +358,8 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_engine_options, submit_context);
     FIELD(weivel_standard_wire_engine_options, seed);
     FIELD(weivel_standard_wire_engine_options, withdrawal_milliseconds);
+    FIELD(weivel_standard_wire_engine_options, waits);
+    FIELD(weivel_standard_wire_engine_options, waits_context);
     SIZE(weivel_standard_wire_engine_options);
     FIELD(weivel_standard_wire_engine_opening, size);
     FIELD(weivel_standard_wire_engine_opening, role);

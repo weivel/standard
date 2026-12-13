@@ -994,6 +994,12 @@ static weivel_status keep_listener(void *context, const listener *heard, subscri
     return WEIVEL_STATUS_OK;
 }
 
+/** A release no test waits on, so a fixture that never made `subscription_released` sets nothing. */
+static void release_unnoted(void *context, subscription *answered) {
+    (void)context;
+    (void)answered;
+}
+
 static void note_subscription_released(void *context, subscription *answered) {
     (void)context;
     (void)answered;
@@ -1189,7 +1195,7 @@ static void check_a_queued_cancel_taken_back_by_a_release_counts_no_served_call_
     memset(&provider, 0, sizeof provider);
     provider.size = (uint32_t)sizeof provider;
     provider.subscribe = keep_stoppable;
-    provider.release_subscription = note_subscription_released;
+    provider.release_subscription = release_unnoted;
     kept_stoppable = NULL;
     CHECK(pair_make(&made, NULL));
     importer = (engine *)(void *)made.importer.engine;

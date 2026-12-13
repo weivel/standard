@@ -1484,7 +1484,7 @@ static int check_cancel(checking *state, const weivel_standard_description *desc
                         const field_path *item) {
     const weivel_standard_described_cancel *cancel = &description->cancels[at];
     field_path copies = {item, "copies", 0};
-    size_t leaves;
+    size_t leaves = 0;
     size_t copy;
     if (!names_a_cancel(state, cancel, item) || !cancels_by_an_operation(state, description, cancel, item, &leaves) ||
         !cancels_an_operation(state, description, cancel, item) || !cancels_once(state, description, at, item)) {

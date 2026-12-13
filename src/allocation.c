@@ -4,9 +4,38 @@
 
 #ifdef WEIVEL_STANDARD_TESTING
 
-static uint64_t countdown;
-static int failed;
-static int64_t live_blocks;
+#include "lock.h"
+
+#if defined(_MSC_VER)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+static volatile LONG64 live_blocks;
+
+static void count_blocks(LONG64 change) {
+    InterlockedExchangeAdd64(&live_blocks, change);
+}
+
+static int64_t blocks_counted(void) {
+    return InterlockedCompareExchange64(&live_blocks, 0, 0);
+}
+#else
+#include <stdatomic.h>
+
+static atomic_llong live_blocks;
+
+static void count_blocks(long long change) {
+    atomic_fetch_add(&live_blocks, change);
+}
+
+static int64_t blocks_counted(void) {
+    return (int64_t)atomic_load(&live_blocks);
+}
+#endif
+
+/** @implNote Per thread, so an armed failure lands on the arming thread's allocation whatever other threads allocate. */
+static WEIVEL_STANDARD_THREAD_LOCAL uint64_t countdown;
+static WEIVEL_STANDARD_THREAD_LOCAL int failed;
 
 static int fails_now(void) {
     if (countdown == 0) {
@@ -22,7 +51,7 @@ static int fails_now(void) {
 
 static void *counted(void *block) {
     if (block != NULL) {
-        live_blocks++;
+        count_blocks(1);
     }
     return block;
 }
@@ -46,7 +75,7 @@ void *weivel_standard_memory_reallocate(void *block, size_t bytes) {
 
 void weivel_standard_memory_release(void *block) {
     if (block != NULL) {
-        live_blocks--;
+        count_blocks(-1);
     }
     free(block);
 }
@@ -61,7 +90,7 @@ int weivel_standard_memory_failed(void) {
 }
 
 int64_t weivel_standard_memory_live_blocks(void) {
-    return live_blocks;
+    return blocks_counted();
 }
 
 #else

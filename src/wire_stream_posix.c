@@ -604,6 +604,38 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *strea
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
+weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_stream *stream, void *bytes, size_t capacity,
+                                                                      size_t *received) {
+    *received = 0;
+    for (;;) {
+        ssize_t got;
+        wait_readable(stream->socket, WIRE_STREAM_FOREVER);
+        got = recv(stream->socket, bytes, capacity, 0);
+        if (got > 0) {
+            *received = (size_t)got;
+            return WEIVEL_STANDARD_WIRE_DONE;
+        }
+        if (got < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+            continue;
+        }
+        return got < 0 && errno != ECONNRESET && errno != ENOTCONN ? WEIVEL_STANDARD_WIRE_BROKEN
+                                                                   : WEIVEL_STANDARD_WIRE_END_OF_STREAM;
+    }
+}
+
+size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
+#if defined(MSG_NOSIGNAL)
+    int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
+#else
+    int flags = MSG_DONTWAIT;
+#endif
+    ssize_t put;
+    do {
+        put = send(stream->socket, bytes, length, flags);
+    } while (put < 0 && errno == EINTR);
+    return put > 0 ? (size_t)put : 0;
+}
+
 void weivel_standard_wire_stream_interrupt(wire_stream *stream) {
     shutdown(stream->socket, SHUT_RDWR);
 }

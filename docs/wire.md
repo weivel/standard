@@ -190,7 +190,10 @@ and acts on the records it drains; the engine calls out only through `wake`, `su
 connection's non-blocking `try_write`. `submit` is told which runs are releases
 (`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE`): a release is never refused (spec 9.3), so a pool takes one past its
 ceiling and runs it on the next thread that comes free. A release a pool answers 0 for anyway waits in the engine until
-another run ends or the host calls `advance`. It is reached
+another run ends or the host calls `advance`. A binding of engine version 9 or later is also told which runs are
+non-blocking calls `feed` read on the calling thread (`WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED`), which it may make on
+that thread once the feed returned, and is asked through `waits` before a thread waits for what only a connection's
+reading brings, so a thread making such a run hands its reading on first. It is reached
 through the one table `weivel_standard_wire_engine_api` answers, so a process holds one engine, one libffi and one set
 of tables however many languages load the standard. The staged form a binding hands it values in is
 `include/weivel/wire_staged.h`, frozen apart from the wire. libffi is a pinned
@@ -285,9 +288,20 @@ the pool every call the engine makes runs on, each pool thread with a 1 MiB stac
 reports, never past the frame limit, which no record can pass: a SERVE's or an ANSWERED record's staged part is written
 into a buffer reserved under that limit, and a MIRROR record is shorter than the list frame it came from. While there
 is no memory for the room, the record stays at the head of the queue and the drain tries again each tick, so nothing
-behind it is skipped. The default transport has no write that cannot block,
-so the driver's `try_write` takes nothing and every frame reaches the writer thread through an OUTGOING record: right,
-at the cost of a thread wake per write that a non-blocking write would save. A connection's reader, once reading ends
+behind it is skipped. The driver's `try_write` writes what the transport takes without waiting (a socket's
+non-blocking send, or no more than a pipe's free room), so a frame is written by the thread that made it while the
+connection is idle and reaches the writer thread through an OUTGOING record only once a write would wait. A reader
+reads what has arrived and feeds it whole, so frames that arrived together cost one read. A
+non-blocking call into a C definition the engine serves is made by the thread that read it, once its feed returned,
+and its answer written by that thread, so a round trip costs the transport's wakes and the engine's own work; blocking
+calls, releases, cancels and every HOST or HOST_NATIVE SERVE keep the pool. Before such a call waits for what only its
+connection's reading brings (a stand-in call's answer, a release's lent calls), or when the connection is interrupted
+under it, the thread lets go of its reading, which another reading thread of the same connection takes up (one
+started when none is idle, never a pool thread, all joined when the connection closes), and hands the calls its feed
+read after that one to the pool, so none waits behind it. Only with no reading thread to be had (no memory or thread,
+or the connection closing) is the stand-in call refused unsent, and a release then returns without that wait, logged.
+Whether a connection's reading is paused is read from the engine after every RESUME, and each `try_write` counts as a
+run in flight, so ENDED never comes while one is still running. The thread holding a connection's reading, once reading ends
 (the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
 transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the
 end at once while this side's engine still waits out the calls in flight before ENDED, nothing uses the transport
