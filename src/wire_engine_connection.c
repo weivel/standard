@@ -653,6 +653,7 @@ static void finish_end(engine_connection *connection) {
 
 engine_outcome engine_end_connection(engine *engine, engine_connection *connection, uint32_t why,
                                      const char *detail) {
+    engine_run *cancels;
     int finishes;
     weivel_standard_lock_acquire(connection->lock);
     if (connection->state == STATE_ENDED) {
@@ -665,12 +666,14 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
     if (!connection->writing) {
         engine_free_outgoing(connection);
     }
+    cancels = engine_cancels_take_locked(connection);
     finishes = connection->runs_in_flight == 0;
     connection->end_finished = finishes;
     weivel_standard_lock_release(connection->lock);
     engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, NULL, connection->id);
     engine_fail_waiting(connection);
     weivel_standard_lock_wake_waiters(connection->lock);
+    engine_cancels_submit(engine, cancels);
     if (finishes) {
         finish_end(connection);
     }

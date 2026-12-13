@@ -77,6 +77,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_engine.c
     src/wire_engine_api.c
     src/wire_engine_calls.c
+    src/wire_engine_cancel.c
     src/wire_engine_connection.c
     src/wire_engine_copy.c
     src/wire_engine_export.c

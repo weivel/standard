@@ -163,7 +163,10 @@ does not cross, a ONE_WAY of an operation that is no release crossing, a CALL of
 past what it holds. The export reads CALL, ONE_WAY, DEFINITION_CALL, DEFINITION_ONE_WAY, RELEASE, WITHDRAWN and the ANSWERs
 to its stand-ins' calls; the import reads LIST, LIST_UPDATE, ANSWER, DEFINITION_CALL, DEFINITION_ONE_WAY and RELEASE,
 and ignores a second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
-then waits out the calls in flight into what it handed across, then releases everything it held for the other: every
+then runs once, on the same provider, the cancel its description names for each call it serves on that connection
+(`cancels`, [descriptions.md](descriptions.md#what-a-dropped-connection-cancels)), with inputs copied from the running
+call's, queued like any non-blocking served call, its status ignored and what it answered released, then waits out the
+calls in flight into what it handed across, cancelled or not, then releases everything it held for the other: every
 handle, every held answer through its provider's release, and every definition entry. A stand-in for the other side
 stays valid memory and answers REFUSED at once from then on.
 
@@ -227,8 +230,9 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 6: version 5 put the capability a call is for into the SERVE record, and version 6 the connection
-and the capability a release is for into the RELEASE record; while the engine is pre-release a reshaped record serves only the version it
+surface is version 7: version 5 put the capability a call is for into the SERVE record, version 6 the connection
+and the capability a release is for into the RELEASE record, and version 7 runs the cancels of a dropped connection as
+SERVE records whose answer reaches no one; while the engine is pre-release a reshaped record serves only the version it
 lands in, so no binding below version 6 is served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
