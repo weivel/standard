@@ -204,6 +204,16 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
     weivel_standard_wire_driver *driver, uint64_t connection);
 
 /**
+ * The connections the driver accepted for `export_id` and has not heard end, one whose handshake or CONNECTED record is
+ * still to come included, so a host ending a run ends and waits on every one rather than only those `connected` told it
+ * of. The first `capacity` ids go into `connections` and `*count` is how many there are.
+ *
+ * @return DONE; MALFORMED for a NULL driver or count, or NULL connections with a capacity.
+ */
+WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_accepted(
+    weivel_standard_wire_driver *driver, uint64_t export_id, uint64_t *connections, size_t capacity, size_t *count);
+
+/**
  * Stops listening, ends every connection, waits for every thread and destroys the engine. Every provider must have
  * been withdrawn and every mirror forgotten first; no call may be in flight, and no `serve` may still be running or
  * unanswered. The releases the ending of the connections causes still reach the host, in order, before it returns.

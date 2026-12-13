@@ -504,12 +504,8 @@ struct engine_connection {
     /** Runs and releases into what this side handed across, which an end waits out. */
     uint32_t runs_in_flight;
     uint32_t end_finished;
-    /**
-     * Guarded by its lock: the cancels a drop queued that have not finished, the feeds reading it, which may queue one
-     * more, and 1 once CANCELS_RAN was queued.
-     */
+    /** Guarded by its lock: the cancels its drop queued that have not finished, and 1 once CANCELS_RAN was queued. */
     uint32_t cancels_running;
-    uint32_t feeding;
     uint32_t cancels_reported;
     /** Guarded by the registry lock: 1 once the connection logged before its peer proved the secret. */
     uint32_t logged_unproven;
@@ -612,6 +608,8 @@ typedef struct engine_loop_wait {
 
 /** Where the engine calls `engine_pause_at`: a SERVE's run stored, its record not yet queued. */
 #define ENGINE_PAUSE_SERVE_STORED 1
+/** A CALL read, its target found and its inputs decoded, not yet counted in. */
+#define ENGINE_PAUSE_CALL_TARGETED 2
 
 /**
  * NULL unless a test sets it: called at each pause point, so a test can act inside a window no frame or record

@@ -44,7 +44,7 @@ typedef struct pair_side {
     int stopping;
     int pump_started;
     /** What the drain saw, guarded by `lock`. */
-    uint32_t record_counts[16];
+    uint32_t record_counts[32];
     /** Every entry the MIRROR records named, the reference stand_in takes, with its capability and its mirror. */
     uint64_t mirrors[PAIR_MOST_MIRRORS];
     char mirror_capabilities[PAIR_MOST_MIRRORS][64];

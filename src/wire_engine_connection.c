@@ -518,12 +518,11 @@ static engine_outcome backpressure(engine_connection *connection) {
 #define CANCELS_RAN_VERSION 8u
 
 /**
- * 1, once per end, when the drop's cancels all finished and no feed reading the connection can queue another, or when
- * `ending`, as ENDED is queued, whatever a feed still reads. The caller holds the lock.
+ * 1, once per end, when the drop's cancels all finished; a call read after the end is refused, never served, so no
+ * cancel follows. The caller holds the lock.
  */
-static int takes_cancels_ran_locked(engine_connection *connection, int ending) {
-    int reports = connection->state == STATE_ENDED && !connection->cancels_reported &&
-                  (ending || (connection->cancels_running == 0 && connection->feeding == 0));
+static int takes_cancels_ran_locked(engine_connection *connection) {
+    int reports = connection->state == STATE_ENDED && !connection->cancels_reported && connection->cancels_running == 0;
     connection->cancels_reported |= (uint32_t)reports;
     return reports;
 }
@@ -534,10 +533,10 @@ static void record_cancels_ran(engine_connection *connection) {
     }
 }
 
-static void report_cancels_ran_if_settled(engine_connection *connection, int ending) {
+static void report_cancels_ran_if_settled(engine_connection *connection) {
     int reports;
     weivel_standard_lock_acquire(connection->lock);
-    reports = takes_cancels_ran_locked(connection, ending);
+    reports = takes_cancels_ran_locked(connection);
     weivel_standard_lock_release(connection->lock);
     if (reports) {
         record_cancels_ran(connection);
@@ -548,13 +547,7 @@ void engine_cancel_finished(engine_connection *connection) {
     weivel_standard_lock_acquire(connection->lock);
     connection->cancels_running--;
     weivel_standard_lock_release(connection->lock);
-    report_cancels_ran_if_settled(connection, 0);
-}
-
-static void count_feeding(engine_connection *connection, int change) {
-    weivel_standard_lock_acquire(connection->lock);
-    connection->feeding = (uint32_t)((int)connection->feeding + change);
-    weivel_standard_lock_release(connection->lock);
+    report_cancels_ran_if_settled(connection);
 }
 
 static uint32_t why_of_feed(engine_connection *connection, engine_outcome outcome) {
@@ -582,7 +575,6 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
     if (connection == NULL) {
         return engine_no_connection(engine, id);
     }
-    count_feeding(connection, 1);
     while (length > 0 && outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         size_t taken;
         if (engine_state_of(connection) == STATE_ENDED) {
@@ -618,8 +610,6 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
                               "the other side sent bytes this wire refuses");
         outcome = WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    count_feeding(connection, -1);
-    report_cancels_ran_if_settled(connection, 0);
     engine_connection_release(connection);
     if (pending != NULL) {
         *pending = engine_pending(engine);
@@ -689,7 +679,6 @@ static void retire_if_done(engine_connection *connection) {
 /** Releases what the connection held for the other side and closes it, once nothing runs into it any more. */
 static void finish_end(engine_connection *connection) {
     engine *engine = connection->engine;
-    report_cancels_ran_if_settled(connection, 1);
     engine_listings_end(connection);
     engine_mirrors_end(connection);
     engine_finish_runs_of(connection);
@@ -721,7 +710,7 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
     engine_fail_waiting(connection);
     weivel_standard_lock_wake_waiters(connection->lock);
     engine_cancels_submit(engine, cancels);
-    report_cancels_ran_if_settled(connection, 0);
+    report_cancels_ran_if_settled(connection);
     if (finishes) {
         finish_end(connection);
     }

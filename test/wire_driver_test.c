@@ -2500,6 +2500,72 @@ static void check_a_drop_reports_a_cancel_that_left_the_call_running(int finds_n
     free_cancellable_pair(&made, &provider);
 }
 
+
+/**
+ * CANCELS_RAN waits for nothing on the release lane: with a release of the connection's holding blocked in the host,
+ * the drop's report comes at once, while the connection's ENDED waits for that release.
+ */
+static void check_a_blocked_release_holds_ended_but_not_cancels_ran(void) {
+    served_pair made;
+    probe_cursor *cursor = NULL;
+    uint64_t connection = 0;
+    int reported = 0;
+    if (make_served_pair(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, 0, 1)) {
+        CHECK(made.mirror->open(made.mirror->context, "walk", &cursor, NULL) == WEIVEL_STATUS_OK && cursor != NULL);
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        connection = read_seen(&made.exporter, &made.exporter.accepted);
+        gate_releases(&made.exporter, made.exporter.provider, connection);
+        if (cursor != NULL) {
+            made.mirror->release_cursor(made.mirror->context, cursor);
+            CHECK(wait_for(&made.exporter.release_entered));
+        }
+        weivel_standard_wire_driver_end(made.exporter.driver, connection);
+        reported = int_within(&made.exporter, &made.exporter.cancels_ran, 1, 2000u);
+        CHECK(reported);
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        flag_set(&made.exporter.release_gate);
+        CHECK(await_ended(&made.exporter, 1));
+        check_reported_once_before_ended(&made.exporter, connection, 0);
+    }
+    flag_set(&made.exporter.release_gate);
+    free_served_pair(&made);
+}
+
+/**
+ * `accepted` lists the connection an export accepted until the driver hears it end, and none for an import's export 0;
+ * it counts past its capacity and refuses NULL ids with one.
+ */
+static void check_accepted_lists_an_exports_connections(void) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    uint64_t ids[4] = {0};
+    size_t count = 9;
+    uint64_t connection;
+    uint64_t export_id;
+    if (make_cancellable_pair(&made, &provider, 0)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        connection = read_seen(&made.exporter, &made.exporter.accepted);
+        export_id = read_seen(&made.exporter, &made.exporter.accepted_export);
+        CHECK(weivel_standard_wire_driver_accepted(made.exporter.driver, export_id, ids, 4, &count) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(count == 1 && ids[0] == connection);
+        CHECK(weivel_standard_wire_driver_accepted(made.exporter.driver, export_id, NULL, 0, &count) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(count == 1);
+        CHECK(weivel_standard_wire_driver_accepted(made.exporter.driver, export_id, NULL, 1, &count) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
+        CHECK(weivel_standard_wire_driver_accepted(made.importer.driver, 0, ids, 4, &count) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(count == 0);
+        weivel_standard_wire_driver_end(made.exporter.driver, connection);
+        CHECK(await_ended(&made.exporter, 1));
+        CHECK(weivel_standard_wire_driver_accepted(made.exporter.driver, export_id, ids, 4, &count) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(count == 0);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
 /** A C `receipt_cancellable`: `wait` holds until `cancel` lets it go, and `cancel` answers a receipt. */
 typedef struct receipt_provider {
     receipt_cancellable definition;
@@ -2680,6 +2746,8 @@ int main(void) {
     check_a_cancel_finding_nothing_leaves_the_drop_waiting();
     check_a_drop_reports_its_cancel_ran();
     check_a_drop_with_no_cancel_reports_at_once();
+    check_a_blocked_release_holds_ended_but_not_cancels_ran();
+    check_accepted_lists_an_exports_connections();
     check_a_drop_reports_a_cancel_that_left_the_call_running(1, 0);
     check_a_drop_reports_a_cancel_that_left_the_call_running(0, 1);
     check_a_null_in_the_running_call_reaches_the_cancel_as_null();

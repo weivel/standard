@@ -1522,6 +1522,72 @@ static void check_a_serve_staged_while_its_lending_handle_is_released_is_refused
     free_subscriptions(&made, &binding);
 }
 
+/* A call read as its connection ends (rev 59). */
+
+static pair_side *the_ending_side;
+
+static void end_in_the_window(engine *engine, int point) {
+    pair_side *side = the_ending_side;
+    if (point != ENGINE_PAUSE_CALL_TARGETED || side == NULL || engine != ENGINE_OF(side->engine)) {
+        return;
+    }
+    the_ending_side = NULL;
+    side->api->end(side->engine, side->connection, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+}
+
+typedef struct late_call {
+    const probe *mirror;
+    weivel_status status;
+} late_call;
+
+static void make_late_call(void *argument) {
+    late_call *call = argument;
+    uint32_t inverted = 0;
+    uint64_t doubled = 0;
+    int64_t negated = 0;
+    double half = 0;
+    size_t grown = 0;
+    call->status = call->mirror->scalars(call->mirror->context, 0x0F, 21, -5, 3.5, 9, &inverted, &doubled, &negated,
+                                         &half, &grown);
+}
+
+/**
+ * A call whose target was found before its connection ended, but counted in after, is refused rather than served, so
+ * nothing is served and no cancel is queued after the drop reported CANCELS_RAN.
+ */
+static void check_a_call_read_as_its_connection_ends_is_never_served(void) {
+    pair made;
+    host_binding binding;
+    const probe *mirror;
+    late_call call;
+    started_thread thread;
+    memset(&binding, 0, sizeof binding);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    mirror = mirror_of(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        the_ending_side = &made.exporter;
+        engine_pause_at = end_in_the_window;
+        call.mirror = mirror;
+        call.status = WEIVEL_STATUS_OK;
+        CHECK(thread_start(&thread, make_late_call, &call));
+        CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
+        pair_cut(&made);
+        thread_join(&thread);
+        engine_pause_at = NULL;
+        the_ending_side = NULL;
+        CHECK(call.status != WEIVEL_STATUS_OK);
+        sleep_milliseconds(50);
+        CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
+        CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN) == 1);
+    }
+    pair_free(&made);
+}
+
 /* An adopted handle's crossing. */
 
 typedef struct early_release {
@@ -1799,6 +1865,7 @@ int main(void) {
     RUN(check_two_marked_threads_each_refuse_what_is_nested_in_their_wait);
     RUN(check_an_answer_before_its_serve_is_queued_is_malformed);
     RUN(check_a_serve_staged_while_its_lending_handle_is_released_is_refused);
+    RUN(check_a_call_read_as_its_connection_ends_is_never_served);
     RUN(check_a_crossing_is_counted_before_its_answer_leaves);
     RUN(check_a_release_on_a_marked_thread_refuses_rather_than_waits);
     RUN(check_a_definition_another_call_still_holds_is_served_after_one_release);

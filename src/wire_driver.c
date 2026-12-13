@@ -1863,6 +1863,28 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(weivel_stand
     return driver->api->end(driver->engine, id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
 }
 
+weivel_standard_wire_engine_outcome weivel_standard_wire_driver_accepted(weivel_standard_wire_driver *driver,
+                                                                         uint64_t export_id, uint64_t *connections,
+                                                                         size_t capacity, size_t *count) {
+    driver_connection *connection;
+    size_t found = 0;
+    if (driver == NULL || count == NULL || (connections == NULL && capacity > 0)) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    weivel_standard_lock_acquire(driver->lock);
+    for (connection = driver->connections; connection != NULL; connection = connection->next) {
+        if (export_id != 0 && connection->export_id == export_id) {
+            if (found < capacity) {
+                connections[found] = connection->id;
+            }
+            found++;
+        }
+    }
+    weivel_standard_lock_release(driver->lock);
+    *count = found;
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
 /* Stopping. */
 
 static void stop_listeners(weivel_standard_wire_driver *driver) {

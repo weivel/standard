@@ -296,7 +296,9 @@ reaches, a withdrawal's among them, or a host calling the engine's `end` directl
 connection, and `take` answers ENDED from then on: a binding whose `take` answers ENDED ends its transport at once, as
 the driver's writer does by interrupting it, which wakes the reader into the close above. The driver tells the host each connection that
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
-export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
+export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline;
+`weivel_standard_wire_driver_accepted` lists every connection the driver accepted for an export and has not heard end,
+one whose CONNECTED record the drain has not handed on yet included, so a run's end ends every one. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
 is logged and the mirror reported REFUSED, never skipped. A host serving its own providers HOST or HOST_NATIVE, as a
 Rust host does, gives the driver `serve`, `release` and `let_go`. Each SERVE reaches `serve`, with the index of the
