@@ -83,6 +83,7 @@ on before its first closure.
 ## The stand-ins are made the same way
 
 The wire engine's stand-ins (`src/wire_engine_stand_in.c`) lay out their definitions through the same code
-(`src/closures.c`), and the engine calls the definitions it serves through the same call as invoke (`src/calls.c`): the engine prepares each operation's libffi signature once per description and every stand-in of
-that description borrows them, while `weivel_standard_closures_make` prepares its own for each definition it makes. A
-stand-in's callback is the engine's, carrying the call across or refusing it once the stand-in was let go.
+(`src/closures.c`), and the engine calls the definitions it serves through the same call as invoke (`src/calls.c`): the
+engine prepares each operation's libffi signature once per description and every stand-in of that description borrows
+them, while `weivel_standard_closures_make` prepares its own for each definition it makes. A stand-in's callback is the
+engine's, carrying the call across or refusing it once the stand-in was let go.
