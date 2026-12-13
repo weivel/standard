@@ -164,8 +164,11 @@ to its stand-ins' calls; the import reads LIST, LIST_UPDATE, ANSWER, DEFINITION_
 and ignores a second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
 then runs once, on the same provider, the cancel its description names for each call it serves on that connection
 (`cancels`, [descriptions.md](descriptions.md#what-a-dropped-connection-cancels)), with inputs copied from the running
-call's, queued like any non-blocking served call, its status ignored and what it answered released, then waits out the
-calls in flight into what it handed across, cancelled or not, then releases everything it held for the other: every
+call's, queued like any non-blocking served call, its status ignored and what it answered released; once every cancel
+it queued has finished, whatever it answered, a cancel refused for want of a thread or by the host included, and at
+once when it queued none, it reports CANCELS_RAN for the connection, once and before its ENDED, so a host ending a run
+waits for that record and never for a time; then it waits out the calls in flight into what it handed across,
+cancelled or not, then releases everything it held for the other: every
 handle, every held answer through its provider's release, and every definition entry. A stand-in for the other side
 stays valid memory and answers REFUSED at once from then on.
 
@@ -229,9 +232,10 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 7: version 5 put the capability a call is for into the SERVE record, version 6 the connection
-and the capability a release is for into the RELEASE record, and version 7 runs the cancels of a dropped connection as
-SERVE records whose answer reaches no one; while the engine is pre-release a reshaped record serves only the version it
+surface is version 8: version 5 put the capability a call is for into the SERVE record, version 6 the connection
+and the capability a release is for into the RELEASE record, version 7 runs the cancels of a dropped connection as
+SERVE records whose answer reaches no one, and version 8 appends CANCELS_RAN, handed only to a binding built at version
+8 or later; while the engine is pre-release a reshaped record serves only the version it
 lands in, so no binding below version 6 is served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
@@ -292,7 +296,9 @@ reaches, a withdrawal's among them, or a host calling the engine's `end` directl
 connection, and `take` answers ENDED from then on: a binding whose `take` answers ENDED ends its transport at once, as
 the driver's writer does by interrupting it, which wakes the reader into the close above. The driver tells the host each connection that
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
-export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline. The
+export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline;
+`weivel_standard_wire_driver_accepted` lists every connection the driver accepted for an export and has not heard end,
+one whose CONNECTED record the drain has not handed on yet included, so a run's end ends every one. The
 driver hands a MIRROR record's names over whole, whatever their length; a record it cannot read whole or make room for
 is logged and the mirror reported REFUSED, never skipped. A host serving its own providers HOST or HOST_NATIVE, as a
 Rust host does, gives the driver `serve`, `release` and `let_go`. Each SERVE reaches `serve`, with the index of the
@@ -303,7 +309,7 @@ references they carry are the host's to release; its native arguments are the en
 the engine waits for even past the connection's end before it reports ENDED. A SERVE the host has no `serve` for, or no
 thread or memory for, is answered REFUSED with the engine's own refusal naming why, and the references its inputs
 carried are undone; a record past the frame limit, which no record can be, is taken out of the queue, a SERVE answered
-REFUSED. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED as the engine queued them, each kept in a
+REFUSED. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE, CANCELS_RAN and ENDED as the engine queued them, each kept in a
 slot made with the driver, or past the slots in memory of its own, until the host's callback for it returned, so a
 release once drained is never dropped for want of memory. It never blocks: it hands each RELEASE to `release` on a
 pool thread at once, since a provider's release may block (spec 9.5), and runs each other record itself once every
@@ -311,7 +317,8 @@ record queued before it that it waits for returned; a record never waits for one
 waits for every earlier release of that value and every earlier release by a provider of that token, since two
 providers may release one value and an adopted definition is served as a provider whose token is its own, and is tied
 to the provider and connection of each, however many; a PROVIDER_IDLE waits for its provider's earlier releases and the
-earlier LET_GOs tied to it, and an ENDED for its connection's earlier releases and the earlier LET_GOs tied to it. So a
+earlier LET_GOs tied to it, an ENDED for its connection's earlier releases and the earlier LET_GOs tied to it, and a
+CANCELS_RAN, which reaches `cancels_ran`, for nothing, so a host hears it before its connection's ENDED. So a
 drop never comes before or during a release that may use its object, and a plugin is deactivated, or a connection
 reported ended, only after its releases; the records of other providers and connections keep flowing past a release
 that blocks, one provider's releases run alongside each other, and no stream of later releases of a value, provider or

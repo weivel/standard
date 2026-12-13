@@ -120,6 +120,7 @@ static const weivel_standard_described_cancel *cancel_of(const weivel_standard_d
 static void count_cancel_in(engine_connection *connection, engine_run *cancel) {
     engine_entry *entry;
     connection->runs_in_flight++;
+    connection->cancels_running++;
     if (cancel->provider != NULL) {
         engine_provider_count(connection->engine, cancel->provider, 1);
     }

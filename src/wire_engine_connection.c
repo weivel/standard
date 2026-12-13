@@ -514,6 +514,42 @@ static engine_outcome backpressure(engine_connection *connection) {
     return high ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
+/** The version that brought CANCELS_RAN, which a binding built before it is never handed. */
+#define CANCELS_RAN_VERSION 8u
+
+/**
+ * 1, once per end, when the drop's cancels all finished; a call read after the end is refused, never served, so no
+ * cancel follows. The caller holds the lock.
+ */
+static int takes_cancels_ran_locked(engine_connection *connection) {
+    int reports = connection->state == STATE_ENDED && !connection->cancels_reported && connection->cancels_running == 0;
+    connection->cancels_reported |= (uint32_t)reports;
+    return reports;
+}
+
+static void record_cancels_ran(engine_connection *connection) {
+    if (connection->engine->version >= CANCELS_RAN_VERSION) {
+        engine_record_u64(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN, NULL, connection->id);
+    }
+}
+
+static void report_cancels_ran_if_settled(engine_connection *connection) {
+    int reports;
+    weivel_standard_lock_acquire(connection->lock);
+    reports = takes_cancels_ran_locked(connection);
+    weivel_standard_lock_release(connection->lock);
+    if (reports) {
+        record_cancels_ran(connection);
+    }
+}
+
+void engine_cancel_finished(engine_connection *connection) {
+    weivel_standard_lock_acquire(connection->lock);
+    connection->cancels_running--;
+    weivel_standard_lock_release(connection->lock);
+    report_cancels_ran_if_settled(connection);
+}
+
 static uint32_t why_of_feed(engine_connection *connection, engine_outcome outcome) {
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY) {
         return WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY;
@@ -674,6 +710,7 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
     engine_fail_waiting(connection);
     weivel_standard_lock_wake_waiters(connection->lock);
     engine_cancels_submit(engine, cancels);
+    report_cancels_ran_if_settled(connection);
     if (finishes) {
         finish_end(connection);
     }

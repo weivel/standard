@@ -430,6 +430,7 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_driver_callbacks, serve);
     FIELD(weivel_standard_wire_driver_callbacks, release);
     FIELD(weivel_standard_wire_driver_callbacks, let_go);
+    FIELD(weivel_standard_wire_driver_callbacks, cancels_ran);
     SIZE(weivel_standard_wire_driver_callbacks);
     FIELD(weivel_standard_wire_driver_capability, entry);
     FIELD(weivel_standard_wire_driver_capability, capability);

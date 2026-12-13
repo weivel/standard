@@ -8,18 +8,19 @@
  * reader that blocks in a read and feeds the engine and a writer an OUTGOING record wakes; per listen, an accepting
  * thread; one drain thread, one timer thread, one release thread and the pool every call the engine makes runs on.
  * The host hands it a callback table, each callback's thread named on it: the drain thread calls MIRROR, LISTED,
- * WITHDRAWN, LOG and CONNECTED's; a pool thread SERVE's and RELEASE's; and the release thread LET_GO, PROVIDER_IDLE
- * and ENDED's. SERVE, RELEASE and LET_GO are the records of a provider the host serves HOST or HOST_NATIVE
+ * WITHDRAWN, LOG and CONNECTED's; a pool thread SERVE's and RELEASE's; and the release thread LET_GO, PROVIDER_IDLE,
+ * CANCELS_RAN and ENDED's. SERVE, RELEASE and LET_GO are the records of a provider the host serves HOST or HOST_NATIVE
  * (`weivel_standard_wire_engine_serving`); a C provider served by the engine never reaches the host.
  *
- * Order. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE and ENDED as the engine queued them and never
- * blocks: it hands each RELEASE to the pool at once, and holds a record back while a record queued before it that it
- * waits for has not returned, never one queued after it. A LET_GO of a token waits for every earlier release of that
- * value and every earlier release by a provider of that token (an adopted definition is served as a provider whose
- * token is its own); a PROVIDER_IDLE for its provider's earlier releases and the earlier LET_GOs waiting for one of
- * them; an ENDED for its connection's earlier releases and the earlier LET_GOs waiting for one of them. So a drop never
- * comes before or during a release that may use its object, and a plugin is deactivated, or a connection reported
- * ended, only after its releases; the records of other providers and connections keep flowing, a provider's releases
+ * Order. The release thread takes RELEASE, LET_GO, PROVIDER_IDLE, CANCELS_RAN and ENDED as the engine queued them and
+ * never blocks: it hands each RELEASE to the pool at once, and holds a record back while a record queued before it
+ * that it waits for has not returned, never one queued after it. A LET_GO of a token waits for every earlier release
+ * of that value and every earlier release by a provider of that token (an adopted definition is served as a provider
+ * whose token is its own); a PROVIDER_IDLE for its provider's earlier releases and the earlier LET_GOs waiting for one
+ * of them; an ENDED for its connection's earlier releases and the earlier LET_GOs waiting for one of them; a
+ * CANCELS_RAN for nothing, so it comes before its connection's ENDED. So a drop never comes before or during a release
+ * that may use its object, and a plugin is deactivated, or a connection reported ended, only after its releases; the
+ * records of other providers and connections keep flowing, a provider's releases
  * run alongside each other, and no stream of later releases holds a record back. The lane holds every record the
  * drain hands it, bounded per connection by the holdings one side hands across (spec 9.7), so the drain never waits on
  * it; a record the lane has no memory for waits in the drain, the records behind it with it, while the drain still
@@ -127,6 +128,14 @@ typedef struct weivel_standard_wire_driver_callbacks {
      * with the handle; the same holds for `provider_idle` and `ended`.
      */
     void (*let_go)(void *context, uint64_t token, uint64_t reference, uint64_t generation);
+    /**
+     * On the release thread, without blocking: every cancel the drop of `connection` queued (spec 9.12) has finished,
+     * whatever it answered, one refused for want of a thread or answered REFUSED by `serve` included. Called once per
+     * connection end, at once for a drop that queued none, after the last of those cancels and before that
+     * connection's `ended`; a call a cancel did not stop may still be running. A host ending a run waits for this on
+     * each connection it ended before it deactivates its plugins, and never for a time (rev 59).
+     */
+    void (*cancels_ran)(void *context, uint64_t connection);
 } weivel_standard_wire_driver_callbacks;
 
 /** What create takes. First shape ends at `callbacks`. */
@@ -193,6 +202,16 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
  */
 WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(
     weivel_standard_wire_driver *driver, uint64_t connection);
+
+/**
+ * The connections the driver accepted for `export_id` and has not heard end, one whose handshake or CONNECTED record is
+ * still to come included, so a host ending a run ends and waits on every one rather than only those `connected` told it
+ * of. The first `capacity` ids go into `connections` and `*count` is how many there are.
+ *
+ * @return DONE; MALFORMED for a NULL driver or count, or NULL connections with a capacity.
+ */
+WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_accepted(
+    weivel_standard_wire_driver *driver, uint64_t export_id, uint64_t *connections, size_t capacity, size_t *count);
 
 /**
  * Stops listening, ends every connection, waits for every thread and destroys the engine. Every provider must have

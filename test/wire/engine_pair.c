@@ -153,7 +153,7 @@ static void keep_entries(pair_side *side, const uint8_t *record) {
 static void act_on_record(pair_side *side, const uint8_t *record) {
     uint32_t kind = wire_get_u32(record);
     weivel_standard_lock_acquire(side->lock);
-    if (kind < 16) {
+    if (kind < sizeof side->record_counts / sizeof side->record_counts[0]) {
         side->record_counts[kind]++;
     }
     if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) {

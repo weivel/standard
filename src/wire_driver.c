@@ -87,7 +87,13 @@ typedef struct driver_job {
 } driver_job;
 
 /** What the release lane hands on, in the order the engine queued it. */
-typedef enum lane_kind { LANE_RELEASE = 0, LANE_LET_GO = 1, LANE_PROVIDER_IDLE = 2, LANE_ENDED = 3 } lane_kind;
+typedef enum lane_kind {
+    LANE_RELEASE = 0,
+    LANE_LET_GO = 1,
+    LANE_PROVIDER_IDLE = 2,
+    LANE_ENDED = 3,
+    LANE_CANCELS_RAN = 4
+} lane_kind;
 
 /**
  * What the lane lists its unfinished items under, each list in the order they were pushed: releases by what they
@@ -629,6 +635,8 @@ static void enter_locked(weivel_standard_wire_driver *driver, lane_item *item) {
         wait_for_locked(driver, item, KEY_CONNECTION, item->connection);
         wait_for_locked(driver, item, KEY_TIED_CONNECTION, item->connection);
         break;
+    case LANE_CANCELS_RAN:
+        break;
     }
     if (item->waiting == 0) {
         make_ready_locked(driver, item);
@@ -793,6 +801,9 @@ static void run_lane_item(weivel_standard_wire_driver *driver, lane_item *item) 
         break;
     case LANE_ENDED:
         callbacks->ended(callbacks->context, item->first, item->number, item->detail);
+        break;
+    case LANE_CANCELS_RAN:
+        callbacks->cancels_ran(callbacks->context, item->first);
         break;
     }
     finish_lane_item(driver, item);
@@ -1372,8 +1383,8 @@ static void act_on_serve(weivel_standard_wire_driver *driver, const uint8_t *rec
 #define RELEASE_BYTES 40u
 
 /**
- * Queues a RELEASE, LET_GO or PROVIDER_IDLE record on the release lane; ignored when the host gave no callback. Answers
- * 0 when the lane had no memory for it.
+ * Queues a RELEASE, LET_GO, PROVIDER_IDLE or CANCELS_RAN record on the release lane; ignored when the host gave no
+ * callback. Answers 0 when the lane had no memory for it.
  */
 static int act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind, const uint8_t *record,
                                size_t length) {
@@ -1400,6 +1411,10 @@ static int act_on_lane_record(weivel_standard_wire_driver *driver, uint32_t kind
                length >= 16) {
         item.kind = LANE_PROVIDER_IDLE;
         item.has_provider = engine_provider_token(driver->engine, item.first, &item.provider);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN && callbacks->cancels_ran != NULL &&
+               length >= 16) {
+        item.kind = LANE_CANCELS_RAN;
+        item.connection = item.first;
     } else {
         return 1;
     }
@@ -1421,6 +1436,7 @@ static int act_on_record(weivel_standard_wire_driver *driver, const uint8_t *rec
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE:
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE:
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO:
+    case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN:
         return act_on_lane_record(driver, kind, record, length);
     case WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED:
         return act_on_ended(driver, record, length);
@@ -1845,6 +1861,28 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(weivel_stand
     }
     weivel_standard_lock_release(driver->lock);
     return driver->api->end(driver->engine, id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+}
+
+weivel_standard_wire_engine_outcome weivel_standard_wire_driver_accepted(weivel_standard_wire_driver *driver,
+                                                                         uint64_t export_id, uint64_t *connections,
+                                                                         size_t capacity, size_t *count) {
+    driver_connection *connection;
+    size_t found = 0;
+    if (driver == NULL || count == NULL || (connections == NULL && capacity > 0)) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    weivel_standard_lock_acquire(driver->lock);
+    for (connection = driver->connections; connection != NULL; connection = connection->next) {
+        if (export_id != 0 && connection->export_id == export_id) {
+            if (found < capacity) {
+                connections[found] = connection->id;
+            }
+            found++;
+        }
+    }
+    weivel_standard_lock_release(driver->lock);
+    *count = found;
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
 /* Stopping. */
