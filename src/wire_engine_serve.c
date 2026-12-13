@@ -40,14 +40,6 @@ static void serving_unlink(engine_run *run) {
     run->serving = 0;
 }
 
-void engine_serving_link(engine_connection *connection, engine_run *run) {
-    weivel_standard_lock_acquire(connection->lock);
-    run->serving_next = connection->serving_runs;
-    connection->serving_runs = run;
-    run->serving = 1;
-    weivel_standard_lock_release(connection->lock);
-}
-
 void engine_run_free(engine_run *run) {
     size_t at;
     if (run == NULL) {
@@ -426,14 +418,25 @@ static engine_run *new_run(engine_connection *connection, const call_target *tar
     return run;
 }
 
-static void count_run_in(engine_connection *connection, engine_run *run, call_target *target) {
+/**
+ * Counts a served call in and links it on `serving_runs` under the one lock a drop takes the cancels with, so a drop
+ * sees it counted and linked or neither; answers its cancel when the connection ended first, the drop's cancels
+ * already taken.
+ */
+static engine_run *count_run_in(engine_connection *connection, engine_run *run, call_target *target) {
+    engine_run *cancels;
+    run->ended = NULL;
     weivel_standard_lock_acquire(connection->lock);
     connection->runs_in_flight++;
-    weivel_standard_lock_release(connection->lock);
     if (target->provider != NULL) {
         engine_provider_count(connection->engine, target->provider, 1);
     }
-    run->ended = NULL;
+    run->serving_next = connection->serving_runs;
+    connection->serving_runs = run;
+    run->serving = 1;
+    cancels = connection->state == STATE_ENDED ? engine_cancels_take_locked(connection) : NULL;
+    weivel_standard_lock_release(connection->lock);
+    return cancels;
 }
 
 static void undo_target(engine_connection *connection, call_target *target) {
@@ -442,9 +445,12 @@ static void undo_target(engine_connection *connection, call_target *target) {
     }
 }
 
-/** Answers a call counted in and never made, undoing every count it took. */
+/** Answers a call counted in and never made, undoing every count it took once no drop can cancel it. */
 static void refuse_counted_run(engine_connection *connection, engine_run *run, call_target *target, const char *detail,
                                uint32_t status) {
+    if (run->serving) {
+        serving_unlink(run);
+    }
     engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
     engine_refuse_call(connection, target->shape, run->operation, run->call, detail, status, 1);
     engine_count_served_out(connection, (int)run->blocking);
@@ -722,6 +728,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     uint64_t cause;
     size_t prefix = into_definition ? 16 : 12;
     engine_run *run;
+    engine_run *cancels;
     int nested;
     weivel_status status;
     memset(&target, 0, sizeof target);
@@ -775,18 +782,17 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
         undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
-    run->ended = NULL;
-    count_run_in(connection, run, &target);
     run->target = target.target;
     if (target.entry != NULL) {
         run->entry = target.entry->id;
     }
-    engine_serving_link(connection, run);
+    cancels = count_run_in(connection, run, &target);
     if (is_host_provider(target.provider)) {
         serve_on_host(connection, run, &target);
     } else if (!submit_run(connection->engine, run)) {
         refuse_counted_run(connection, run, &target, POOL_REFUSAL, WEIVEL_STATUS_REFUSED);
     }
+    engine_cancels_submit(connection->engine, cancels);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -1093,9 +1099,16 @@ static void run_release(engine_run *run) {
     }
 }
 
+/**
+ * @implNote The run leaves `serving_runs` before any count is undone, under the lock a drop takes the cancels with, so
+ * a drop never cancels into a provider or a lent definition the run no longer holds.
+ */
 static void finish_run(engine_run *run) {
     engine_connection *connection = run->connection;
     engine *engine = connection->engine;
+    if (run->serving) {
+        serving_unlink(run);
+    }
     if (run->entry != 0) {
         engine_entry *entry;
         weivel_standard_lock_acquire(connection->lock);

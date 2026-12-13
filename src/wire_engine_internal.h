@@ -477,7 +477,7 @@ struct engine_connection {
     uint32_t calls_blocking;
     uint32_t calls_nonblocking;
     engine_served *served;
-    /** Guarded by its lock: every call served on it from CALL until its run is freed, which a drop cancels. */
+    /** Guarded by its lock: every call served on it from CALL until it returns, which a drop cancels. */
     struct engine_run *serving_runs;
     uint32_t served_blocking;
     uint32_t served_nonblocking;
@@ -878,8 +878,6 @@ void engine_run_free(engine_run *run);
 void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lending_call, const uint64_t *lent,
                                   size_t lent_count);
 engine_run *engine_take_run(engine *engine, uint64_t id);
-/** Links a served call on its connection's `serving_runs` until its run is freed. */
-void engine_serving_link(engine_connection *connection, engine_run *run);
 /** Hands each cancel run made at a drop to the pool or the binding, each linked by `next`. */
 void engine_cancels_submit(engine *engine, engine_run *cancels);
 
