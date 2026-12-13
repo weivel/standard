@@ -10,6 +10,7 @@
 #include "wire_bytes.h"
 #include "weivel/wire_pump.h"
 #include "wire_engine_internal.h"
+#include "wire_pump_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -630,16 +631,29 @@ static void accept_and_close(void *argument) {
 
 #define DROPPED_CONNECTS 20
 
+static pump_host *host_in_the_window;
+
+/** Holds connect past the pump's lock until the drain was handed the connection's end and freed its record. */
+static void await_the_end_in_the_window(weivel_standard_wire_pump *pump, int point) {
+    (void)pump;
+    if (point == PUMP_PAUSE_OPENED) {
+        CHECK(await_field(host_in_the_window, &host_in_the_window->ended));
+    }
+}
+
 /**
- * A connect whose other side closes at once: the reading ends the connection and the host's drain hands its ENDED back
- * while connect may still be returning, and connect reads nothing of the connection's record once it let go of the
- * pump's lock. A pipe the other side closed before the connect finished is refused instead.
+ * A connect whose other side closes at once, held once the pump's lock is let go until the reading ended the
+ * connection and the drain's `ended` freed its record: connect still answers the connection's id, read under the lock.
+ * A pipe the other side closed before the connect finished is refused instead, and tried again.
  */
-static void check_a_connect_whose_peer_drops_at_once_reads_nothing_freed(void) {
+static void check_a_connect_reads_nothing_of_a_connection_ended_while_it_returns(void) {
     pump_host importer;
     int round;
+    int opened = 0;
     CHECK(make_pump_host(&importer, 1, NULL));
-    for (round = 0; round < DROPPED_CONNECTS; round++) {
+    host_in_the_window = &importer;
+    pump_pause_at = await_the_end_in_the_window;
+    for (round = 0; round < DROPPED_CONNECTS && !opened; round++) {
         char endpoint[512];
         uint64_t connection = 0;
         weivel_standard_wire_listener *listener;
@@ -654,12 +668,15 @@ static void check_a_connect_whose_peer_drops_at_once_reads_nothing_freed(void) {
         outcome = importer.pumping->connect(importer.pump, endpoint, TEST_SECRET, 32, &connection, NULL);
         weivel_standard_thread_join(acceptor);
         CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
-        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
-            CHECK(await_field(&importer, &importer.ended));
+        opened = outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+        if (opened) {
             CHECK(field_of(&importer, &importer.ended) == connection);
         }
         weivel_standard_wire_listener_close(listener);
     }
+    pump_pause_at = NULL;
+    host_in_the_window = NULL;
+    CHECK(opened);
     free_pump_host(&importer);
 }
 
@@ -983,7 +1000,7 @@ int main(void) {
     RUN_CASE(check_a_staged_call_crosses_two_pumps);
     RUN_CASE(check_a_waiting_drain_thread_has_its_call_written_and_answered);
     RUN_CASE(check_an_ended_connection_is_handed_back_and_unlisted);
-    RUN_CASE(check_a_connect_whose_peer_drops_at_once_reads_nothing_freed);
+    RUN_CASE(check_a_connect_reads_nothing_of_a_connection_ended_while_it_returns);
     RUN_CASE(check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain);
     RUN_CASE(check_an_end_while_paused_is_heard_at_once);
     RUN_CASE(check_a_stop_with_calls_in_flight);

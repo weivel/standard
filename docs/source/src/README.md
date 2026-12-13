@@ -77,6 +77,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_frame.c](../../../src/wire_frame.c) - the frame's header, its length, the buffer and the limits
 - [wire_offered.c](../../../src/wire_offered.c) - which operations a definition offers, as a crossing marks them
 - [wire_pump.c](../../../src/wire_pump.c) - the pump: a connection's reading threads and writer, a listen's accepting thread, the non-blocking calls made on the reader
+- [wire_pump_internal.h](../../../src/wire_pump_internal.h) - the pump's pause point, which a test sets to act inside a window
 - [wire_reader.c](../../../src/wire_reader.c) - the decoder's reads of the bytes and takes of its block, shared by the part and the description readers
 - [wire_reader.h](../../../src/wire_reader.h) - the reader's state and its definitions waiting to be resolved
 - [wire_staged_codec.h](../../../src/wire_staged_codec.h) - the staged form read and written by the wire's own walk

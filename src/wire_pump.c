@@ -6,6 +6,7 @@
 #include "thread.h"
 #include "wire_endpoint_internal.h"
 #include "wire_engine_internal.h"
+#include "wire_pump_internal.h"
 #include "wire_stream.h"
 
 #include <string.h>
@@ -91,6 +92,8 @@ typedef struct pump_reading {
 } pump_reading;
 
 static WEIVEL_STANDARD_THREAD_LOCAL pump_reading *thread_reading;
+
+void (*pump_pause_at)(weivel_standard_wire_pump *pump, int point);
 
 struct weivel_standard_wire_pump {
     const weivel_standard_wire_engine_functions *api;
@@ -606,6 +609,9 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
         free_connection_record(connection);
         weivel_standard_wire_connection_close(transport);
         return outcome;
+    }
+    if (pump_pause_at != NULL) {
+        pump_pause_at(pump, PUMP_PAUSE_OPENED);
     }
     if (id != NULL) {
         *id = opened;
