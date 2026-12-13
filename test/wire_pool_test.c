@@ -148,6 +148,18 @@ static void check_every_job_gets_a_thread_at_once(void) {
     weivel_standard_lock_destroy(seen.lock);
 }
 
+/** Submits `job` once a thread came free: a job's count of itself out comes just before its thread goes idle. */
+static int submit_once_free(weivel_standard_wire_pool *pool, counted_job *job) {
+    unsigned long long began = milliseconds_now();
+    while (!pooling()->submit(pool, &job->pooled, 0)) {
+        if (milliseconds_now() - began >= WATCH_MILLISECONDS) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
+}
+
 /** Past the ceiling a job is refused and stays the caller's; a thread that came free takes the next one. */
 static void check_a_job_past_the_ceiling_is_refused_and_a_free_thread_is_reused(void) {
     weivel_standard_wire_pool *pool = make_pool(2);
@@ -161,8 +173,8 @@ static void check_a_job_past_the_ceiling_is_refused_and_a_free_thread_is_reused(
     CHECK(pooling()->submit(pool, &jobs[2].pooled, 0) == 0);
     open_held(&seen);
     CHECK(await_count(&seen, &seen.returned, 2));
-    CHECK(pooling()->submit(pool, &jobs[2].pooled, 0) == 1);
-    CHECK(pooling()->submit(pool, &jobs[3].pooled, 0) == 1);
+    CHECK(submit_once_free(pool, &jobs[2]));
+    CHECK(submit_once_free(pool, &jobs[3]));
     CHECK(await_count(&seen, &seen.returned, 4));
     pooling()->destroy(pool);
     weivel_standard_lock_destroy(seen.lock);
