@@ -388,6 +388,7 @@ static void refuses_what_it_cannot_call(void) {
     }
     lay_out_arguments(&arguments, SPREAD_PARAMETERS[4], 1);
     CHECK(refuses_spread(calls, &made, SPREAD_OPERATIONS, arguments.pointers, WEIVEL_STATUS_MALFORMED));
+    CHECK(refuses_spread(calls, &made, SIZE_MAX, arguments.pointers, WEIVEL_STATUS_MALFORMED));
     CHECK(refuses_spread(calls, &made, 4, arguments.pointers, WEIVEL_STATUS_REFUSED));
     lay_out_arguments(&arguments, SPREAD_PARAMETERS[3], 1);
     CHECK(refuses_spread(calls, &made, 3, NULL, WEIVEL_STATUS_MALFORMED));
