@@ -43,10 +43,9 @@ as a callback or answered, crosses as an id in a table the side handing it acros
 says whose it is, the sender's or the receiver's own, so a definition handed back reaches its owner as the very
 definition it handed out and never as a stand-in of a stand-in. The sender's carries the operations it offers, a
 bitmask, so the other side stands in for exactly those; a release is always offered. A description crosses in its
-canonical form, its names, kinds and order without any offset or size, its `blocking` and `cancels` included so a
-program serving a mirror it imported serves and cancels through it as the original would, and the reader lays it out
-itself: a struct
-whose name the contract's own description gives must have the same form and takes that struct's layout, a
+canonical form, its names, kinds and order without any offset or size, its `blocking` and `cancels` included, which
+matter for a description the reader does not know, such as a described definition lent on again: serving it on, the
+reader blocks and cancels as the sender's description says. The reader lays it out itself: a struct whose name the contract's own description gives must have the same form and takes that struct's layout, a
 description defining a definition the reader knows must equal it and is that description, and any other struct is
 laid out by the reader's platform's C rules. So a 32-bit program and a 64-bit one, or TypeScript and C, exchange a
 definition made at run time. The result passes the description check or the part is refused. A definition described
