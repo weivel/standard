@@ -35,6 +35,9 @@ struct weivel_standard_wire_pool {
     uint32_t idle;
     uint32_t ceiling;
     int stopping;
+    /** Set by the stop that joins the threads, and `joined` once it did, so a second stop waits for the first. */
+    int joining;
+    int joined;
 };
 
 static void append(job_queue *queue, weivel_standard_wire_pool_job *job) {
@@ -181,22 +184,44 @@ static weivel_standard_wire_engine_outcome pool_create(const weivel_standard_wir
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
+static void join_workers(pool_worker *workers, weivel_standard_thread *release_worker) {
+    while (workers != NULL) {
+        pool_worker *worker = workers;
+        workers = worker->next;
+        weivel_standard_thread_join(worker->thread);
+        weivel_standard_memory_release(worker);
+    }
+    weivel_standard_thread_join(release_worker);
+}
+
+/** The first stop takes the threads off the pool under its lock and joins them; any other waits until it did. */
 static void pool_stop(weivel_standard_wire_pool *pool) {
+    pool_worker *workers;
+    weivel_standard_thread *release_worker;
     if (pool == NULL) {
         return;
     }
     weivel_standard_lock_acquire(pool->lock);
     pool->stopping = 1;
     weivel_standard_lock_wake_waiters(pool->lock);
-    weivel_standard_lock_release(pool->lock);
-    while (pool->workers != NULL) {
-        pool_worker *worker = pool->workers;
-        pool->workers = worker->next;
-        weivel_standard_thread_join(worker->thread);
-        weivel_standard_memory_release(worker);
+    if (pool->joining) {
+        while (!pool->joined) {
+            weivel_standard_lock_wait(pool->lock);
+        }
+        weivel_standard_lock_release(pool->lock);
+        return;
     }
-    weivel_standard_thread_join(pool->release_worker);
+    pool->joining = 1;
+    workers = pool->workers;
+    pool->workers = NULL;
+    release_worker = pool->release_worker;
     pool->release_worker = NULL;
+    weivel_standard_lock_release(pool->lock);
+    join_workers(workers, release_worker);
+    weivel_standard_lock_acquire(pool->lock);
+    pool->joined = 1;
+    weivel_standard_lock_wake_waiters(pool->lock);
+    weivel_standard_lock_release(pool->lock);
 }
 
 static void pool_destroy(weivel_standard_wire_pool *pool) {
