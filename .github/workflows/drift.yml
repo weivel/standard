@@ -10,7 +10,7 @@ jobs:
     uses: naula/workflows/.github/workflows/drift.yml@main
     with:
       naula_ref: 93491b06791c361ff768f234658f532dec3922da
-      kit: '{"id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba", "at": ["github:1426141679"], "commit": "51416b1562bba6da8871af8b404aa75169c4a89a"}'
+      kit: '{"id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba", "at": ["github:1426141679"], "commit": "f34581e57ea62eab666dab320b6f88d4161d1404"}'
       role: standard
       checks: purity names vectors cross-process
       runners: '["ubuntu-latest","windows-latest","macos-latest"]'
