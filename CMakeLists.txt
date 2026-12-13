@@ -93,6 +93,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/wire_engine_tables.c
     src/wire_engine_write.c
     src/wire_frame.c
+    src/wire_pool.c
     src/wire_pump.c
     src/wire_walk.c)
 if(WIN32)
