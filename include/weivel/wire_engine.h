@@ -169,8 +169,9 @@ typedef int (*weivel_standard_wire_engine_submit)(void *context, uint64_t run, u
  * answer, or a release's wait for the calls into what the handle's call lent. A host that makes FED runs on its reader
  * hands that reading to another thread here when the waiting thread is one, so the wait never waits on itself; it
  * answers 0 only when no thread can be had for it, and the call is then refused without being sent, or the release
- * does not wait and the engine logs a warning. Asked only when a wait is needed. Never
- * blocks; NULL answers 1 every time.
+ * does not wait and the engine logs a warning. Asked only when a wait is needed. It must not wait on the engine, a
+ * record or a drain; it may take a lock of the host's own that is held only for a bounded time, and start a thread.
+ * NULL answers 1 every time.
  */
 typedef int (*weivel_standard_wire_engine_waits)(void *context);
 
