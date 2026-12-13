@@ -18,7 +18,8 @@
  * while the transport takes it without waiting, and by the connection's writer thread once it would wait. A
  * non-blocking call into a C definition the engine serves is made by the thread that read it, once its feed returned
  * (FED), so a round trip costs the transport's wakes and the engine's own work; when such a call is about to wait for
- * something only its connection's reading brings, its thread hands that reading to a pool thread first (`waits`).
+ * something only its connection's reading brings, its thread lets go of that reading first (`waits`), and another of
+ * the connection's reading threads takes it up.
  */
 
 #define CALLBACKS_FIRST_SHAPE (offsetof(weivel_standard_wire_driver_callbacks, log) + sizeof(void (*)(void)))
@@ -42,22 +43,24 @@ typedef struct driver_connection {
      * it without a reference of its own.
      */
     weivel_standard_wire_connection *transport;
-    weivel_standard_thread *reader;
+    struct driver_reader *readers;
     weivel_standard_thread *writer;
     /** Set by the reader once it joined the writer, before it lets go of the transport. */
     int writer_joined;
     /** Guards the flags below, and `transport` beside the driver's lock. */
     weivel_standard_lock *lock;
     int write_wanted;
-    int paused;
     int closing;
     /**
-     * The connection's reading: held by one thread at a time, the reader or a pool thread it was handed to, which gives
-     * it back once the reader waits for it; ended once a holder's read failed and it ended the connection.
+     * The connection's reading: held by one of its reading threads at a time, the others idle, never by a pool thread;
+     * ended once a holder's read failed and it ended the connection.
      */
     int reading_held;
-    int reader_waiting;
     int reading_ended;
+    uint32_t idle_readers;
+    /** RESUME records the drain handed on, and set when a feed answered PAUSE until a holder saw it end. */
+    uint64_t resumes;
+    int pause_seen;
     /** The holder's reading while it makes FED runs, so an end hands the reading on rather than wait for them. */
     struct driver_reading *running;
     /** What the holder of the reading reads into. */
@@ -74,11 +77,8 @@ typedef struct driver_listener {
     size_t secret_length;
 } driver_listener;
 
-/**
- * What a pool thread does with a job: the engine's `run`, a host's `serve`, a host's `release` of a lane item, or a
- * connection's reading handed on.
- */
-typedef enum driver_job_kind { JOB_RUN = 0, JOB_SERVE = 1, JOB_RELEASE = 2, JOB_READ = 3 } driver_job_kind;
+/** What a pool thread does with a job: the engine's `run`, a host's `serve`, or a host's `release` of a lane item. */
+typedef enum driver_job_kind { JOB_RUN = 0, JOB_SERVE = 1, JOB_RELEASE = 2 } driver_job_kind;
 
 struct lane_item;
 
@@ -103,8 +103,6 @@ typedef struct driver_job {
     uint8_t *inputs;
     size_t inputs_length;
     struct lane_item *item;
-    /** READ: the connection whose reading the job holds. */
-    struct driver_connection *reading;
 } driver_job;
 
 /**
@@ -325,14 +323,10 @@ static void free_job(driver_job *job) {
     }
 }
 
-static void read_handed_on(driver_connection *connection);
-
 static void do_job(weivel_standard_wire_driver *driver, const driver_job *job) {
     const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
     if (job->kind == JOB_RUN) {
         driver->api->run(driver->engine, job->id, NULL, NULL);
-    } else if (job->kind == JOB_READ) {
-        read_handed_on(job->reading);
     } else {
         callbacks->serve(callbacks->context, job->id, job->subject, job->capability, job->operation, job->blocking,
                          (void *)(uintptr_t)job->extra, job->inputs, job->inputs_length);
@@ -948,33 +942,59 @@ static size_t write_now(void *context, const uint8_t *bytes, size_t length) {
     return written;
 }
 
-/**
- * Hands the reading of a holder making FED runs to a pool thread, unless it was handed on already; the caller holds the
- * connection's lock, so the holder cannot take up reading meanwhile. Answers 0 when no thread could take it.
- */
-static int hand_on_locked(driver_connection *connection) {
-    driver_reading *reading = connection->running;
-    driver_job *job;
-    if (reading == NULL || reading->handed_on) {
-        return 1;
-    }
-    job = weivel_standard_memory_allocate_zeroed(1, sizeof *job);
-    if (job == NULL) {
+/** One of a connection's reading threads, all joined when the connection closes. */
+typedef struct driver_reader {
+    struct driver_reader *next;
+    weivel_standard_thread *thread;
+} driver_reader;
+
+static void read_connection(void *argument);
+
+/** Starts one more reading thread for the connection, unless it is closing; the caller holds its lock. */
+static int add_reader_locked(driver_connection *connection) {
+    driver_reader *reader;
+    if (connection->closing) {
         return 0;
     }
-    job->kind = JOB_READ;
-    job->reading = connection;
-    if (!submit_job(connection->driver, job, 0)) {
-        free_job(job);
+    reader = weivel_standard_memory_allocate_zeroed(1, sizeof *reader);
+    if (reader == NULL) {
         return 0;
     }
-    reading->handed_on = 1;
+    reader->thread = weivel_standard_thread_start(read_connection, connection, 0);
+    if (reader->thread == NULL) {
+        weivel_standard_memory_release(reader);
+        return 0;
+    }
+    reader->next = connection->readers;
+    connection->readers = reader;
     return 1;
 }
 
-static void set_running(driver_connection *connection, driver_reading *reading) {
+/**
+ * Lets go of the reading of a holder making FED runs, unless it already did, so an idle reading thread of the
+ * connection, or a new one, takes it up; the caller holds the connection's lock, so the holder cannot read meanwhile.
+ * Answers 0 when there is no thread to take it, the reading then still the holder's.
+ */
+static int hand_on_locked(driver_connection *connection) {
+    driver_reading *reading = connection->running;
+    if (reading == NULL || reading->handed_on) {
+        return 1;
+    }
+    if (connection->idle_readers == 0 && !add_reader_locked(connection)) {
+        return 0;
+    }
+    reading->handed_on = 1;
+    connection->running = NULL;
+    connection->reading_held = 0;
+    weivel_standard_lock_wake_waiters(connection->lock);
+    return 1;
+}
+
+static void set_running(driver_connection *connection, driver_reading *reading, driver_reading *was) {
     weivel_standard_lock_acquire(connection->lock);
-    connection->running = reading;
+    if (connection->running == was) {
+        connection->running = reading;
+    }
     weivel_standard_lock_release(connection->lock);
 }
 
@@ -984,12 +1004,12 @@ static void run_fed(driver_reading *reading) {
     if (reading->fed_count == 0) {
         return;
     }
-    set_running(reading->connection, reading);
+    set_running(reading->connection, reading, NULL);
     for (reading->next = 0; reading->next < reading->fed_count;) {
         driver->api->run(driver->engine, reading->fed[reading->next++], NULL, NULL);
     }
     reading->fed_count = 0;
-    set_running(reading->connection, NULL);
+    set_running(reading->connection, NULL, reading);
 }
 
 /**
@@ -1008,8 +1028,9 @@ static void pool_the_rest(driver_reading *reading) {
 }
 
 /**
- * The engine's `waits`: a thread making a FED run hands its connection's reading to a pool thread before it waits, so
- * what it waits for is still read; answers 0 when no thread could take it, and 1 on any other thread.
+ * The engine's `waits`: a thread making a FED run lets go of its connection's reading before it waits, so what it waits
+ * for is still read by another of the connection's reading threads; answers 0 only when no such thread could be had
+ * (no memory or thread, or the connection closing), and 1 on any other thread.
  */
 static int hand_reading_on(void *context) {
     weivel_standard_wire_driver *driver = context;
@@ -1030,7 +1051,7 @@ static int hand_reading_on(void *context) {
 }
 
 /**
- * Interrupts the connection's transport, handing its reading on when its holder is making FED runs, so a read that
+ * Interrupts the connection's transport, letting go of its reading when its holder is making FED runs, so a read that
  * fails at once ends the connection, closing the transport the other side hears, without waiting for those runs.
  */
 static void interrupt_reading(driver_connection *connection, weivel_standard_wire_connection *transport) {
@@ -1040,38 +1061,65 @@ static void interrupt_reading(driver_connection *connection, weivel_standard_wir
     weivel_standard_lock_release(connection->lock);
 }
 
-/** Waits while the engine paused reading the connection; answers 0 once it is closing. */
+/**
+ * Waits while the engine holds the connection's reading paused, asking the engine, the one record of a pause, after
+ * every RESUME the drain handed on; answers 0 once the connection is closing.
+ */
 static int await_resume(driver_connection *connection) {
+    weivel_standard_wire_driver *driver = connection->driver;
     int open;
     weivel_standard_lock_acquire(connection->lock);
-    while (connection->paused && !connection->closing) {
-        weivel_standard_lock_wait(connection->lock);
+    for (;;) {
+        uint64_t resumes = connection->resumes;
+        int paused;
+        if (connection->closing) {
+            break;
+        }
+        weivel_standard_lock_release(connection->lock);
+        paused = engine_reading_paused(driver->engine, connection->id);
+        weivel_standard_lock_acquire(connection->lock);
+        if (!paused) {
+            connection->pause_seen = 0;
+            break;
+        }
+        if (connection->resumes == resumes && !connection->closing) {
+            weivel_standard_lock_wait(connection->lock);
+        }
     }
     open = !connection->closing;
     weivel_standard_lock_release(connection->lock);
     return open;
 }
 
-static void pause_reading(driver_connection *connection) {
+/** Waits out a pause a feed answered, whichever thread fed it; answers 0 once the connection is closing. */
+static int await_resume_if_paused(driver_connection *connection) {
+    int seen;
     weivel_standard_lock_acquire(connection->lock);
-    connection->paused = 1;
+    seen = connection->pause_seen;
+    weivel_standard_lock_release(connection->lock);
+    return !seen || await_resume(connection);
+}
+
+static void note_pause(driver_connection *connection) {
+    weivel_standard_lock_acquire(connection->lock);
+    connection->pause_seen = 1;
     weivel_standard_lock_release(connection->lock);
 }
 
 /**
  * Feeds bytes the transport read and makes the FED runs the feed handed this thread; answers 0 once the connection
- * ended or a run handed the reading on, after which the thread holding it waits out a pause.
+ * ended or a run let go of the reading, after which the thread holding it waits out a pause.
  */
 static int feed(driver_connection *connection, const uint8_t *bytes, size_t length) {
     weivel_standard_wire_driver *driver = connection->driver;
     weivel_standard_wire_engine_outcome outcome =
         driver->api->feed(driver->engine, connection->id, bytes, length, NULL, NULL, NULL);
-    run_fed(thread_reading);
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_PAUSE) {
-        pause_reading(connection);
-        return !thread_reading->handed_on && await_resume(connection);
+        note_pause(connection);
     }
-    return outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE && !thread_reading->handed_on;
+    run_fed(thread_reading);
+    return (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_PAUSE) &&
+           !thread_reading->handed_on;
 }
 
 /**
@@ -1115,7 +1163,7 @@ static void close_when_read(driver_connection *connection) {
     weivel_standard_wire_connection_close(transport);
 }
 
-/** Ends the connection once its holder's read failed, and lets the reader, waiting or not, know reading ended. */
+/** Ends the connection once its holder's read failed, and lets every reading thread know reading ended. */
 static void end_reading(driver_connection *connection) {
     weivel_standard_wire_driver *driver = connection->driver;
     close_when_read(connection);
@@ -1127,31 +1175,18 @@ static void end_reading(driver_connection *connection) {
     weivel_standard_lock_release(connection->lock);
 }
 
-/** Gives the reading back when the reader waits for it; answers 1 when it did. */
-static int give_back_reading(driver_connection *connection) {
-    int given;
-    weivel_standard_lock_acquire(connection->lock);
-    given = connection->reader_waiting;
-    if (given) {
-        connection->reading_held = 0;
-        weivel_standard_lock_wake_waiters(connection->lock);
-    }
-    weivel_standard_lock_release(connection->lock);
-    return given;
-}
-
 /**
- * Reads and feeds while this thread holds the connection's reading, until a FED run handed it on, a pool thread holding
- * it gave it back, or a read failed, when this thread ends the connection.
+ * Reads and feeds while this thread holds the connection's reading, until a FED run let go of it or a read failed,
+ * when this thread ends the connection.
  */
-static void read_while_held(driver_connection *connection, int gives_back) {
+static void read_while_held(driver_connection *connection) {
     driver_reading reading;
     memset(&reading, 0, sizeof reading);
     reading.connection = connection;
     thread_reading = &reading;
     for (;;) {
-        int read = await_resume(connection) && read_some(connection);
-        if (reading.handed_on || (read && gives_back && give_back_reading(connection))) {
+        int read = await_resume_if_paused(connection) && read_some(connection);
+        if (reading.handed_on) {
             break;
         }
         if (!read) {
@@ -1162,25 +1197,25 @@ static void read_while_held(driver_connection *connection, int gives_back) {
     thread_reading = NULL;
 }
 
-static void read_handed_on(driver_connection *connection) {
-    read_while_held(connection, 1);
-}
-
-/** Waits until no other thread holds the connection's reading and takes it; answers 0 once reading ended. */
+/** Waits, idle, until no thread holds the connection's reading and takes it; answers 0 once reading ended. */
 static int take_reading(driver_connection *connection) {
     int taken;
     weivel_standard_lock_acquire(connection->lock);
+    connection->idle_readers++;
     while (connection->reading_held && !connection->reading_ended) {
-        connection->reader_waiting = 1;
         weivel_standard_lock_wait(connection->lock);
     }
-    connection->reader_waiting = 0;
+    connection->idle_readers--;
     taken = !connection->reading_ended;
     connection->reading_held = taken;
     weivel_standard_lock_release(connection->lock);
     return taken;
 }
 
+/**
+ * A reading thread of the connection: the first is started with it, and one more each time a FED run lets go of the
+ * reading while no other is idle. Each is joined when the connection closes, so none outlives its record.
+ */
 static void read_connection(void *argument) {
     driver_connection *connection = argument;
     if (connection->chunk == NULL) {
@@ -1188,7 +1223,7 @@ static void read_connection(void *argument) {
         return;
     }
     while (take_reading(connection)) {
-        read_while_held(connection, 0);
+        read_while_held(connection);
     }
 }
 
@@ -1275,9 +1310,11 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         connection->next = driver->connections;
         driver->connections = connection;
-        connection->reader = weivel_standard_thread_start(read_connection, connection, 0);
+        weivel_standard_lock_acquire(connection->lock);
+        started = add_reader_locked(connection);
+        weivel_standard_lock_release(connection->lock);
         connection->writer = weivel_standard_thread_start(write_connection, connection, 0);
-        started = connection->reader != NULL && connection->writer != NULL;
+        started = started && connection->writer != NULL;
         opened = connection->id;
     }
     weivel_standard_lock_release(driver->lock);
@@ -1462,6 +1499,24 @@ static void interrupt_transport(driver_connection *connection) {
     weivel_standard_lock_release(connection->driver->lock);
 }
 
+/** Joins every reading thread of the connection; none is added once it is closing. */
+static void join_readers(driver_connection *connection) {
+    for (;;) {
+        driver_reader *reader;
+        weivel_standard_lock_acquire(connection->lock);
+        reader = connection->readers;
+        if (reader != NULL) {
+            connection->readers = reader->next;
+        }
+        weivel_standard_lock_release(connection->lock);
+        if (reader == NULL) {
+            return;
+        }
+        weivel_standard_thread_join(reader->thread);
+        weivel_standard_memory_release(reader);
+    }
+}
+
 /**
  * Joins an unlisted connection's threads, which a closing flag and an interrupted read end promptly, and closes the
  * transport where no reader did, which gives its place in the listener's census back. Never called holding the
@@ -1470,7 +1525,7 @@ static void interrupt_transport(driver_connection *connection) {
 static void close_connection(driver_connection *connection) {
     interrupt_transport(connection);
     signal_connection(connection, &connection->closing, 1);
-    weivel_standard_thread_join(connection->reader);
+    join_readers(connection);
     if (!connection->writer_joined) {
         weivel_standard_thread_join(connection->writer);
     }
@@ -1527,7 +1582,10 @@ static void act_on_connection(weivel_standard_wire_driver *driver, uint32_t kind
     if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING) {
         signal_connection(connection, &connection->write_wanted, 1);
     } else if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME) {
-        signal_connection(connection, &connection->paused, 0);
+        weivel_standard_lock_acquire(connection->lock);
+        connection->resumes++;
+        weivel_standard_lock_wake_waiters(connection->lock);
+        weivel_standard_lock_release(connection->lock);
     } else if (connection != NULL && kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) {
         weivel_standard_wire_proven(connection->transport);
     }

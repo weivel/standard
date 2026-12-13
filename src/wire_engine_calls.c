@@ -14,6 +14,9 @@
 
 static const char ENDED_REFUSAL[] = "the connection to the program providing it ended";
 static const char BOUND_REFUSAL[] = "too many things are held or in flight across this connection";
+static const char NO_READER_RELEASE[] =
+    "a release returned without waiting for the calls into what its handle's call lent: no thread could read the "
+    "connection meanwhile";
 static const char NO_READER_REFUSAL[] = "this program had no thread to read the connection while the call waited";
 static const char REFUSED_ACROSS[] = "the program across refused the call";
 
@@ -564,6 +567,7 @@ static int lent_still_reaches(engine_connection *connection, const engine_receiv
  */
 static void await_lent_released(engine_connection *connection, const engine_received_handle *received) {
     size_t at;
+    int waits;
     if (received->lending_call == 0) {
         return;
     }
@@ -572,7 +576,11 @@ static void await_lent_released(engine_connection *connection, const engine_rece
             return;
         }
     }
-    if (!engine_may_wait(connection->engine)) {
+    weivel_standard_lock_acquire(connection->lock);
+    waits = connection->state != STATE_ENDED && lent_still_reaches(connection, received);
+    weivel_standard_lock_release(connection->lock);
+    if (waits && !engine_may_wait(connection->engine)) {
+        engine_log(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_WARNING, NO_READER_RELEASE);
         return;
     }
     weivel_standard_lock_acquire(connection->lock);

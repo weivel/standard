@@ -765,6 +765,11 @@ uint32_t engine_state_of(engine_connection *connection);
 /** 1 when a log line about the connection is within its rate. */
 int engine_may_log(engine_connection *connection);
 void engine_run_returned(engine_connection *connection);
+/**
+ * 1 while the engine holds the connection's reading paused, its one record of a pause, so a host reading it waits on this
+ * and no order of PAUSE and RESUME can strand it; 0 for a connection no longer known.
+ */
+int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id);
 /** A cancel a drop queued finished, run or let go; the last one reports CANCELS_RAN. Before its run is counted out. */
 void engine_cancel_finished(engine_connection *connection);
 

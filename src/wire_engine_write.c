@@ -107,6 +107,9 @@ static int pop_written(engine_connection *connection) {
 /**
  * Writes what is queued, as the thread that put a frame on an empty queue: `try_write` outside the lock, until the
  * queue is empty or the transport would block, when an OUTGOING record hands the connection to the host's writer.
+ *
+ * @implNote Each `try_write` counts as a run in flight, so an end that comes meanwhile finishes, and ENDED is queued,
+ * only once it returned: a host frees what `try_write`'s context names on ENDED.
  */
 static void write_by_combining(engine_connection *connection) {
     engine *engine = connection->engine;
@@ -127,8 +130,10 @@ static void write_by_combining(engine_connection *connection) {
         }
         bytes = connection->outgoing->bytes + connection->outgoing->written;
         left = connection->outgoing->length - connection->outgoing->written;
+        connection->runs_in_flight++;
         weivel_standard_lock_release(connection->lock);
         written = connection->try_write(connection->try_write_context, bytes, left);
+        engine_run_returned(connection);
         weivel_standard_lock_acquire(connection->lock);
         if (written > left) {
             written = 0;

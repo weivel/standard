@@ -554,6 +554,20 @@ void engine_resume_if_drained(engine *engine, engine_connection *connection) {
     }
 }
 
+int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id) {
+    engine *engine = ENGINE_OF(handle);
+    engine_connection *connection = engine == NULL ? NULL : engine_find_connection(engine, id);
+    int paused;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(engine->queue);
+    paused = connection->paused != 0;
+    weivel_standard_lock_release(engine->queue);
+    engine_connection_release(connection);
+    return paused;
+}
+
 static engine_outcome engine_records(weivel_standard_wire_engine *handle, weivel_standard_wire_engine_area *area,
                                      uint32_t *count, uint32_t *pending) {
     engine *engine = ENGINE_OF(handle);
