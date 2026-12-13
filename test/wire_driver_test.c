@@ -3485,11 +3485,63 @@ static void check_idle_reading_threads_return(void) {
     weivel_standard_lock_destroy(heard.lock);
 }
 
+
+#if defined(WEIVEL_STANDARD_TESTING)
+#include "allocation.h"
+
+/** As visit_each, with the next allocation in the process failing just before the callback. */
+static weivel_status visit_with_no_memory(void *context, uint64_t values, const listener *visitor) {
+    weivel_status status;
+    (void)context;
+    (void)values;
+    weivel_standard_memory_fail_at(1);
+    status = visitor->hear(visitor->context, 0);
+    weivel_standard_memory_fail_at(0);
+    return status;
+}
+
+/**
+ * A callback from a call on the reading thread, when no other reading thread can be had (here, no memory for one), is
+ * refused unsent rather than waiting on the reading it holds.
+ */
+static void check_a_callback_with_no_reading_thread_is_refused(void) {
+    host exporter;
+    host importer;
+    takes_definition provider;
+    counting_listener heard;
+    char endpoint[512];
+    const takes_definition *mirror;
+    make_takes_provider(&provider);
+    provider.visit = visit_with_no_memory;
+    memset(&heard, 0, sizeof heard);
+    heard.definition.size = (uint32_t)sizeof heard.definition;
+    heard.definition.context = &heard;
+    heard.definition.hear = hear_counted;
+    heard.lock = weivel_standard_lock_create();
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider, wire_takes_definition_description(), endpoint, "takes", "fixture",
+                      "fixture.identity");
+    mirror = connect_takes(&importer, endpoint);
+    if (mirror != NULL) {
+        CHECK(mirror->visit(mirror->context, 1, &heard.definition) == WEIVEL_STATUS_REFUSED);
+        CHECK(heard.heard == 0);
+    }
+    free_host(&importer);
+    free_host(&exporter);
+    weivel_standard_lock_destroy(heard.lock);
+}
+#endif
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
         return 1;
     }
+#if defined(WEIVEL_STANDARD_TESTING)
+    check_a_callback_with_no_reading_thread_is_refused();
+#else
     check_a_call_crosses_two_drivers_over_the_transport();
     check_an_export_ends_a_connection_it_accepted();
     check_a_wrong_secret_never_lists();
@@ -3543,6 +3595,7 @@ int main(void) {
     check_calls_past_the_kept_runs_are_each_answered();
     check_destroy_under_blocking_answers_uses_nothing_freed();
     check_idle_reading_threads_return();
+#endif
     endpoints_end();
     return check_summary("wire_driver_test");
 }
