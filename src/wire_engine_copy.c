@@ -121,6 +121,45 @@ static void copy_operations(weivel_standard_description *copy, int *failed) {
     }
 }
 
+static void copy_cancels(weivel_standard_description *copy, int *failed) {
+    weivel_standard_described_cancel *cancels = copy_array(copy->cancels, copy->cancel_count, sizeof *cancels, failed);
+    size_t at;
+    copy->cancels = cancels;
+    for (at = 0; cancels != NULL && at < copy->cancel_count; at++) {
+        weivel_standard_described_copy *copies =
+            copy_array(cancels[at].copies, cancels[at].copy_count, sizeof *copies, failed);
+        size_t item;
+        cancels[at].operation = copy_text(cancels[at].operation, failed);
+        cancels[at].cancelled = copy_text(cancels[at].cancelled, failed);
+        cancels[at].copies = copies;
+        for (item = 0; copies != NULL && item < cancels[at].copy_count; item++) {
+            copies[item].to = copy_text(copies[item].to, failed);
+            copies[item].from = copy_text(copies[item].from, failed);
+        }
+        if (copies == NULL) {
+            cancels[at].copy_count = 0;
+        }
+    }
+    if (cancels == NULL) {
+        copy->cancel_count = 0;
+    }
+}
+
+static void free_cancels(const weivel_standard_described_cancel *cancels, size_t count) {
+    size_t at;
+    size_t item;
+    for (at = 0; cancels != NULL && at < count; at++) {
+        for (item = 0; cancels[at].copies != NULL && item < cancels[at].copy_count; item++) {
+            weivel_standard_memory_release((void *)cancels[at].copies[item].to);
+            weivel_standard_memory_release((void *)cancels[at].copies[item].from);
+        }
+        weivel_standard_memory_release((void *)cancels[at].copies);
+        weivel_standard_memory_release((void *)cancels[at].operation);
+        weivel_standard_memory_release((void *)cancels[at].cancelled);
+    }
+    weivel_standard_memory_release((void *)cancels);
+}
+
 weivel_standard_description *engine_description_copy(const weivel_standard_description *description) {
     weivel_standard_description *copy = weivel_standard_memory_allocate(sizeof *copy);
     const weivel_standard_description **nested;
@@ -139,6 +178,7 @@ weivel_standard_description *engine_description_copy(const weivel_standard_descr
     copy_operations(copy, &failed);
     copy->blocking = copy_names(copy->blocking, copy->blocking_count, &failed);
     copy->borrowing = copy_names(copy->borrowing, copy->borrowing_count, &failed);
+    copy_cancels(copy, &failed);
     nested = copy_array(copy->definitions, copy->definition_count, sizeof *nested, &failed);
     for (at = 0; nested != NULL && at < copy->definition_count; at++) {
         nested[at] = engine_description_copy(copy->definitions[at]);
@@ -195,6 +235,7 @@ void engine_description_free(weivel_standard_description *description) {
     weivel_standard_memory_release((void *)description->operations);
     free_names(description->blocking, description->blocking_count);
     free_names(description->borrowing, description->borrowing_count);
+    free_cancels(description->cancels, description->cancel_count);
     for (at = 0; description->definitions != NULL && at < description->definition_count; at++) {
         engine_description_free((weivel_standard_description *)description->definitions[at]);
     }

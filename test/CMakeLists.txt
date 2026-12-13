@@ -38,6 +38,7 @@ standard_test(library_shared_test library_test weivel_standard_shared)
 standard_test(library_memory_test library_memory_test weivel_standard_testing)
 standard_test(description_test description_test weivel_standard)
 standard_test(description_shared_test description_test weivel_standard_shared)
+standard_test(description_cancels_test description_cancels_test weivel_standard)
 standard_test(description_memory_test description_memory_test weivel_standard_testing)
 foreach(description_target description_test description_shared_test description_memory_test)
     target_sources(${description_target} PRIVATE description_fixture.c)
@@ -55,6 +56,7 @@ foreach(describe_target describe_test describe_memory_test describe_write_test d
         WEIVEL_DESCRIBE_SERVICES_HEADER="${PROJECT_SOURCE_DIR}/include/weivel/services.h")
 endforeach()
 target_sources(describe_write_test PRIVATE describe/golden/probe.c describe/golden/nested.c describe/golden/scanned.c
+    describe/golden/cancels.c
     describe/remote.c)
 target_include_directories(describe_write_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/describe)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/describe-actual)
@@ -215,7 +217,10 @@ weivel_describe(weivel_standard_wire_probe
     SERVICE carries_description SYMBOL wire_carries_description_description
     SERVICE ninefold SYMBOL wire_ninefold_description
     SERVICE subscriptions SYMBOL wire_subscriptions_description
-    SERVICE takes_offer SYMBOL wire_takes_offer_description)
+    SERVICE takes_offer SYMBOL wire_takes_offer_description
+    SERVICE cancellable SYMBOL wire_cancellable_description
+    SERVICE receipt_cancellable SYMBOL wire_receipt_cancellable_description
+    SERVICE stoppable_subscriptions SYMBOL wire_stoppable_subscriptions_description)
 
 function(wire_test name source)
     standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)

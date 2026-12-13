@@ -19,6 +19,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [described/](described/) - a described shared library bound as a host binds it
 - [described_calls_test.c](../../../test/described_calls_test.c) - calling the described library through its descriptions, member kind by member kind
 - [described_description_test.c](../../../test/described_description_test.c) - checking the described library's descriptions and refusing the broken ones
+- [description_cancels_test.c](../../../test/description_cancels_test.c) - the check of `cancels`: both forms of cancel accepted and each fault refused at its path
 - [description_fixture.c](../../../test/description_fixture.c) - a description written by hand, covering every kind, for the check's tests
 - [description_fixture.h](../../../test/description_fixture.h) - the fixture's types and the faults the tests plant
 - [description_memory_test.c](../../../test/description_memory_test.c) - the description check with each allocation failing in turn
@@ -58,7 +59,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [validate_test.c](../../../test/validate_test.c) - validation: every rule against its cases, and the order and uniqueness of the paths
 - [wire/](wire/) - the contracts and samples the wire's tests share, and the library the kit loads the contracts from
 - [wire_codec_test.c](../../../test/wire_codec_test.c) - the codec: every kind of bytes crossing, a contract reaching a context refused, handles, the refusal part, the limits, and hostile bytes cut short, lying or random
-- [wire_driver_test.c](../../../test/wire_driver_test.c) - the driver over real pipes and sockets, past the listener's census, and a mirror's long names handed over whole
+- [wire_driver_test.c](../../../test/wire_driver_test.c) - the driver over real pipes and sockets, past the listener's census, a mirror's long names handed over whole, and a drop cancelling the calls it served
 - [wire_endpoint_test.c](../../../test/wire_endpoint_test.c) - the transport: frames crossing whole, a wrong secret and another version refused, the close read as the end, interrupts, many writers, and what keeps another user out
 - [wire_engine_test.c](../../../test/wire_engine_test.c) - the engine: calls, callbacks, releases, withdrawals, bounds, backpressure, the end of a connection, and lists and updates refused whole
 - [wire_handshake_test.c](../../../test/wire_handshake_test.c) - the handshake: a stand-in listener learns nothing and is refused, contracts that differ named, silent and departing peers refused within their deadline, the listener's limits, a dead listener's socket replaced, and an interrupt racing a close

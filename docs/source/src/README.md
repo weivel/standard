@@ -7,6 +7,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [c_locale.h](../../../src/c_locale.h) - making, releasing and reading a number through that locale
 - [closures.c](../../../src/closures.c) - a definition made from a description: each operation's libffi signature, its closure and the struct holding them
 - [closures_internal.h](../../../src/closures_internal.h) - the signatures and the lay-out the wire engine's stand-ins share with the public call
+- [described_paths.c](../../../src/described_paths.c) - the paths a cancel's copies name, resolved against a description and followed through a call's inputs
+- [described_paths.h](../../../src/described_paths.h) - resolving a path and finding what it names in a call's arguments
 - [description.c](../../../src/description.c) - the description check: every rule a binding relies on, applied in order, stopping at the first fault
 - [event_bus.c](../../../src/event_bus.c) - the event bus: each plugin's definition, the queues and their bound, delivery on the program's thread, release and close
 - [file_names.c](../../../src/file_names.c) - the list of names a directory listing builds
@@ -56,6 +58,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_engine.c](../../../src/wire_engine.c) - creating and destroying an engine, its clock, deadlines and the thread marks
 - [wire_engine_api.c](../../../src/wire_engine_api.c) - the engine's function table, and the staged calls this version refuses
 - [wire_engine_calls.c](../../../src/wire_engine_calls.c) - a C caller's call into a stand-in, waiting on its own condition until the answer is decoded
+- [wire_engine_cancel.c](../../../src/wire_engine_cancel.c) - the cancels a dropped connection runs: for each call it served that a cancel names, a run with its inputs copied
 - [wire_engine_connection.c](../../../src/wire_engine_connection.c) - a connection: opening, the handshake, feeding and its end in order
 - [wire_engine_copy.c](../../../src/wire_engine_copy.c) - a deep copy of a received description, kept while a stand-in made from it lives
 - [wire_engine_export.c](../../../src/wire_engine_export.c) - the exports, their providers, the list and its updates, and when a withdrawn provider is idle

@@ -477,6 +477,8 @@ struct engine_connection {
     uint32_t calls_blocking;
     uint32_t calls_nonblocking;
     engine_served *served;
+    /** Guarded by its lock: every call served on it from CALL until it returns, which a drop cancels. */
+    struct engine_run *serving_runs;
     uint32_t served_blocking;
     uint32_t served_nonblocking;
     /** Export side: the providers it listed, by index. */
@@ -518,7 +520,9 @@ struct engine_connection {
 typedef enum engine_run_kind {
     RUN_SERVE = 1,
     RUN_RELEASE = 2,
-    RUN_INVOKE = 3
+    RUN_INVOKE = 3,
+    /** A cancel a drop runs (spec 9.12): served as a non-blocking call whose answer reaches no one. */
+    RUN_CANCEL = 4
 } engine_run_kind;
 
 typedef struct engine_run {
@@ -559,6 +563,14 @@ typedef struct engine_run {
     /** A call served HOST: the references its SERVE record handed, undone when the binding refuses it unread. */
     uint64_t *handed;
     size_t handed_count;
+    /** A served call: its link on its connection's `serving_runs`, 1 while linked, and 1 once a drop cancelled it. */
+    struct engine_run *serving_next;
+    uint32_t serving;
+    uint32_t cancel_queued;
+    /** A cancel: the structs and texts its inputs were copied into. */
+    void **blocks;
+    size_t block_count;
+    size_t block_capacity;
 } engine_run;
 
 /** A queued record. */
@@ -866,6 +878,15 @@ void engine_run_free(engine_run *run);
 void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lending_call, const uint64_t *lent,
                                   size_t lent_count);
 engine_run *engine_take_run(engine *engine, uint64_t id);
+/** Hands each cancel run made at a drop to the pool or the binding, each linked by `next`. */
+void engine_cancels_submit(engine *engine, engine_run *cancels);
+
+/* wire_engine_cancel.c */
+/**
+ * For each call served on the connection, once only, whose operation a cancel of its description names: a run of the
+ * cancelling operation with its inputs copied, counted in as a run, linked by `next`. The caller holds the lock.
+ */
+engine_run *engine_cancels_take_locked(engine_connection *connection);
 void engine_submit_run(engine *engine, engine_run *run);
 void engine_resubmit_releases(engine *engine);
 

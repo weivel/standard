@@ -72,6 +72,28 @@ no life of its own. A binding that copies such an answer, out of another binding
 does, keeps its copy as long, and may keep one copy of every equal answer of the same parameter of the same
 operation, so an operation polled again and again does not grow it.
 
+## What a dropped connection cancels
+
+A call a provider serves across a connection that drops is waited out before what it held is released
+([wire.md](wire.md)), and a call that waits for something, as the relay's `wait` does, would hold that drop until it
+answered on its own. A cancel is an ordinary operation of the contract (the relay's `cancel(ticket)`), and the
+description's `cancels` says which running call it ends: each names the cancelling `operation`, the `cancelled` one, and
+`copies`, each filling one input of the cancel (`to`) from one input of the running call (`from`). A path is an INPUT
+parameter's name, then a `.member` step through each POINTER to a struct, as `argument.token`, and ends at a scalar or
+a TEXT; a struct's leading `size` is never copied, since whoever fills a struct sets it to the struct's size. On a drop
+the engine runs the cancel once for every such call, on the same provider, with inputs copied from the running call's,
+ignores its status and releases whatever it answered; a call no cancel ends, or one a cancel cannot find yet, is waited
+out as before. A header marks the cancelling operation with the `@cancels` tag ([weivel-describe](#weivel-describe)),
+and `weivel-describe` resolves every copy, so a description lists them all and nothing at run time matches names.
+
+The cancelling operation is no release and does not block, answers a STATUS, and takes as inputs only scalars, TEXTs
+and POINTERs to structs of them, never an ARRAY, a VALUE, a HANDLE or a DEFINITION, which would hand the running call's
+holdings to a second call. Its inputs reach each struct once: a struct reaching itself, or reached by two pointers, is
+refused, which keeps the check and every cancel the engine builds linear in the description. It may answer and refuse: the engine supplies empty answers and releases what they hold.
+Each scalar and TEXT it takes is copied from exactly one of the cancelled operation's inputs, of the same kind and, for
+a U32, the same enum. An operation cancels at most one other, never itself, and a running call is cancelled by one
+operation at most.
+
 ## What a provider must expect of a definition handed to it
 
 Any operation of a definition handed in or answered may answer REFUSED at any time, whatever its contract otherwise
@@ -90,8 +112,9 @@ of one the check refuses. The check is the one place the rules of a well-formed 
 and none repeats, every offset lies inside its struct with the size its kind has, every count names a size beside it,
 every release names an operation that answers nothing, the definition's struct begins with its `size` (a U32 at
 offset 0, which a definition made at run time is written into), every operation takes the context first, every `borrowing`
-name is an operation handed a definition, no refusal reaches a definition, and nested descriptions are checked as a
-whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only, and stops at the first fault, whose path it gives (as `types[2].members[1].count`). Putting
+name is an operation handed a definition, every cancel follows the rules of
+[What a dropped connection cancels](#what-a-dropped-connection-cancels), no refusal reaches a definition, and nested descriptions are checked as a
+whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only, and stops at the first fault, whose path it gives (as `types[2].members[1].count` or `cancels[0].copies[1].from`). Putting
 the rules here once means no language implementation has to rediscover them, and a malformed description from a
 library cannot reach a binding as a wrong pointer arithmetic.
 
@@ -116,7 +139,7 @@ not police it.
 `weivel-describe` writes a description from a library's own header, so a description is never typed by hand and cannot
 drift from the struct it describes. It is not a C parser: it reads the few forms a weivel definition is written in and
 refuses everything else, so a header it accepts is described whole or not at all. The accepted forms, the count and
-enum binding rules and the `@blocking` tag are stated at the head of `tools/describe/reader.h`. It takes a definition
+enum binding rules and the `@blocking`, `@borrows` and `@cancels` tags are stated at the head of `tools/describe/reader.h`. It takes a definition
 described elsewhere by its symbol, so a library that nests one of the standard's definitions declares that symbol and
 does not describe it again. Given the function answering the definition (`--answered-by`), it names it in the
 description and declares it, with the export macro, unless a header it read declares it, so a misspelt function is a

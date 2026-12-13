@@ -27,7 +27,8 @@ codec only calls the functions the caller hands in.
 The encoding is positional: a struct crosses as its members in order, with no names. So two programs exchanging calls
 must describe the same revision of each contract, or each reads the other's bytes as something else.
 `weivel_standard_wire_fingerprint` hashes a description's canonical form, its names, kinds and order without any offset
-or size, and both sides hand the fingerprint to the handshake, which refuses programs whose contracts differ and says
+or size, and without `blocking` and `cancels`, which decide what the serving side does and not what the bytes mean, so
+two sides that disagree on them still read each other; both sides hand the fingerprint to the handshake, which refuses programs whose contracts differ and says
 so.
 
 A call has three parts, each encoded on its own: the inputs, the answers on OK, and the refusal on REFUSED. An
@@ -42,8 +43,9 @@ as a callback or answered, crosses as an id in a table the side handing it acros
 says whose it is, the sender's or the receiver's own, so a definition handed back reaches its owner as the very
 definition it handed out and never as a stand-in of a stand-in. The sender's carries the operations it offers, a
 bitmask, so the other side stands in for exactly those; a release is always offered. A description crosses in its
-canonical form, its names, kinds and order without any offset or size, and the reader lays it out itself: a struct
-whose name the contract's own description gives must have the same form and takes that struct's layout, a
+canonical form, its names, kinds and order without any offset or size, its `blocking` and `cancels` included, which
+matter for a description the reader does not know, such as a described definition lent on again: serving it on, the
+reader blocks and cancels as the sender's description says. The reader lays it out itself: a struct whose name the contract's own description gives must have the same form and takes that struct's layout, a
 description defining a definition the reader knows must equal it and is that description, and any other struct is
 laid out by the reader's platform's C rules. So a 32-bit program and a 64-bit one, or TypeScript and C, exchange a
 definition made at run time. The result passes the description check or the part is refused. A definition described
@@ -160,7 +162,10 @@ does not cross, a ONE_WAY of an operation that is no release crossing, a CALL of
 past what it holds. The export reads CALL, ONE_WAY, DEFINITION_CALL, DEFINITION_ONE_WAY, RELEASE, WITHDRAWN and the ANSWERs
 to its stand-ins' calls; the import reads LIST, LIST_UPDATE, ANSWER, DEFINITION_CALL, DEFINITION_ONE_WAY and RELEASE,
 and ignores a second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
-then waits out the calls in flight into what it handed across, then releases everything it held for the other: every
+then runs once, on the same provider, the cancel its description names for each call it serves on that connection
+(`cancels`, [descriptions.md](descriptions.md#what-a-dropped-connection-cancels)), with inputs copied from the running
+call's, queued like any non-blocking served call, its status ignored and what it answered released, then waits out the
+calls in flight into what it handed across, cancelled or not, then releases everything it held for the other: every
 handle, every held answer through its provider's release, and every definition entry. A stand-in for the other side
 stays valid memory and answers REFUSED at once from then on.
 
@@ -224,8 +229,9 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 6: version 5 put the capability a call is for into the SERVE record, and version 6 the connection
-and the capability a release is for into the RELEASE record; while the engine is pre-release a reshaped record serves only the version it
+surface is version 7: version 5 put the capability a call is for into the SERVE record, version 6 the connection
+and the capability a release is for into the RELEASE record, and version 7 runs the cancels of a dropped connection as
+SERVE records whose answer reaches no one; while the engine is pre-release a reshaped record serves only the version it
 lands in, so no binding below version 6 is served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the

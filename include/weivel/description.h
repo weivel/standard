@@ -254,6 +254,28 @@ typedef struct weivel_standard_described_operation {
 } weivel_standard_described_operation;
 
 /**
+ * One input copied into a cancel: `to`, a path into the cancelling operation's inputs, takes the value `from`, a path
+ * into the cancelled operation's. A path is an INPUT parameter's name, then a `.member` step through each POINTER to a
+ * struct, as `argument.token`, and ends at a scalar or a TEXT.
+ */
+typedef struct weivel_standard_described_copy {
+    const char *to;
+    const char *from;
+} weivel_standard_described_copy;
+
+/**
+ * An operation that cancels a running call of another: `operation`, called on the same provider with inputs copied
+ * from a running call of `cancelled`, makes that call answer soon. `copies` names, for every scalar and TEXT the
+ * cancelling operation takes, a struct's leading `size` aside, the one input of `cancelled` it is copied from.
+ */
+typedef struct weivel_standard_described_cancel {
+    const char *operation;
+    const char *cancelled;
+    const weivel_standard_described_copy *copies;
+    size_t copy_count;
+} weivel_standard_described_cancel;
+
+/**
  * One service's definition, described: `definition` names the struct of `types` the definition is, every struct and
  * enum its operations reach is in `types` and `enums`, and `operations` lists every function pointer the definition
  * carries, in the order the struct declares them. First shape ends at `operation_count`.
@@ -294,6 +316,13 @@ typedef struct weivel_standard_description {
      */
     const char *const *borrowing;
     size_t borrowing_count;
+    /**
+     * The operations that cancel a running call, each run once for every call of its `cancelled` a connection was
+     * serving when it dropped, so the drop waits for no call a cancel ends. A description whose `size` ends before it
+     * cancels nothing.
+     */
+    const weivel_standard_described_cancel *cancels;
+    size_t cancel_count;
 } weivel_standard_description;
 
 /** How deep `definitions` may nest below the description checked: a description nested deeper is refused. */
@@ -311,7 +340,13 @@ typedef struct weivel_standard_description {
  * definition's struct; every `blocking` name is set, names an operation that is no release, and is listed once;
  * every one of `definitions` is set, reaches its first shape and names its `definition`, no two naming the same; and
  * every DEFINITION's `type` is the `definition` of one of them; every `borrowing` name is set, names an operation
- * that is no release and takes a DEFINITION input, directly or in a struct an input points at, and is listed once.
+ * that is no release and takes a DEFINITION input, directly or in a struct an input points at, and is listed once;
+ * every cancel names an `operation` that is no release, is not `blocking` and takes as inputs only scalars, TEXTs and
+ * POINTERs to structs whose members are scalars, TEXTs or such POINTERs, no struct reaching itself, and a `cancelled`
+ * that is no release; no two cancels name the same `operation` or the same `cancelled`; and every copy's `to` is a
+ * scalar or TEXT the operation takes, a struct's leading `size` aside, named by one copy alone, so the copies name
+ * every one, and its `from` a scalar or TEXT of the cancelled operation's inputs, of the same kind and, for a U32, the
+ * same `type`.
  *
  * It then checks the description against the convention every binding builds on: an `element`, `type`, `count` or
  * `release` its kind or role leaves unused is NONE or NULL, as the member and parameter docs above say; every release
@@ -331,7 +366,8 @@ typedef struct weivel_standard_description {
  *
  * @param description Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on WEIVEL_STATUS_MALFORMED with the fault's
- * `path`, as `types[2].members[1].count`, `blocking[1]` or `definitions[0].types[2].name`, a struct holding itself
+ * `path`, as `types[2].members[1].count`, `blocking[1]`, `cancels[0].copies[1].from` or
+ * `definitions[0].types[2].name`, a struct holding itself
  * refused at the `type` of the first member, in `types` order, holding a struct that holds its own; MISSING_FIELD
  * for a NULL name or array, DUPLICATE at the later of two names, INVALID_VALUE for any other fault, and
  * MALFORMED_CALL, at path "", for a NULL description or one below its first shape.

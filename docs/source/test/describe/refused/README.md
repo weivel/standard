@@ -11,6 +11,20 @@ One header per way a header can fall outside the description grammar, each of wh
 - [borrows_release.h](../../../../../test/describe/refused/borrows_release.h) - a release tagged as borrowing
 - [bound_twice.h](../../../../../test/describe/refused/bound_twice.h) - one uint32 bound to two enums
 - [bytes_uncounted.h](../../../../../test/describe/refused/bytes_uncounted.h) - bytes with no length beside them
+- [cancels_bad_pair.h](../../../../../test/describe/refused/cancels_bad_pair.h) - a cancel whose word holding `=` is no pair
+- [cancels_blocking.h](../../../../../test/describe/refused/cancels_blocking.h) - a cancel tagged as blocking
+- [cancels_itself.h](../../../../../test/describe/refused/cancels_itself.h) - an operation tagged as cancelling itself
+- [cancels_nothing_named.h](../../../../../test/describe/refused/cancels_nothing_named.h) - a cancel tag naming no operation
+- [cancels_other_kind.h](../../../../../test/describe/refused/cancels_other_kind.h) - a cancel copying an input of another kind
+- [cancels_pair_not_taken.h](../../../../../test/describe/refused/cancels_pair_not_taken.h) - a pair filling an input the cancel does not take
+- [cancels_pair_twice.h](../../../../../test/describe/refused/cancels_pair_twice.h) - a pair filling one input twice
+- [cancels_reached_twice.h](../../../../../test/describe/refused/cancels_reached_twice.h) - a cancel whose inputs reach one struct twice
+- [cancels_release.h](../../../../../test/describe/refused/cancels_release.h) - a release tagged as cancelling
+- [cancels_tagged_twice.h](../../../../../test/describe/refused/cancels_tagged_twice.h) - an operation tagged as cancelling twice
+- [cancels_texts.h](../../../../../test/describe/refused/cancels_texts.h) - a cancel taking texts, which no copy can fill
+- [cancels_twice.h](../../../../../test/describe/refused/cancels_twice.h) - two operations cancelling one
+- [cancels_unknown.h](../../../../../test/describe/refused/cancels_unknown.h) - a cancel naming an operation the definition does not hold
+- [cancels_unresolved.h](../../../../../test/describe/refused/cancels_unresolved.h) - a cancel input the cancelled operation does not take
 - [clause_ambiguous.h](../../../../../test/describe/refused/clause_ambiguous.h) - a clause naming an enum with two uint32 members to choose from
 - [clause_two_enums.h](../../../../../test/describe/refused/clause_two_enums.h) - a clause naming two enums
 - [clause_two_members.h](../../../../../test/describe/refused/clause_two_members.h) - a clause backticking two uint32 members for one enum

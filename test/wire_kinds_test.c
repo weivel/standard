@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MOST_PARAMETERS 8
 #define MOST_ENTRIES 64
@@ -673,6 +674,7 @@ static void put_bare_description(handmade *made, const char *name, unsigned nest
     put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
+    put_u32(made, 0);
     put_u32(made, nested > 0 ? 1 : 0);
     if (nested > 0) {
         char inner[16];
@@ -761,6 +763,7 @@ static void a_received_description_within_its_limits_arrives_and_past_them_is_re
     put_u32(&made, 0);
     put_u32(&made, 0);
     put_u32(&made, 0);
+    put_u32(&made, 0);
     an_offer_is_refused(&made, "more nodes than the description limit");
     begin_offer(&made);
     put_text(&made, "d");
@@ -789,6 +792,7 @@ static void put_two_structs(handmade *made, uint32_t second_kind, const char *se
     put_text(made, third_name);
     put_u32(made, 1);
     put_member(made, "back", WEIVEL_STANDARD_DESCRIBED_STRUCT, "a");
+    put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
@@ -905,6 +909,133 @@ static void a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blockin
     changed.definitions = nested_list;
     CHECK(weivel_standard_wire_fingerprint(&changed, second, NULL) == WEIVEL_STATUS_OK);
     CHECK(memcmp(first, second, sizeof first) == 0);
+}
+
+/** A description crossing carries its cancels and their copies, which the fingerprint leaves out as it does `blocking`. */
+static void a_description_crosses_its_cancels_which_the_fingerprint_leaves_out(void) {
+    const weivel_standard_description *original = wire_cancellable_description();
+    weivel_standard_wire_contract *contract = contract_of(wire_carries_description_description());
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_description changed = *original;
+    uint8_t first[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    uint8_t second[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES];
+    crossing_table receiver;
+    offered arrived;
+    void *storage = NULL;
+    cancellable served;
+    const weivel_standard_description *laid_out;
+    size_t at;
+    memset(&served, 0, sizeof served);
+    served.size = (uint32_t)sizeof served;
+    memset(&receiver, 0, sizeof receiver);
+    CHECK(original->cancel_count == 2);
+    CHECK(cross_an_offer(contract, &served, original, &receiver, &arrived, &storage, &buffer) == WEIVEL_STATUS_OK);
+    laid_out = arrived.served_description;
+    CHECK(laid_out != NULL && laid_out != original);
+    if (laid_out != NULL && laid_out != original) {
+        CHECK(weivel_standard_description_check(laid_out, NULL) == WEIVEL_STATUS_OK);
+        CHECK(laid_out->cancel_count == original->cancel_count);
+        for (at = 0; at < laid_out->cancel_count && at < original->cancel_count; at++) {
+            const weivel_standard_described_cancel *read = &laid_out->cancels[at];
+            const weivel_standard_described_cancel *sent = &original->cancels[at];
+            CHECK(strcmp(read->operation, sent->operation) == 0 && strcmp(read->cancelled, sent->cancelled) == 0);
+            CHECK(read->copy_count == 1 && sent->copy_count == 1);
+            CHECK(strcmp(read->copies[0].to, sent->copies[0].to) == 0 &&
+                  strcmp(read->copies[0].from, sent->copies[0].from) == 0);
+        }
+    }
+    weivel_standard_wire_storage_release(storage);
+    free_table(&receiver);
+    weivel_standard_wire_buffer_release(&buffer);
+    weivel_standard_wire_contract_release(contract);
+    CHECK(weivel_standard_wire_fingerprint(original, first, NULL) == WEIVEL_STATUS_OK);
+    changed.cancels = NULL;
+    changed.cancel_count = 0;
+    CHECK(weivel_standard_wire_fingerprint(&changed, second, NULL) == WEIVEL_STATUS_OK);
+    CHECK(memcmp(first, second, sizeof first) == 0);
+}
+
+static void put_described_member(handmade *made, const char *name, uint32_t kind, uint32_t element, const char *type) {
+    put_text(made, name);
+    put_u32(made, kind);
+    put_u32(made, element);
+    put_text(made, type);
+    put_text(made, NULL);
+    put_text(made, NULL);
+}
+
+static void put_input(handmade *made, const char *name, uint32_t kind, uint32_t element, const char *type) {
+    put_text(made, name);
+    put_u32(made, kind);
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_INPUT);
+    put_u32(made, element);
+    put_text(made, type);
+    put_text(made, NULL);
+    put_text(made, NULL);
+}
+
+static void put_taking_the_chain(handmade *made, const char *name) {
+    put_text(made, name);
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_STATUS);
+    put_u32(made, 2);
+    put_input(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_input(made, "argument", WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, "link_0");
+}
+
+/** `levels` structs, each pointing twice at the next, the last holding a U64. */
+static void put_doubling_links(handmade *made, unsigned levels) {
+    char name[16];
+    char next[16];
+    unsigned at;
+    for (at = 0; at < levels; at++) {
+        snprintf(name, sizeof name, "link_%u", at);
+        snprintf(next, sizeof next, "link_%u", at + 1);
+        put_text(made, name);
+        put_u32(made, 3);
+        put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+        put_described_member(made, "a", WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, next);
+        put_described_member(made, "b", WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, next);
+    }
+    snprintf(name, sizeof name, "link_%u", levels);
+    put_text(made, name);
+    put_u32(made, 2);
+    put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+    put_described_member(made, "v", WEIVEL_STANDARD_DESCRIBED_U64, 0, NULL);
+}
+
+/** A received definition whose `cancel_handling` takes a chain of `levels` structs, each pointing twice at the next. */
+static void put_doubling_chain(handmade *made, unsigned levels) {
+    put_text(made, "w");
+    put_u32(made, levels + 2);
+    put_text(made, "w");
+    put_u32(made, 2);
+    put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+    put_described_member(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_doubling_links(made, levels);
+    put_u32(made, 0);
+    put_u32(made, 2);
+    put_taking_the_chain(made, "handle");
+    put_taking_the_chain(made, "cancel_handling");
+    put_u32(made, 0);
+    put_u32(made, 0);
+    put_u32(made, 1);
+    put_text(made, "cancel_handling");
+    put_text(made, "handle");
+    put_u32(made, 0);
+    put_u32(made, 0);
+}
+
+/**
+ * A received description whose cancel's inputs reach one struct twice is refused as it is read. Walked path by path,
+ * this one would take 2^40 steps on the reader thread.
+ */
+static void a_received_cancel_reaching_one_struct_twice_is_refused_at_once(void) {
+    static handmade made;
+    clock_t began = clock();
+    begin_offer(&made);
+    put_doubling_chain(&made, 40);
+    an_offer_is_refused(&made, "fails its check");
+    CHECK(clock() - began < 5 * CLOCKS_PER_SEC);
 }
 
 static uint64_t fuzz_state = 0xC2B2AE3D27D4EB4Full;
@@ -1189,6 +1320,7 @@ static void put_shaded_description(handmade *made, uint32_t rare) {
     put_u32(made, 0);
     put_u32(made, 0);
     put_u32(made, 0);
+    put_u32(made, 0);
 }
 
 static void a_known_struct_is_held_to_its_form_enums_and_definitions_included(void) {
@@ -1250,6 +1382,8 @@ int main(void) {
     a_definition_lacking_a_release_is_never_sent();
     the_offered_operations_are_the_ones_held_within_its_size();
     a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blocking();
+    a_description_crosses_its_cancels_which_the_fingerprint_leaves_out();
+    a_received_cancel_reaching_one_struct_twice_is_refused_at_once();
     mutated_kinds_never_reach_past_the_payload();
     an_operation_count_past_the_bytes_is_refused_on_any_width();
     the_handles_must_record_the_description_of_each_id();

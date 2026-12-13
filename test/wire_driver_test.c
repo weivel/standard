@@ -91,6 +91,8 @@ typedef struct host {
     uint64_t idled_count;
     uint64_t let_go_tokens[8];
     uint64_t let_go_count;
+    /** Set when the host serves `receipt_cancellable` natively rather than the probe. */
+    int serves_receipts;
 } host;
 
 /** 1 while the gated release has not returned, the gate set: what comes then overtook it. Under the host's lock. */
@@ -709,6 +711,32 @@ static void open_staged(host *seen, uint64_t call, uint64_t token) {
     CHECK(answer_staged(seen, call, WEIVEL_STATUS_OK, answers, sizeof answers) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
 }
 
+enum { RECEIPTS_WAIT, RECEIPTS_CANCEL };
+
+/** A native `receipt_cancellable`: `wait` holds until the gate opens, `cancel` opens it and answers the cursor. */
+static void serve_receipts(host *seen, uint64_t call, uint32_t operation, void *native) {
+    cancel_receipt *receipt = (cancel_receipt *)(void *)seen->cursor;
+    if (operation == RECEIPTS_WAIT) {
+        flag_set(&seen->entered);
+        while (!flag_read(&seen->gate)) {
+            sleep_milliseconds(1);
+        }
+    } else {
+        write_native(native, 1, &receipt, sizeof receipt);
+        flag_set(&seen->gate);
+    }
+    CHECK(weivel_standard_wire_driver_api()->answer(weivel_standard_wire_driver_engine(seen->driver), NULL, call,
+                                                    WEIVEL_STATUS_OK) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static int is_serving_receipts(host *seen) {
+    int serves;
+    weivel_standard_lock_acquire(seen->lock);
+    serves = seen->serves_receipts;
+    weivel_standard_lock_release(seen->lock);
+    return serves;
+}
+
 /**
  * Serves `scalars` and `open`. A call of GATED_FLAGS waits for the gate, which every test opens however its
  * checks went, then reads its inputs again, so a copy the driver freed or shared with a later record reads wrong.
@@ -720,6 +748,10 @@ static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t capa
     uint32_t flags;
     (void)blocking;
     CHECK(token == HOST_TOKEN || token == OTHER_TOKEN);
+    if (is_serving_receipts(seen)) {
+        serve_receipts(seen, call, operation, native);
+        return;
+    }
     if (operation == PROBE_OPEN && native != NULL) {
         open_natively(seen, call, native);
         return;
@@ -2087,6 +2119,390 @@ static void check_an_end_the_engine_starts_fails_the_importers_call_at_once(void
     free_counted_pair(&made, &provider);
 }
 
+/* Cancelling what a dropped connection was serving (spec 9.12). */
+
+/**
+ * A C `cancellable` provider: `wait` and `handle` hold their thread until a cancel naming their ticket or token lets
+ * them go, or ten seconds pass; `finds_nothing` makes every cancel find nothing to end.
+ */
+typedef struct cancellable_provider {
+    cancellable definition;
+    weivel_standard_lock *lock;
+    guarded_flag entered;
+    guarded_flag let_go;
+    uint64_t running;
+    int cancels;
+    uint64_t cancelled;
+    uint32_t cancelled_size;
+    int finds_nothing;
+} cancellable_provider;
+
+static weivel_status run_until_cancelled(cancellable_provider *provider, uint64_t ticket) {
+    weivel_standard_lock_acquire(provider->lock);
+    provider->running = ticket;
+    weivel_standard_lock_release(provider->lock);
+    flag_set(&provider->entered);
+    wait_for(&provider->let_go);
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status cancel_running(cancellable_provider *provider, uint64_t ticket, uint32_t size) {
+    int ends;
+    weivel_standard_lock_acquire(provider->lock);
+    provider->cancels++;
+    provider->cancelled = ticket;
+    provider->cancelled_size = size;
+    ends = !provider->finds_nothing && provider->running == ticket;
+    weivel_standard_lock_release(provider->lock);
+    if (ends) {
+        flag_set(&provider->let_go);
+    }
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status wait_for_ticket(void *context, uint64_t ticket) {
+    return run_until_cancelled(context, ticket);
+}
+
+static weivel_status cancel_ticket(void *context, uint64_t ticket) {
+    return cancel_running(context, ticket, 0);
+}
+
+/** The `size` a cancel reports for a request that reached it NULL. */
+#define REQUEST_WAS_NULL UINT32_MAX
+
+static weivel_status handle_request(void *context, const handling_request *argument) {
+    return run_until_cancelled(context, argument == NULL ? 0 : argument->token);
+}
+
+static weivel_status cancel_request(void *context, const handling_request *argument) {
+    return argument == NULL ? cancel_running(context, 0, REQUEST_WAS_NULL)
+                            : cancel_running(context, argument->token, argument->size);
+}
+
+static int cancels_seen(cancellable_provider *provider, uint64_t *cancelled, uint32_t *size) {
+    int cancels;
+    weivel_standard_lock_acquire(provider->lock);
+    cancels = provider->cancels;
+    *cancelled = provider->cancelled;
+    *size = provider->cancelled_size;
+    weivel_standard_lock_release(provider->lock);
+    return cancels;
+}
+
+/** An exporter serving `provider` through the engine, and an importer holding its mirror. */
+typedef struct cancellable_pair {
+    host exporter;
+    host importer;
+    const cancellable *mirror;
+} cancellable_pair;
+
+static int make_cancellable_pair(cancellable_pair *made, cancellable_provider *provider, int finds_nothing) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
+    char endpoint[512];
+    uint64_t connection = 0;
+    memset(made, 0, sizeof *made);
+    memset(provider, 0, sizeof *provider);
+    provider->definition.size = (uint32_t)sizeof provider->definition;
+    provider->definition.context = provider;
+    provider->definition.wait = wait_for_ticket;
+    provider->definition.cancel = cancel_ticket;
+    provider->definition.handle = handle_request;
+    provider->definition.cancel_handling = cancel_request;
+    provider->finds_nothing = finds_nothing;
+    provider->lock = weivel_standard_lock_create();
+    flag_initialise(&provider->entered);
+    flag_initialise(&provider->let_go);
+    CHECK(make_host(&made->exporter));
+    CHECK(make_host(&made->importer));
+    made->importer.capability = "cancellable";
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&made->exporter, &provider->definition, wire_cancellable_description(), endpoint, "cancellable",
+                      "fixture", "fixture.identity");
+    CHECK(api->contract(weivel_standard_wire_driver_engine(made->importer.driver), "cancellable",
+                        wire_cancellable_description(), NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(made->importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&made->importer, &made->importer.mirror));
+    CHECK(api->stand_in(weivel_standard_wire_driver_engine(made->importer.driver),
+                        read_seen(&made->importer, &made->importer.mirror),
+                        (const void **)&made->mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    return made->mirror != NULL;
+}
+
+static void free_cancellable_pair(cancellable_pair *made, cancellable_provider *provider) {
+    flag_set(&provider->let_go);
+    free_host(&made->importer);
+    free_host(&made->exporter);
+    flag_destroy(&provider->entered);
+    flag_destroy(&provider->let_go);
+    weivel_standard_lock_destroy(provider->lock);
+}
+
+enum { CALLS_WAIT, CALLS_HANDLE, CALLS_HANDLE_WITH_NULL };
+
+/** One `wait` or `handle` call through the mirror, made on a thread of its own. */
+typedef struct cancellable_call {
+    const cancellable *mirror;
+    int handles;
+    uint64_t ticket;
+    weivel_status status;
+    guarded_flag done;
+    started_thread thread;
+} cancellable_call;
+
+static void make_cancellable_call(void *argument) {
+    cancellable_call *call = argument;
+    handling_request request;
+    request.size = (uint32_t)sizeof request;
+    request.token = call->ticket;
+    if (call->handles == CALLS_WAIT) {
+        call->status = call->mirror->wait(call->mirror->context, call->ticket);
+    } else {
+        call->status =
+            call->mirror->handle(call->mirror->context, call->handles == CALLS_HANDLE_WITH_NULL ? NULL : &request);
+    }
+    flag_set(&call->done);
+}
+
+static int start_cancellable_call(cancellable_call *call, const cancellable *mirror, int handles, uint64_t ticket) {
+    memset(call, 0, sizeof *call);
+    call->mirror = mirror;
+    call->handles = handles;
+    call->ticket = ticket;
+    flag_initialise(&call->done);
+    return thread_start(&call->thread, make_cancellable_call, call);
+}
+
+static void join_cancellable_call(cancellable_call *call) {
+    thread_join(&call->thread);
+    flag_destroy(&call->done);
+}
+
+/** A NULL pointer in the running call reaches the cancel as NULL, never as a struct the engine made up. */
+static void check_a_null_in_the_running_call_reaches_the_cancel_as_null(void) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call call;
+    uint64_t cancelled = 1;
+    uint32_t size = 0;
+    if (make_cancellable_pair(&made, &provider, 0)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_cancellable_call(&call, made.mirror, CALLS_HANDLE_WITH_NULL, 0));
+        CHECK(wait_for(&provider.entered));
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(await_ended(&made.exporter, 1));
+        CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        CHECK(size == REQUEST_WAS_NULL);
+        CHECK(cancelled == 0);
+        CHECK(wait_for(&call.done));
+        join_cancellable_call(&call);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
+/**
+ * The exporter drops the connection while it serves a blocking `wait` (or `handle`): the cancel runs once on the same
+ * provider with the ticket (or the token, in a struct whose `size` is its own) copied, so the wait returns and the
+ * drop finishes at once, never waiting for the call's own end.
+ */
+static void check_a_drop_cancels_the_call_it_was_serving(int handles) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call call;
+    unsigned long long began;
+    uint64_t cancelled = 0;
+    uint32_t size = 0;
+    if (make_cancellable_pair(&made, &provider, 0)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_cancellable_call(&call, made.mirror, handles, 42));
+        CHECK(wait_for(&provider.entered));
+        began = milliseconds_now();
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(await_ended(&made.exporter, 1));
+        CHECK(milliseconds_now() - began < PROMPTLY_MILLISECONDS);
+        CHECK(flag_read(&provider.let_go));
+        CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        CHECK(cancelled == 42);
+        CHECK(size == (handles ? (uint32_t)sizeof(handling_request) : 0u));
+        CHECK(wait_for(&call.done));
+        CHECK(call.status != WEIVEL_STATUS_OK);
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(await_ended(&made.importer, 1));
+        sleep_milliseconds(50);
+        CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        join_cancellable_call(&call);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
+/** A cancel that finds nothing to end leaves the drop waiting for the call in flight, as a drop always did. */
+static void check_a_cancel_finding_nothing_leaves_the_drop_waiting(void) {
+    cancellable_pair made;
+    cancellable_provider provider;
+    cancellable_call call;
+    uint64_t cancelled = 0;
+    uint32_t size = 0;
+    if (make_cancellable_pair(&made, &provider, 1)) {
+        CHECK(await_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(start_cancellable_call(&call, made.mirror, 0, 7));
+        CHECK(wait_for(&provider.entered));
+        weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+        CHECK(wait_for(&call.done));
+        sleep_milliseconds(200);
+        CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        CHECK(read_int(&made.exporter, &made.exporter.ended) == 0);
+        flag_set(&provider.let_go);
+        CHECK(await_ended(&made.exporter, 1));
+        CHECK(cancels_seen(&provider, &cancelled, &size) == 1);
+        join_cancellable_call(&call);
+    }
+    free_cancellable_pair(&made, &provider);
+}
+
+/** A C `receipt_cancellable`: `wait` holds until `cancel` lets it go, and `cancel` answers a receipt. */
+typedef struct receipt_provider {
+    receipt_cancellable definition;
+    weivel_standard_lock *lock;
+    guarded_flag entered;
+    guarded_flag let_go;
+    char receipts[4];
+    int answered;
+    int released;
+} receipt_provider;
+
+static weivel_status receipt_wait(void *context, uint64_t ticket) {
+    receipt_provider *provider = context;
+    (void)ticket;
+    flag_set(&provider->entered);
+    wait_for(&provider->let_go);
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status receipt_cancel(void *context, uint64_t ticket, cancel_receipt **receipt) {
+    receipt_provider *provider = context;
+    (void)ticket;
+    weivel_standard_lock_acquire(provider->lock);
+    *receipt = (cancel_receipt *)(void *)&provider->receipts[provider->answered++ % 4];
+    weivel_standard_lock_release(provider->lock);
+    flag_set(&provider->let_go);
+    return WEIVEL_STATUS_OK;
+}
+
+static void receipt_release(void *context, cancel_receipt *receipt) {
+    receipt_provider *provider = context;
+    (void)receipt;
+    weivel_standard_lock_acquire(provider->lock);
+    provider->released++;
+    weivel_standard_lock_release(provider->lock);
+}
+
+/** How many receipts the provider answered and released, waiting up to ten seconds for the two to agree. */
+static int receipts_settled(receipt_provider *provider, int *answered) {
+    time_t deadline = time(NULL) + 10;
+    int released;
+    do {
+        weivel_standard_lock_acquire(provider->lock);
+        *answered = provider->answered;
+        released = provider->released;
+        weivel_standard_lock_release(provider->lock);
+        if (*answered > 0 && released == *answered) {
+            return 1;
+        }
+        sleep_milliseconds(1);
+    } while (time(NULL) <= deadline);
+    return 0;
+}
+
+/** One `wait` through a `receipt_cancellable` mirror, made on a thread of its own. */
+typedef struct receipt_call {
+    const receipt_cancellable *mirror;
+    weivel_status status;
+    started_thread thread;
+} receipt_call;
+
+static void make_receipt_call(void *argument) {
+    receipt_call *call = argument;
+    call->status = call->mirror->wait(call->mirror->context, 5);
+}
+
+static int start_receipt_call(receipt_call *call, const void *mirror) {
+    memset(call, 0, sizeof *call);
+    call->mirror = mirror;
+    return thread_start(&call->thread, make_receipt_call, call);
+}
+
+/** A handle the cancel a drop runs answers is released through its provider's release, as nothing sends it. */
+static void check_a_cancel_releases_the_handle_it_answered(void) {
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
+    receipt_provider provider;
+    host exporter;
+    host importer;
+    receipt_call call;
+    char endpoint[512];
+    uint64_t connection = 0;
+    const void *mirror = NULL;
+    int answered = 0;
+    memset(&provider, 0, sizeof provider);
+    provider.definition.size = (uint32_t)sizeof provider.definition;
+    provider.definition.context = &provider;
+    provider.definition.wait = receipt_wait;
+    provider.definition.cancel = receipt_cancel;
+    provider.definition.release_receipt = receipt_release;
+    provider.lock = weivel_standard_lock_create();
+    flag_initialise(&provider.entered);
+    flag_initialise(&provider.let_go);
+    CHECK(make_host(&exporter));
+    CHECK(make_host(&importer));
+    importer.capability = "receipts";
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_described(&exporter, &provider.definition, wire_receipt_cancellable_description(), endpoint, "receipts",
+                      "fixture", "fixture.identity");
+    CHECK(api->contract(weivel_standard_wire_driver_engine(importer.driver), "receipts",
+                        wire_receipt_cancellable_description(), NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.mirror));
+    CHECK(api->stand_in(weivel_standard_wire_driver_engine(importer.driver), read_seen(&importer, &importer.mirror),
+                        &mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (mirror != NULL && await_seen(&exporter, &exporter.accepted) && start_receipt_call(&call, mirror)) {
+        CHECK(wait_for(&provider.entered));
+        weivel_standard_wire_driver_end(exporter.driver, read_seen(&exporter, &exporter.accepted));
+        CHECK(await_ended(&exporter, 1));
+        CHECK(receipts_settled(&provider, &answered));
+        CHECK(answered == 1);
+        thread_join(&call.thread);
+    }
+    flag_set(&provider.let_go);
+    free_host(&importer);
+    free_host(&exporter);
+    flag_destroy(&provider.entered);
+    flag_destroy(&provider.let_go);
+    weivel_standard_lock_destroy(provider.lock);
+}
+
+/** The same served natively by the host: the handle reaches the host's `release` as a RELEASE record. */
+static void check_a_host_cancel_releases_the_handle_it_answered(void) {
+    served_pair made;
+    receipt_call call;
+    if (make_served_pair_of(&made, "receipts", wire_receipt_cancellable_description(),
+                            WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, 0, 1)) {
+        weivel_standard_lock_acquire(made.exporter.lock);
+        made.exporter.serves_receipts = 1;
+        weivel_standard_lock_release(made.exporter.lock);
+        if (await_seen(&made.exporter, &made.exporter.accepted) && start_receipt_call(&call, made.definition)) {
+            CHECK(wait_for(&made.exporter.entered));
+            weivel_standard_wire_driver_end(made.exporter.driver, read_seen(&made.exporter, &made.exporter.accepted));
+            CHECK(await_ended(&made.exporter, 1));
+            CHECK(await_seen(&made.exporter, &made.exporter.releases));
+            CHECK(read_seen(&made.exporter, &made.exporter.released) == (uint64_t)(uintptr_t)made.exporter.cursor);
+            thread_join(&call.thread);
+        }
+    }
+    flag_set(&made.exporter.gate);
+    free_served_pair(&made);
+}
+
 int main(void) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -2119,6 +2535,12 @@ int main(void) {
     check_destroy_runs_every_engine_release_at_a_ceiling_of_one();
     check_an_ending_export_fails_the_importers_call_at_once();
     check_an_ending_export_fails_the_importers_served_call_at_once();
+    check_a_drop_cancels_the_call_it_was_serving(0);
+    check_a_drop_cancels_the_call_it_was_serving(1);
+    check_a_cancel_finding_nothing_leaves_the_drop_waiting();
+    check_a_null_in_the_running_call_reaches_the_cancel_as_null();
+    check_a_cancel_releases_the_handle_it_answered();
+    check_a_host_cancel_releases_the_handle_it_answered();
     check_an_ending_import_is_heard_by_the_exporter_at_once();
     check_an_end_the_engine_starts_fails_the_importers_call_at_once();
     check_the_release_thread_never_waits_on_a_dropped_handle();

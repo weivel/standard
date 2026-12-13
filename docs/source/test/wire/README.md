@@ -7,7 +7,7 @@ What the wire's tests share: a contract reaching every kind of bytes the wire ca
 - [engine_pair.c](../../../../test/wire/engine_pair.c) - two engines in one process over an in-memory pair of connections
 - [engine_pair.h](../../../../test/wire/engine_pair.h) - the pair's functions
 - [export.h](../../../../test/wire/export.h) - the export macro of the shared library answering the contracts' descriptions
-- [kinds.h](../../../../test/wire/kinds.h) - contracts carrying a definition handed in, one lent for the call alone, one answered, an answer holding one, and a definition described beside its description in either order
+- [kinds.h](../../../../test/wire/kinds.h) - contracts carrying a definition handed in, one lent for the call alone, one answered, an answer holding one, a definition described beside its description in either order, and one whose calls a drop cancels in both forms of `@cancels`
 - [probe.h](../../../../test/wire/probe.h) - a contract reaching every kind the wire carries
 - [samples.c](../../../../test/wire/samples.c) - a sample in every member kind, outlines, deep comparisons and handles crossing as their address
 - [samples.h](../../../../test/wire/samples.h) - the shared samples' declarations and the probe's operations by name

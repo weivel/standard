@@ -499,6 +499,14 @@ static void print_description_layouts(void) {
     FIELD(weivel_standard_described_operation, parameters);
     FIELD(weivel_standard_described_operation, parameter_count);
     SIZE(weivel_standard_described_operation);
+    FIELD(weivel_standard_described_copy, to);
+    FIELD(weivel_standard_described_copy, from);
+    SIZE(weivel_standard_described_copy);
+    FIELD(weivel_standard_described_cancel, operation);
+    FIELD(weivel_standard_described_cancel, cancelled);
+    FIELD(weivel_standard_described_cancel, copies);
+    FIELD(weivel_standard_described_cancel, copy_count);
+    SIZE(weivel_standard_described_cancel);
     FIELD(weivel_standard_description, size);
     FIELD(weivel_standard_description, definition);
     FIELD(weivel_standard_description, types);
@@ -514,6 +522,8 @@ static void print_description_layouts(void) {
     FIELD(weivel_standard_description, answered_by);
     FIELD(weivel_standard_description, borrowing);
     FIELD(weivel_standard_description, borrowing_count);
+    FIELD(weivel_standard_description, cancels);
+    FIELD(weivel_standard_description, cancel_count);
     SIZE(weivel_standard_description);
 }
 

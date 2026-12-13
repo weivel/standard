@@ -845,16 +845,23 @@ static weivel_standard_wire_engine *bare_engine(const weivel_standard_wire_engin
     return engine;
 }
 
-/** A binding built before the RELEASE record was reshaped is served no table and no engine. */
+/** The version that reshaped the RELEASE record, the oldest a binding may be built at. */
+#define RELEASE_RESHAPED_VERSION 6u
+
+/**
+ * A binding built before the RELEASE record was reshaped is served no table and no engine, and one built since, the
+ * cancels of version 7 reshaping no record, is served.
+ */
 static void check_a_binding_older_than_the_release_record_is_refused(void) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     weivel_standard_wire_engine_options options;
     weivel_standard_wire_engine *engine = NULL;
-    CHECK(weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1) == NULL);
+    CHECK(weivel_standard_wire_engine_api(RELEASE_RESHAPED_VERSION - 1) == NULL);
+    CHECK(weivel_standard_wire_engine_api(RELEASE_RESHAPED_VERSION) != NULL);
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
-    options.version = WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1;
+    options.version = RELEASE_RESHAPED_VERSION - 1;
     options.submit = refuse_runs;
     CHECK(api->create(&options, &engine) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED && engine == NULL);
 }

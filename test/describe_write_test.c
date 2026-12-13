@@ -103,6 +103,7 @@ static describe_service service_of(const char *definition, const char *symbol, c
 
 const weivel_standard_description *nested_description_of(void);
 const weivel_standard_description *scanned_description_of(void);
+const weivel_standard_description *cancels_description_of(void);
 
 static const int PROBE_DEFINITION = 1;
 static const int LENDER_DEFINITION = 2;
@@ -133,7 +134,9 @@ static void writes_each_golden_source(void) {
     static const char *const nested_elsewhere[] = {"probe_remote"};
     static const char *const scanned[] = {FIXTURE("nested_remote.h"), FIXTURE("nested.h")};
     static const char *const scanned_includes[] = {"nested_remote.h", "nested.h"};
-    golden_case cases[7];
+    static const char *const cancels[] = {FIXTURE("cancels.h")};
+    static const char *const cancels_includes[] = {"cancels.h"};
+    golden_case cases[8];
     size_t at;
     restated_names = standard;
     restated_names.status = "probe_status";
@@ -182,6 +185,12 @@ static void writes_each_golden_source(void) {
     cases[6].names = nested_names;
     cases[6].service = service_of("probe_lender", "scanned_description_of", "scanned_", NULL);
     cases[6].service.answered_by = "probe_lender_definition";
+    cases[7].golden = "cancels.c";
+    cases[7].paths = cancels;
+    cases[7].includes = cancels_includes;
+    cases[7].header_count = COUNT_OF(cancels);
+    cases[7].names = standard;
+    cases[7].service = service_of("probe_waiter", "cancels_description_of", "cancels_", NULL);
     for (at = 0; at < COUNT_OF(cases); at++) {
         writes_the_golden_source(&cases[at]);
     }
@@ -275,6 +284,29 @@ static void refuses_what_it_cannot_write(void) {
     describe_model_release(&model);
 }
 
+/** golden/cancels.c is compiled into this test, so both forms of `@cancels` are proven to build and to check. */
+static void compiles_the_golden_cancels_into_a_description_that_checks(void) {
+    const weivel_standard_description *waiter = cancels_description_of();
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    if (weivel_standard_description_check(waiter, &refusal) != WEIVEL_STATUS_OK) {
+        fprintf(stderr, "golden/cancels.c is refused by the check at %s: %s\n",
+                refusal.path == NULL ? "(none)" : refusal.path, refusal.detail == NULL ? "(none)" : refusal.detail);
+        weivel_standard_refusal_release(&refusal);
+        check_failures++;
+        return;
+    }
+    CHECK(waiter->cancel_count == 2);
+    if (waiter->cancel_count == 2) {
+        check_text(waiter->cancels[0].operation, "cancel", "golden cancels[0].operation");
+        check_text(waiter->cancels[0].cancelled, "wait", "golden cancels[0].cancelled");
+        CHECK(waiter->cancels[0].copy_count == 1);
+        check_text(waiter->cancels[1].cancelled, "handle", "golden cancels[1].cancelled");
+        CHECK(waiter->cancels[1].copy_count == 5);
+        check_text(waiter->cancels[1].copies[4].to, "receipt", "golden cancels[1].copies[4].to");
+        check_text(waiter->cancels[1].copies[4].from, "argument.token", "golden cancels[1].copies[4].from");
+    }
+}
+
 /** golden/probe.c is compiled into this test, so the golden source of every form is proven to build and to check. */
 static void compiles_the_golden_probe_into_a_description_that_checks(void) {
     const weivel_standard_description *probe = probe_description_of();
@@ -364,6 +396,7 @@ static void refuses_a_definition_reaching_itself(void) {
 
 int main(void) {
     compiles_the_golden_probe_into_a_description_that_checks();
+    compiles_the_golden_cancels_into_a_description_that_checks();
     compiles_the_golden_nested_into_a_description_that_checks();
     compiles_the_golden_scanned_into_a_description_calling_the_remote();
     refuses_a_definition_reaching_itself();

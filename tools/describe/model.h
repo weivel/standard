@@ -60,10 +60,18 @@ typedef struct describe_item {
     char *release;
 } describe_item;
 
+/** One input a cancel copies: the path `to` in the cancelling operation's inputs and `from` in the cancelled one's. */
+typedef struct describe_copy {
+    char *to;
+    char *from;
+} describe_copy;
+
 /**
  * A function pointer of a definition: an operation answering the status type (`returns` STATUS) or a release
  * (`returns` NOTHING), whose `frees` names the type its one parameter after the context points at. `blocking` when
  * its doc carries the tag `@blocking`, and `borrowing` when it carries `@borrows`, which only an operation may.
+ * `cancelled` names the operation its `@cancels` tag names, NULL when it carries none, and `copies` then holds every
+ * scalar and text it takes, in parameter and member order, each with the path it is copied from.
  */
 typedef struct describe_operation {
     char *name;
@@ -76,6 +84,9 @@ typedef struct describe_operation {
     char *frees;
     int blocking;
     int borrowing;
+    char *cancelled;
+    describe_copy *copies;
+    size_t copy_count;
 } describe_operation;
 
 /**

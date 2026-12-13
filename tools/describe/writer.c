@@ -239,6 +239,64 @@ static int has_borrowing(const describe_type *definition) {
     return 0;
 }
 
+static int has_cancels(const describe_type *definition) {
+    size_t at;
+    for (at = 0; at < definition->operation_count; at++) {
+        if (definition->operations[at].cancelled != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void put_copies(writing *state, const describe_operation *operation) {
+    size_t at;
+    if (operation->copy_count == 0) {
+        return;
+    }
+    put(state, "static const weivel_standard_described_copy %s%s_copies[] = {\n", state->prefix, operation->name);
+    for (at = 0; at < operation->copy_count; at++) {
+        put(state, "    {.to = \"%s\", .from = \"%s\"}%s\n", operation->copies[at].to, operation->copies[at].from,
+            at + 1 == operation->copy_count ? "};" : ",");
+    }
+    put(state, "\n");
+}
+
+static void put_cancel(writing *state, const describe_operation *operation, const char *after) {
+    const char *prefix = state->prefix;
+    const char *name = operation->name;
+    put(state, "    {.operation = \"%s\",\n     .cancelled = \"%s\",\n", name, operation->cancelled);
+    if (operation->copy_count == 0) {
+        put(state, "     .copies = NULL,\n     .copy_count = 0}%s\n", after);
+    } else {
+        put(state, "     .copies = %s%s_copies,\n", prefix, name);
+        put(state, "     .copy_count = sizeof(%s%s_copies) / sizeof(%s%s_copies[0])}%s\n", prefix, name, prefix, name,
+            after);
+    }
+}
+
+/** Each cancelling operation's copies, then the cancels naming them, in the order the struct declares them. */
+static void put_cancels(writing *state, const describe_type *definition) {
+    size_t last = 0;
+    size_t at;
+    if (!has_cancels(definition)) {
+        return;
+    }
+    for (at = 0; at < definition->operation_count; at++) {
+        put_copies(state, &definition->operations[at]);
+        if (definition->operations[at].cancelled != NULL) {
+            last = at;
+        }
+    }
+    put(state, "static const weivel_standard_described_cancel %scancels[] = {\n", state->prefix);
+    for (at = 0; at < definition->operation_count; at++) {
+        if (definition->operations[at].cancelled != NULL) {
+            put_cancel(state, &definition->operations[at], at == last ? "};" : ",");
+        }
+    }
+    put(state, "\n");
+}
+
 static void put_description(writing *state, const describe_reach *reach) {
     const char *prefix = state->prefix;
     put(state, "static const weivel_standard_description %sdescription = {\n", prefix);
@@ -268,10 +326,16 @@ static void put_description(writing *state, const describe_reach *reach) {
     }
     put(state, "    .answered_by = %s,\n", state->answered_by == NULL ? "NULL" : state->answered_by);
     if (!has_borrowing(reach->definition)) {
-        put(state, "    .borrowing = NULL,\n    .borrowing_count = 0};\n\n");
+        put(state, "    .borrowing = NULL,\n    .borrowing_count = 0,\n");
     } else {
         put(state, "    .borrowing = %sborrowing,\n", prefix);
-        put(state, "    .borrowing_count = sizeof(%sborrowing) / sizeof(%sborrowing[0])};\n\n", prefix, prefix);
+        put(state, "    .borrowing_count = sizeof(%sborrowing) / sizeof(%sborrowing[0]),\n", prefix, prefix);
+    }
+    if (!has_cancels(reach->definition)) {
+        put(state, "    .cancels = NULL,\n    .cancel_count = 0};\n\n");
+    } else {
+        put(state, "    .cancels = %scancels,\n", prefix);
+        put(state, "    .cancel_count = sizeof(%scancels) / sizeof(%scancels[0])};\n\n", prefix, prefix);
     }
 }
 
@@ -434,6 +498,7 @@ static void put_arrays(writing *state, const describe_reach *reach) {
     put_enums(state, reach);
     put_operations(state, reach->definition);
     put_blocking(state, reach->definition);
+    put_cancels(state, reach->definition);
     put_definitions(state, reach);
     put_description(state, reach);
 }

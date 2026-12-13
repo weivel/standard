@@ -135,6 +135,70 @@ typedef struct ninefold {
     weivel_status (*ninth)(void *context, uint64_t value);
 } ninefold;
 
+/** What a handling is handed. First shape ends at `token`. */
+typedef struct handling_request {
+    uint32_t size;
+    uint64_t token;
+} handling_request;
+
+/**
+ * Waits and handles until cancelled, each running call cancelled by its own operation when the connection serving it
+ * drops: `cancel` copies `wait`'s ticket, `cancel_handling` the token of the request `handle` points at. First shape
+ * ends at `cancel_handling`.
+ */
+typedef struct cancellable {
+    uint32_t size;
+    void *context;
+    /** Waits until `ticket` is cancelled. @blocking until it is cancelled. */
+    weivel_status (*wait)(void *context, uint64_t ticket);
+    /** Ends the wait of `ticket`. @cancels wait as the wait's ticket names it. */
+    weivel_status (*cancel)(void *context, uint64_t ticket);
+    /** Handles `argument` until it is cancelled. @blocking until it is cancelled. */
+    weivel_status (*handle)(void *context, const handling_request *argument);
+    /** Ends the handling of `argument`. @cancels handle as the handling's token names it. */
+    weivel_status (*cancel_handling)(void *context, const handling_request *argument);
+} cancellable;
+
+typedef struct cancel_receipt cancel_receipt;
+
+/** A wait whose cancel answers a handle, which a drop's cancel must release. First shape ends at `release_receipt`. */
+typedef struct receipt_cancellable {
+    uint32_t size;
+    void *context;
+    /** Waits until `ticket` is cancelled. @blocking until it is cancelled. */
+    weivel_status (*wait)(void *context, uint64_t ticket);
+    /**
+     * Ends the wait of `ticket`. @cancels wait and answers a receipt.
+     *
+     * @param receipt the consumer's empty handle, freed by `release_receipt`. Required.
+     */
+    weivel_status (*cancel)(void *context, uint64_t ticket, cancel_receipt **receipt);
+    void (*release_receipt)(void *context, cancel_receipt *receipt);
+} receipt_cancellable;
+
+
+/** A listener a drop cancels: `stop` ends a `hear` of the same value. First shape ends at `stop`. */
+typedef struct stoppable_listener {
+    uint32_t size;
+    void *context;
+    weivel_status (*hear)(void *context, uint64_t value);
+    /** Ends the hearing of `value`. @cancels hear */
+    weivel_status (*stop)(void *context, uint64_t value);
+} stoppable_listener;
+
+/** Takes a stoppable listener and answers a handle. First shape ends at `release_subscription`. */
+typedef struct stoppable_subscriptions {
+    uint32_t size;
+    void *context;
+    /**
+     * Subscribes `heard`.
+     *
+     * @param answered the consumer's empty handle, freed by `release_subscription`. Required.
+     */
+    weivel_status (*subscribe)(void *context, const stoppable_listener *heard, subscription **answered);
+    void (*release_subscription)(void *context, subscription *answered);
+} stoppable_subscriptions;
+
 WIRE_PROBE_API const weivel_standard_description *wire_takes_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_answers_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_description(void);
@@ -142,5 +206,8 @@ WIRE_PROBE_API const weivel_standard_description *wire_carries_description_descr
 WIRE_PROBE_API const weivel_standard_description *wire_ninefold_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_subscriptions_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_takes_offer_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_cancellable_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_receipt_cancellable_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_stoppable_subscriptions_description(void);
 
 #endif

@@ -1124,6 +1124,115 @@ static void check_releasing_a_handle_refuses_serves_queued_for_what_its_call_len
     flag_destroy(&queued.returned);
 }
 
+
+/* A drop's cancel queued for a lent definition whose lending handle is then released. */
+
+static const stoppable_listener *kept_stoppable;
+
+static weivel_status keep_stoppable(void *context, const stoppable_listener *heard, subscription **answered) {
+    (void)context;
+    kept_stoppable = heard;
+    *answered = (subscription *)(void *)&the_subscription;
+    return WEIVEL_STATUS_OK;
+}
+
+static void hear_stoppable(void *argument) {
+    hearing *heard = argument;
+    heard->status = kept_stoppable->hear(kept_stoppable->context, 3);
+    flag_set(&heard->returned);
+}
+
+/** 1 once a SERVE of the gated token's operation `operation` waits in the record queue. */
+static int serve_queued_of(pair_side *side, uint32_t operation) {
+    engine *queued = (engine *)(void *)side->engine;
+    time_t deadline = time(NULL) + 10;
+    for (;;) {
+        const engine_record *record;
+        int found = 0;
+        weivel_standard_lock_acquire(queued->queue);
+        for (record = queued->records; record != NULL && !found; record = record->next) {
+            found = record->length >= 32 && wire_get_u32(record->bytes) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE &&
+                    wire_get_u64(record->bytes + 16) == GATED_TOKEN && wire_get_u32(record->bytes + 28) == operation;
+        }
+        weivel_standard_lock_release(queued->queue);
+        if (found) {
+            return 1;
+        }
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+}
+
+/**
+ * The binding holds a `hear` into its lent listener when the connection ends, so the drop's `stop` waits queued behind
+ * it; releasing the subscription then takes that queued cancel back, which lets it go and counts no served call out.
+ */
+static void check_a_queued_cancel_taken_back_by_a_release_counts_no_served_call_out(void) {
+    pair made;
+    host_binding binding;
+    stoppable_subscriptions provider;
+    weivel_standard_wire_engine_adoption adoption;
+    hearing held;
+    releasing release;
+    started_thread holding_thread;
+    started_thread releasing_thread;
+    engine *importer;
+    uint64_t adopted = 0;
+    uint64_t generation = 0;
+    uint32_t served = 0;
+    memset(&binding, 0, sizeof binding);
+    flag_initialise(&binding.gated_seen);
+    flag_initialise(&binding.gate);
+    flag_initialise(&held.returned);
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.subscribe = keep_stoppable;
+    provider.release_subscription = note_subscription_released;
+    kept_stoppable = NULL;
+    CHECK(pair_make(&made, NULL));
+    importer = (engine *)(void *)made.importer.engine;
+    made.importer.user = &binding;
+    made.importer.on_record = act_as_host;
+    CHECK(stand_served_as(&made, "stoppable_subscriptions", wire_stoppable_subscriptions_description(),
+                          WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &provider));
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = GATED_TOKEN;
+    adoption.description = wire_stoppable_subscriptions_description()->definitions[0];
+    CHECK(made.importer.api->adopt(made.importer.engine, &adoption, &adopted, &generation) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    release.side = &made.importer;
+    release.reference = subscribe_adopted(&made, &binding, adopted);
+    CHECK(release.reference != 0 && kept_stoppable != NULL);
+    if (release.reference != 0 && kept_stoppable != NULL) {
+        CHECK(thread_start(&holding_thread, hear_stoppable, &held));
+        CHECK(await_flag(&binding.gated_seen));
+        CHECK(made.importer.api->end(made.importer.engine, made.importer.connection, 0, NULL) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(serve_queued_of(&made.importer, 1));
+        CHECK(thread_start(&releasing_thread, release_reference, &release));
+        thread_join(&releasing_thread);
+        flag_set(&binding.gate);
+        thread_join(&holding_thread);
+        sleep_milliseconds(200);
+        weivel_standard_lock_acquire(importer->counts);
+        served = importer->import_served_nonblocking;
+        weivel_standard_lock_release(importer->counts);
+        CHECK(served == 0);
+        if (served != 0) {
+            fprintf(stderr, "import_served_nonblocking is %u\n", (unsigned)served);
+        }
+    }
+    made.importer.api->release(made.importer.engine, adopted, NULL);
+    pair_free(&made);
+    flag_destroy(&binding.gated_seen);
+    flag_destroy(&binding.gate);
+    flag_destroy(&held.returned);
+}
+
 /* What a binding holds stays sound while the engine frees, refuses and counts around it. */
 
 /** Stands the subscriptions provider and adopts the binding's gated listener, answering the adopted reference. */
@@ -1684,6 +1793,7 @@ int main(void) {
     RUN(check_an_adopted_definition_is_served_as_serve_records);
     RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
     RUN(check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent);
+    RUN(check_a_queued_cancel_taken_back_by_a_release_counts_no_served_call_out);
     RUN(check_a_handle_reference_outliving_its_handle_answers_ended);
     RUN(check_a_marked_call_is_marked_before_its_frame_leaves);
     RUN(check_two_marked_threads_each_refuse_what_is_nested_in_their_wait);

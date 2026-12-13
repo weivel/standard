@@ -14,6 +14,12 @@ describe_outcome describe_parse(describe_model *model, const char *path, const c
 /** Resolves every item of a model whose every header is parsed. */
 describe_outcome describe_resolve(describe_model *model, const describe_names *names, describe_refusal *refusal);
 
+/**
+ * Resolves the `@cancels` tag of every operation carrying one into its `cancelled` and `copies`, once every item is
+ * resolved and every operation's `blocking` read.
+ */
+describe_outcome describe_resolve_cancels(describe_model *model, describe_refusal *refusal);
+
 /** `spelling` as C writes it, `const char *const *`; NULL when memory runs out. */
 char *describe_spelling_text(const describe_spelling *spelling);
 

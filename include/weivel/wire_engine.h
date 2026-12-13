@@ -48,9 +48,11 @@
  * field, record kind, staged kind or outcome appended, and with each record that changes shape. Version 5 put the
  * capability a call is for into the SERVE record, and version 6 the connection and the capability a release is for
  * into the RELEASE record; while the engine is pre-release a reshape serves only the version it lands in
- * (spec 10.10), so no binding below version 6 is served.
+ * (spec 10.10), so no binding below version 6 is served. Version 7 cancels what a dropped connection was serving
+ * (spec 9.12): a SERVE may run a cancel its description names, whose answer reaches no one. It reshapes no record, so
+ * a version 6 binding, which answers every SERVE, is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 6u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 7u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -276,7 +278,10 @@ typedef enum weivel_standard_wire_engine_record_kind {
      * `u64` call, `u64` token, `u32` capability, `u32` operation, `u32` blocking, `u64` native arguments or 0, then
      * staged inputs. The capability is its index in the provider's list (0 for a provider of one capability and for an
      * adopted definition), and the operation is that capability's. The call is what `answer` names; the binding answers
-     * every SERVE it is handed, a connection's end included.
+     * every SERVE it is handed, a connection's end included. When a connection drops, each call it served whose
+     * operation a cancel of the description names is cancelled by a SERVE of the cancelling operation, never blocking,
+     * its inputs copied from the running call's; the engine ignores its status and releases what it answered or
+     * refused, and the drop waits out the running call as before.
      */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE = 2,
     /**

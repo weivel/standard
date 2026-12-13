@@ -26,11 +26,32 @@ static void record_host_release(engine_run *run, size_t release, void *released)
 
 /* Runs. */
 
+static void serving_unlink(engine_run *run) {
+    engine_connection *connection = run->connection;
+    engine_run **link;
+    weivel_standard_lock_acquire(connection->lock);
+    for (link = &connection->serving_runs; *link != NULL; link = &(*link)->serving_next) {
+        if (*link == run) {
+            *link = run->serving_next;
+            break;
+        }
+    }
+    weivel_standard_lock_release(connection->lock);
+    run->serving = 0;
+}
+
 void engine_run_free(engine_run *run) {
     size_t at;
     if (run == NULL) {
         return;
     }
+    if (run->serving) {
+        serving_unlink(run);
+    }
+    for (at = 0; at < run->block_count; at++) {
+        weivel_standard_memory_release(run->blocks[at]);
+    }
+    weivel_standard_memory_release(run->blocks);
     for (at = 0; run->storages != NULL && run->shape != NULL &&
                  at + 1 < run->shape->description->operations[run->operation].parameter_count;
          at++) {
@@ -70,7 +91,7 @@ static int is_host_provider(const engine_provider *provider) {
 
 /** 1 for a call a HOST or HOST_NATIVE provider answers through `answer`, never through `run`. */
 static int is_host_run(const engine_run *run) {
-    return run->kind == RUN_SERVE && is_host_provider(run->provider);
+    return (run->kind == RUN_SERVE || run->kind == RUN_CANCEL) && is_host_provider(run->provider);
 }
 
 /**
@@ -397,14 +418,25 @@ static engine_run *new_run(engine_connection *connection, const call_target *tar
     return run;
 }
 
-static void count_run_in(engine_connection *connection, engine_run *run, call_target *target) {
+/**
+ * Counts a served call in and links it on `serving_runs` under the one lock a drop takes the cancels with, so a drop
+ * sees it counted and linked or neither; answers its cancel when the connection ended first, the drop's cancels
+ * already taken.
+ */
+static engine_run *count_run_in(engine_connection *connection, engine_run *run, call_target *target) {
+    engine_run *cancels;
+    run->ended = NULL;
     weivel_standard_lock_acquire(connection->lock);
     connection->runs_in_flight++;
-    weivel_standard_lock_release(connection->lock);
     if (target->provider != NULL) {
         engine_provider_count(connection->engine, target->provider, 1);
     }
-    run->ended = NULL;
+    run->serving_next = connection->serving_runs;
+    connection->serving_runs = run;
+    run->serving = 1;
+    cancels = connection->state == STATE_ENDED ? engine_cancels_take_locked(connection) : NULL;
+    weivel_standard_lock_release(connection->lock);
+    return cancels;
 }
 
 static void undo_target(engine_connection *connection, call_target *target) {
@@ -413,9 +445,12 @@ static void undo_target(engine_connection *connection, call_target *target) {
     }
 }
 
-/** Answers a call counted in and never made, undoing every count it took. */
+/** Answers a call counted in and never made, undoing every count it took once no drop can cancel it. */
 static void refuse_counted_run(engine_connection *connection, engine_run *run, call_target *target, const char *detail,
                                uint32_t status) {
+    if (run->serving) {
+        serving_unlink(run);
+    }
     engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
     engine_refuse_call(connection, target->shape, run->operation, run->call, detail, status, 1);
     engine_count_served_out(connection, (int)run->blocking);
@@ -643,10 +678,15 @@ static engine_record *unqueue_serves(engine *engine, engine_connection *connecti
     return taken;
 }
 
+/** Refuses a run whose SERVE record was taken back unhanded; a cancel's is let go, as no one awaits its answer. */
 static void refuse_unqueued_run(engine_connection *connection, uint64_t id) {
     engine_run *run = take_run_of(connection->engine, id, 1);
     call_target target;
     if (run == NULL) {
+        return;
+    }
+    if (run->kind == RUN_CANCEL) {
+        finish_run(run);
         return;
     }
     memset(&target, 0, sizeof target);
@@ -693,6 +733,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     uint64_t cause;
     size_t prefix = into_definition ? 16 : 12;
     engine_run *run;
+    engine_run *cancels;
     int nested;
     weivel_status status;
     memset(&target, 0, sizeof target);
@@ -746,17 +787,17 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
         undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
-    run->ended = NULL;
-    count_run_in(connection, run, &target);
     run->target = target.target;
     if (target.entry != NULL) {
         run->entry = target.entry->id;
     }
+    cancels = count_run_in(connection, run, &target);
     if (is_host_provider(target.provider)) {
         serve_on_host(connection, run, &target);
     } else if (!submit_run(connection->engine, run)) {
         refuse_counted_run(connection, run, &target, POOL_REFUSAL, WEIVEL_STATUS_REFUSED);
     }
+    engine_cancels_submit(connection->engine, cancels);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -1063,9 +1104,16 @@ static void run_release(engine_run *run) {
     }
 }
 
+/**
+ * @implNote The run leaves `serving_runs` before any count is undone, under the lock a drop takes the cancels with, so
+ * a drop never cancels into a provider or a lent definition the run no longer holds.
+ */
 static void finish_run(engine_run *run) {
     engine_connection *connection = run->connection;
     engine *engine = connection->engine;
+    if (run->serving) {
+        serving_unlink(run);
+    }
     if (run->entry != 0) {
         engine_entry *entry;
         weivel_standard_lock_acquire(connection->lock);
@@ -1081,6 +1129,58 @@ static void finish_run(engine_run *run) {
     engine_run_returned(connection);
     engine_run_free(run);
     engine_resubmit_releases(engine);
+}
+
+/**
+ * The encode outcome a cancel's answers are released under: they are never sent, so each is released as an answer
+ * whose send failed, a handle included.
+ */
+#define CANCEL_ANSWERS_UNSENT WEIVEL_STATUS_MALFORMED
+
+/** A cancel a drop runs: its status reaches no one, and what it answered or refused is released at once. */
+static void run_cancel(engine_run *run) {
+    engine_crossing kept;
+    uint32_t answered = (uint32_t)engine_call_definition(run->shape, run->definition, run->operation, run->arguments);
+    memset(&kept, 0, sizeof kept);
+    release_answers(run, &kept, answered, CANCEL_ANSWERS_UNSENT);
+}
+
+/** What a binding answered for a cancel, released as its provider is served; nothing is sent. */
+static void settle_host_cancel(engine_run *run, uint32_t answered) {
+    engine_crossing kept;
+    memset(&kept, 0, sizeof kept);
+    release_host_answers(run, &kept, answered, CANCEL_ANSWERS_UNSENT);
+    if (!is_native(run)) {
+        engine_free_decoded_answers(run->shape, run->operation, run->answers);
+    }
+}
+
+/** Queues a cancel's SERVE record; a cancel that cannot be queued is let go, and the drop waits as before. */
+static void serve_cancel_on_host(engine_connection *connection, engine_run *run) {
+    engine_record *record = stage_serve(connection, run);
+    if (record == NULL) {
+        finish_run(run);
+        return;
+    }
+    store_run(connection->engine, run);
+    if (!queue_serve(connection, run, record)) {
+        take_run_of(connection->engine, run->id, 1);
+        drop_serve(connection->engine, record);
+        finish_run(run);
+    }
+}
+
+void engine_cancels_submit(engine *engine, engine_run *cancels) {
+    while (cancels != NULL) {
+        engine_run *run = cancels;
+        cancels = run->next;
+        run->next = NULL;
+        if (is_host_provider(run->provider)) {
+            serve_cancel_on_host(run->connection, run);
+        } else if (!submit_run(engine, run)) {
+            finish_run(run);
+        }
+    }
 }
 
 /** A binding's invoke, on the pool thread `submit` handed it to: its answer an ANSWERED record. */
@@ -1117,6 +1217,8 @@ engine_outcome engine_run_call(weivel_standard_wire_engine *handle, uint64_t id,
     }
     if (run->kind == RUN_SERVE) {
         run_serve(run);
+    } else if (run->kind == RUN_CANCEL) {
+        run_cancel(run);
     } else if (run->kind == RUN_RELEASE) {
         run_release(run);
     }
@@ -1318,7 +1420,11 @@ engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_ar
         store_run(engine, run);
         return outcome;
     }
-    send_served_answer(run, status);
+    if (run->kind == RUN_CANCEL) {
+        settle_host_cancel(run, status);
+    } else {
+        send_served_answer(run, status);
+    }
     finish_run(run);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -1332,6 +1438,10 @@ engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t 
     }
     connection = run->connection;
     engine_references_undo(engine, run->handed, run->handed_count);
+    if (run->kind == RUN_CANCEL) {
+        finish_run(run);
+        return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    }
     engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
     engine_refuse_call(connection, run->shape, run->operation, run->call, detail, WEIVEL_STATUS_REFUSED, 0);
     engine_count_served_out(connection, (int)run->blocking);

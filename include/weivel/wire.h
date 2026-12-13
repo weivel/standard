@@ -41,7 +41,8 @@
  *   `count` and `release`; a `u32` count of enums, each its name and a `u32` count of entries, each its name and `u32`
  *   number; a `u32` count of operations, each its name, `u32` return and a `u32` count of parameters, each its name,
  *   `u32` kind, `u32` role, `u32` element and the three TEXTs; `blocking` then `borrowing`, each a `u32` count and its
- *   names; a `u32` count of nested `definitions`, each in the same form. No offset, size, first shape or
+ *   names; a `u32` count of `cancels`, each its `operation` and `cancelled` as TEXTs and a `u32` count of copies, each
+ *   its `to` and `from` as TEXTs; a `u32` count of nested `definitions`, each in the same form. No offset, size, first shape or
  *   `answered_by` crosses: the reader lays the description out itself (weivel_standard_wire_decode) and checks it.
  * - An ANSWER that names a release and reaches a DEFINITION, a DESCRIPTION or a DESCRIBED_DEFINITION crosses a `u64`
  *   id before its value: the id the answering side keeps the answer under, 0 exactly when it holds none of them that
@@ -69,7 +70,7 @@
 #include "weivel/standard_api.h"
 
 /** The wire's version. Two processes speaking different versions refuse each other at the first frame. */
-#define WEIVEL_STANDARD_WIRE_VERSION 3u
+#define WEIVEL_STANDARD_WIRE_VERSION 4u
 
 /** The bytes of a frame before its payload: length, kind, call id, operation index and status. */
 #define WEIVEL_STANDARD_WIRE_HEADER_SIZE 24u
@@ -402,7 +403,7 @@ WEIVEL_STANDARD_API weivel_status weivel_standard_wire_offered(const weivel_stan
                                                                size_t mask_length);
 
 /**
- * Whether two descriptions have the same canonical form, `blocking` aside: their fingerprints are equal.
+ * Whether two descriptions have the same canonical form, `blocking` and `cancels` aside: their fingerprints are equal.
  *
  * @return OK with `*equal`; MALFORMED, `*equal` 0, for a NULL argument or a description the check refuses.
  */
@@ -491,13 +492,15 @@ WEIVEL_STANDARD_API weivel_status weivel_standard_wire_decode(const weivel_stand
 
 /**
  * The SHA-256 of the ASCII label `weivel.wire.fingerprint.2` and its terminating 0 byte, then the description's
- * canonical form as a DESCRIPTION crosses, without its presence byte and with `blocking` left out: every name, kind,
- * element, role, return, enum number and named count, type and release, `borrowing` and the nested `definitions`, in
- * the description's order, and no offset or size, so it is the same in every process and on every platform that
- * describes the same contract, and differs when a revision of the contract adds, drops, renames or retypes anything.
+ * canonical form as a DESCRIPTION crosses, without its presence byte and with `blocking` and `cancels` left out: every
+ * name, kind, element, role, return, enum number and named count, type and release, `borrowing` and the nested
+ * `definitions`, in the description's order, and no offset or size, so it is the same in every process and on every
+ * platform that describes the same contract, and differs when a revision of the contract adds, drops, renames or
+ * retypes anything.
  * Two programs exchanging calls hand their fingerprints to the handshake (`weivel/wire_endpoint.h`), since the
  * encoding is positional and reads a revision it does not share as garbage. `blocking` takes no part, since it decides
- * how a call is made and not what its bytes mean, and neither does `answered_by`.
+ * how a call is made and not what its bytes mean, nor does `cancels`, which decides what the serving side does when a
+ * connection drops, and neither does `answered_by`.
  *
  * @param description checked with weivel_standard_description_check first. Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on MALFORMED.
