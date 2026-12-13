@@ -15,17 +15,6 @@ static const weivel_standard_described_type *type_named(const weivel_standard_de
     return NULL;
 }
 
-static const weivel_standard_described_member *member_of_kind(const weivel_standard_described_type *type,
-                                                              uint32_t kind) {
-    size_t at;
-    for (at = 0; type != NULL && at < type->member_count; at++) {
-        if (type->members[at].kind == kind) {
-            return &type->members[at];
-        }
-    }
-    return NULL;
-}
-
 static void free_shape(engine_shape *shape) {
     weivel_standard_signatures_free(shape->signatures, shape->operation_count);
     weivel_standard_wire_contract_release(shape->owned_wire);
@@ -36,7 +25,6 @@ static void free_shape(engine_shape *shape) {
 static engine_shape *make_shape(const weivel_standard_description *description,
                                 const weivel_standard_wire_contract *wire) {
     engine_shape *shape = weivel_standard_memory_allocate_zeroed(1, sizeof *shape);
-    const weivel_standard_described_member *context;
     int refused = 0;
     if (shape == NULL) {
         return NULL;
@@ -44,8 +32,7 @@ static engine_shape *make_shape(const weivel_standard_description *description,
     shape->description = description;
     shape->wire = wire;
     shape->definition = type_named(description, description->definition);
-    context = member_of_kind(shape->definition, WEIVEL_STANDARD_DESCRIBED_CONTEXT);
-    shape->context_offset = context == NULL ? SIZE_MAX : context->offset;
+    shape->context_offset = weivel_standard_context_offset(description);
     shape->operation_count = description->operation_count;
     shape->signatures = weivel_standard_signatures_prepare(description, &refused);
     if (shape->signatures == NULL || shape->definition == NULL) {

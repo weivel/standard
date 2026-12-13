@@ -378,6 +378,7 @@ static void refuses_what_it_cannot_call(void) {
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
     weivel_standard_calls *calls = (weivel_standard_calls *)&described;
     weivel_status answered = WEIVEL_STATUS_OK;
+    size_t nulled;
     spread made = natives();
     describe_spread(&described);
     CHECK(weivel_standard_calls_make(NULL, NULL, &calls) == WEIVEL_STATUS_MALFORMED && calls == NULL);
@@ -392,8 +393,11 @@ static void refuses_what_it_cannot_call(void) {
     CHECK(refuses_spread(calls, &made, 4, arguments.pointers, WEIVEL_STATUS_REFUSED));
     lay_out_arguments(&arguments, SPREAD_PARAMETERS[3], 1);
     CHECK(refuses_spread(calls, &made, 3, NULL, WEIVEL_STATUS_MALFORMED));
-    arguments.pointers[13] = NULL;
-    CHECK(refuses_spread(calls, &made, 3, arguments.pointers, WEIVEL_STATUS_MALFORMED));
+    for (nulled = 0; nulled < SPREAD_PARAMETERS[3]; nulled++) {
+        lay_out_arguments(&arguments, SPREAD_PARAMETERS[3], 1);
+        arguments.pointers[nulled] = NULL;
+        CHECK(refuses_spread(calls, &made, 3, arguments.pointers, WEIVEL_STATUS_MALFORMED));
+    }
     lay_out_arguments(&arguments, SPREAD_PARAMETERS[3], 1);
     CHECK(refuses_spread(NULL, &made, 3, arguments.pointers, WEIVEL_STATUS_MALFORMED));
     CHECK(refuses_spread(calls, NULL, 3, arguments.pointers, WEIVEL_STATUS_MALFORMED));
