@@ -290,6 +290,10 @@ static weivel_status refuse(weivel_standard_refusal *refusal, const char *detail
                : WEIVEL_STATUS_OUT_OF_MEMORY;
 }
 
+weivel_status weivel_standard_signature_refuse(weivel_standard_refusal *refusal) {
+    return refuse(refusal, SIGNATURE_REFUSED);
+}
+
 weivel_status weivel_standard_closures_make(const weivel_standard_description *description,
                                             weivel_standard_closures_call call, void *context,
                                             weivel_standard_refusal *refusal, weivel_standard_closures **made,
@@ -314,7 +318,7 @@ weivel_status weivel_standard_closures_make(const weivel_standard_description *d
     }
     signatures = weivel_standard_signatures_prepare(description, &refused);
     if (signatures == NULL) {
-        return refused ? refuse(refusal, SIGNATURE_REFUSED) : WEIVEL_STATUS_OUT_OF_MEMORY;
+        return refused ? weivel_standard_signature_refuse(refusal) : WEIVEL_STATUS_OUT_OF_MEMORY;
     }
     status = weivel_standard_closures_lay_out(description, signatures, call, context, made, &laid_out, &because);
     if (status != WEIVEL_STATUS_OK) {

@@ -44,6 +44,7 @@ include(cmake/libffi.cmake)
 set(WEIVEL_STANDARD_SOURCES
     src/allocation.c
     src/c_locale.c
+    src/calls.c
     src/closures.c
     src/described_paths.c
     src/description.c

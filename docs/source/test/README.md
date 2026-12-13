@@ -3,6 +3,8 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../test/CMakeLists.txt) - every test target, the fixtures' compile definitions and the scripted scenarios
 - [abi_test.c](../../../test/abi_test.c) - every public struct against a caller compiled before and after a field was appended
+- [calls_memory_test.c](../../../test/calls_memory_test.c) - preparing calls with each allocation failing in turn, and a wide invoke that cannot gather its arguments calling nothing
+- [calls_test.c](../../../test/calls_test.c) - native operations of up to sixteen parameters and closure-made ones of seventy called through their description, the probe called natively and forwarded through closures, and each refusal
 - [case_deadline.c](../../../test/case_deadline.c) - running a test case by name under a watchdog that ends the process when it outlives its deadline
 - [case_deadline.h](../../../test/case_deadline.h) - `run_case` and the `RUN_CASE` macro
 - [check.h](../../../test/check.h) - the `CHECK` macro and the summary every test ends with

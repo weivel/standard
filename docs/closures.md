@@ -24,6 +24,30 @@ the pointer to the caller's empty place, which the callback fills. A language th
 this layout, so one reader serves a definition made here and a call from another process alike. The callback's status
 is the operation's answer; for a release, which answers nothing, it is ignored.
 
+## Calling a described operation
+
+The calling direction has the same limit and the same answer. A language that cannot type a C call at run time would
+otherwise call an operation of a definition it holds through one typed call per arity and mix of doubles, which caps
+what it can call. `include/weivel/calls.h` calls any operation of a definition laid out by a description, through the
+libffi call interfaces the standard prepares for the closures.
+
+`weivel_standard_calls_make` runs the description check and prepares each operation's call once;
+`weivel_standard_calls_invoke` calls operation `n` of any definition the description lays out, and
+`weivel_standard_calls_release` frees what make prepared. Make and release are a pair, as for closures, because
+preparing a call costs an allocation per operation and the same description is called many times: a language keeps
+the prepared calls beside the description, as the engine keeps one set per shape. The arguments are laid out exactly
+as the closures' callback receives them, one pointer per parameter after the context, so a callback may hand its own
+arguments on to invoke unchanged. The context is not among them: invoke reads it from the definition's CONTEXT
+member, as the definition's own caller would, and hands NULL when the struct has none.
+
+Invoke answers OK when it called the operation, and sets the operation's own status apart from it, so a REFUSED the
+operation answered is never read as a call that did not happen. Without a call it answers MALFORMED for a NULL
+required argument, a NULL pointer among the arguments or an operation index past the description's, and REFUSED for
+an operation the definition does not offer: its function pointer NULL, or lying past the definition's `size`, as a
+definition built against an older, shorter struct holds it. An operation of more than 64 parameters gathers them in
+an allocation, and answers OUT_OF_MEMORY when that fails. Prepared calls hold no lock and map no executable memory;
+any thread may invoke through them at once.
+
 ## Threads and lifetime
 
 A made definition is called from any thread, concurrently, and each call runs the callback on the caller's thread: the
@@ -59,6 +83,7 @@ on before its first closure.
 ## The stand-ins are made the same way
 
 The wire engine's stand-ins (`src/wire_engine_stand_in.c`) lay out their definitions through the same code
-(`src/closures.c`): the engine prepares each operation's libffi signature once per description and every stand-in of
-that description borrows them, while `weivel_standard_closures_make` prepares its own for each definition it makes. A
-stand-in's callback is the engine's, carrying the call across or refusing it once the stand-in was let go.
+(`src/closures.c`), and the engine calls the definitions it serves through the same call as invoke (`src/calls.c`): the
+engine prepares each operation's libffi signature once per description and every stand-in of that description borrows
+them, while `weivel_standard_closures_make` prepares its own for each definition it makes. A stand-in's callback is the
+engine's, carrying the call across or refusing it once the stand-in was let go.
