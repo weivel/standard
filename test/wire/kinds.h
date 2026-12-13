@@ -176,6 +176,29 @@ typedef struct receipt_cancellable {
     void (*release_receipt)(void *context, cancel_receipt *receipt);
 } receipt_cancellable;
 
+
+/** A listener a drop cancels: `stop` ends a `hear` of the same value. First shape ends at `stop`. */
+typedef struct stoppable_listener {
+    uint32_t size;
+    void *context;
+    weivel_status (*hear)(void *context, uint64_t value);
+    /** Ends the hearing of `value`. @cancels hear */
+    weivel_status (*stop)(void *context, uint64_t value);
+} stoppable_listener;
+
+/** Takes a stoppable listener and answers a handle. First shape ends at `release_subscription`. */
+typedef struct stoppable_subscriptions {
+    uint32_t size;
+    void *context;
+    /**
+     * Subscribes `heard`.
+     *
+     * @param answered the consumer's empty handle, freed by `release_subscription`. Required.
+     */
+    weivel_status (*subscribe)(void *context, const stoppable_listener *heard, subscription **answered);
+    void (*release_subscription)(void *context, subscription *answered);
+} stoppable_subscriptions;
+
 WIRE_PROBE_API const weivel_standard_description *wire_takes_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_answers_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_description(void);
@@ -185,5 +208,6 @@ WIRE_PROBE_API const weivel_standard_description *wire_subscriptions_description
 WIRE_PROBE_API const weivel_standard_description *wire_takes_offer_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_cancellable_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_receipt_cancellable_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_stoppable_subscriptions_description(void);
 
 #endif
