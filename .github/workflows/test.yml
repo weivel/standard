@@ -52,7 +52,7 @@ jobs:
       cmake_test: 'ctest --test-dir build --output-on-failure -C Debug'
 
   promote:
-    needs: [test, sanitizers]
+    needs: [test, windows-x86, linux-i686, sanitizers]
     uses: intisy/workflows/.github/workflows/promote.yml@main
     permissions:
       contents: write
