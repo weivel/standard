@@ -290,12 +290,14 @@ into a buffer reserved under that limit, and a MIRROR record is shorter than the
 is no memory for the room, the record stays at the head of the queue and the drain tries again each tick, so nothing
 behind it is skipped. The driver's `try_write` writes what the transport takes without waiting (a socket's
 non-blocking send, or no more than a pipe's free room), so a frame is written by the thread that made it while the
-connection is idle and reaches the writer thread through an OUTGOING record only once a write would wait. A
+connection is idle and reaches the writer thread through an OUTGOING record only once a write would wait. A reader
+reads what has arrived and feeds it whole, so frames that arrived together cost one read. A
 non-blocking call into a C definition the engine serves is made by the thread that read it, once its feed returned,
 and its answer written by that thread, so a round trip costs the transport's wakes and the engine's own work; blocking
 calls, releases, cancels and every HOST or HOST_NATIVE SERVE keep the pool. Before such a call waits for what only its
 connection's reading brings (a stand-in call's answer, a release's lent calls), or when the connection is interrupted
-under it, the thread hands its reading to a pool thread, which gives it back once the reader waits for it; with no
+under it, the thread hands its reading to a pool thread, which gives it back once the reader waits for it, and hands
+the calls its feed read after that one to the pool, so none waits behind it; with no
 thread to take it, the stand-in call is refused unsent. The thread holding a connection's reading, once reading ends
 (the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
 transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the

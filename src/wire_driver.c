@@ -26,7 +26,7 @@
 #define READ_CHUNK ((size_t)64 * 1024)
 #define RECORD_AREA ((size_t)64 * 1024)
 #define TIMER_TICK 50u
-#define FED_RUNS 8u
+#define FED_RUNS 64u
 
 struct driver_reading;
 
@@ -115,6 +115,8 @@ typedef struct driver_reading {
     driver_connection *connection;
     uint64_t fed[FED_RUNS];
     size_t fed_count;
+    /** The next FED run to make. */
+    size_t next;
     /** Set under the connection's lock, and read by the holder once its runs returned. */
     int handed_on;
 } driver_reading;
@@ -471,23 +473,26 @@ static int keep_fed(weivel_standard_wire_driver *driver, uint64_t run) {
     return 1;
 }
 
-static int submit(void *context, uint64_t run, uint32_t flags) {
-    weivel_standard_wire_driver *driver = context;
-    driver_job *job;
-    if ((flags & WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED) != 0 && keep_fed(driver, run)) {
-        return 1;
-    }
-    job = weivel_standard_memory_allocate_zeroed(1, sizeof *job);
+static int submit_run_job(weivel_standard_wire_driver *driver, uint64_t run, int release) {
+    driver_job *job = weivel_standard_memory_allocate_zeroed(1, sizeof *job);
     if (job == NULL) {
         return 0;
     }
     job->kind = JOB_RUN;
     job->id = run;
-    if (!submit_job(driver, job, (flags & WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE) != 0)) {
+    if (!submit_job(driver, job, release)) {
         free_job(job);
         return 0;
     }
     return 1;
+}
+
+static int submit(void *context, uint64_t run, uint32_t flags) {
+    weivel_standard_wire_driver *driver = context;
+    if ((flags & WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED) != 0 && keep_fed(driver, run)) {
+        return 1;
+    }
+    return submit_run_job(driver, run, (flags & WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_RELEASE) != 0);
 }
 
 /* The release lane. */
@@ -976,16 +981,30 @@ static void set_running(driver_connection *connection, driver_reading *reading) 
 /** Makes the FED runs the last feed handed this thread, in the order it read them. */
 static void run_fed(driver_reading *reading) {
     weivel_standard_wire_driver *driver = reading->connection->driver;
-    size_t at;
     if (reading->fed_count == 0) {
         return;
     }
     set_running(reading->connection, reading);
-    for (at = 0; at < reading->fed_count; at++) {
-        driver->api->run(driver->engine, reading->fed[at], NULL, NULL);
+    for (reading->next = 0; reading->next < reading->fed_count;) {
+        driver->api->run(driver->engine, reading->fed[reading->next++], NULL, NULL);
     }
     reading->fed_count = 0;
     set_running(reading->connection, NULL);
+}
+
+/**
+ * Hands the FED runs still to make to the pool once the reading was handed on, so none waits behind the run that is
+ * about to wait; one the pool cannot take now is still made here.
+ */
+static void pool_the_rest(driver_reading *reading) {
+    size_t kept = reading->next;
+    size_t at;
+    for (at = reading->next; at < reading->fed_count; at++) {
+        if (!submit_run_job(reading->connection->driver, reading->fed[at], 0)) {
+            reading->fed[kept++] = reading->fed[at];
+        }
+    }
+    reading->fed_count = kept;
 }
 
 /**
@@ -1004,6 +1023,9 @@ static int hand_reading_on(void *context) {
     weivel_standard_lock_acquire(connection->lock);
     handed = connection->running != reading || hand_on_locked(connection);
     weivel_standard_lock_release(connection->lock);
+    if (handed && reading->handed_on) {
+        pool_the_rest(reading);
+    }
     return handed;
 }
 
@@ -1052,24 +1074,15 @@ static int feed(driver_connection *connection, const uint8_t *bytes, size_t leng
     return outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE && !thread_reading->handed_on;
 }
 
-/** Reads one frame, its length first, so the engine refuses a length before a byte of the frame is allocated. */
-static int read_frame(driver_connection *connection, uint8_t *chunk) {
-    uint8_t prefix[4];
-    size_t left;
-    if (weivel_standard_wire_receive(connection->transport, prefix, sizeof prefix) != WEIVEL_STANDARD_WIRE_DONE ||
-        !feed(connection, prefix, sizeof prefix)) {
-        return 0;
-    }
-    left = wire_get_u32(prefix);
-    while (left > 0) {
-        size_t part = left < READ_CHUNK ? left : READ_CHUNK;
-        if (weivel_standard_wire_receive(connection->transport, chunk, part) != WEIVEL_STANDARD_WIRE_DONE ||
-            !feed(connection, chunk, part)) {
-            return 0;
-        }
-        left -= part;
-    }
-    return 1;
+/**
+ * Reads what has arrived, any pieces of any number of frames, and feeds it, so frames that arrived together cost one
+ * read; the engine refuses a frame's length before a byte of the frame is allocated.
+ */
+static int read_some(driver_connection *connection) {
+    size_t received = 0;
+    return weivel_standard_wire_receive_some(connection->transport, connection->chunk, READ_CHUNK, &received) ==
+               WEIVEL_STANDARD_WIRE_DONE &&
+           feed(connection, connection->chunk, received);
 }
 
 static void signal_connection(driver_connection *connection, int *flag, int value);
@@ -1137,7 +1150,7 @@ static void read_while_held(driver_connection *connection, int gives_back) {
     reading.connection = connection;
     thread_reading = &reading;
     for (;;) {
-        int read = await_resume(connection) && read_frame(connection, connection->chunk);
+        int read = await_resume(connection) && read_some(connection);
         if (reading.handed_on || (read && gives_back && give_back_reading(connection))) {
             break;
         }

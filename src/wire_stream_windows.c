@@ -715,6 +715,38 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *st
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
+static weivel_standard_wire_outcome closed_or_broken(DWORD reason) {
+    return is_closed_pipe(reason) ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN;
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_stream *stream, void *bytes, size_t capacity,
+                                                                      size_t *received) {
+    *received = 0;
+    for (;;) {
+        DWORD available = 0;
+        DWORD moved = 0;
+        DWORD reason = 0;
+        if (!await_readable(stream, INFINITE, &reason)) {
+            return closed_or_broken(reason);
+        }
+        if (!PeekNamedPipe(stream->pipe, NULL, 0, NULL, &available, NULL)) {
+            return closed_or_broken(GetLastError());
+        }
+        if (available == 0) {
+            continue;
+        }
+        if (!move_some(stream, 1, bytes, available < chunk_of(capacity) ? available : chunk_of(capacity), INFINITE,
+                       &moved, &reason)) {
+            return closed_or_broken(reason);
+        }
+        if (moved == 0) {
+            return WEIVEL_STANDARD_WIRE_END_OF_STREAM;
+        }
+        *received = moved;
+        return WEIVEL_STANDARD_WIRE_DONE;
+    }
+}
+
 weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length) {
     const unsigned char *at = bytes;
     size_t sent = 0;
