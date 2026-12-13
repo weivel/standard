@@ -6,6 +6,7 @@
 #include "thread.h"
 #include "weivel/wire_pool.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /**
@@ -263,6 +264,111 @@ static void check_a_stop_runs_every_job_it_took_and_refuses_the_rest(void) {
     weivel_standard_lock_destroy(seen.lock);
 }
 
+/** A second release, the release worker held by the first, runs on the next thread that comes free. */
+static void check_a_release_takes_the_next_free_thread(void) {
+    weivel_standard_wire_pool *pool = make_pool(1);
+    counted_job held[1];
+    counted_job first[1];
+    counted_job second[1];
+    shared held_seen;
+    shared first_seen;
+    shared second_seen;
+    make_shared(&held_seen);
+    make_shared(&first_seen);
+    make_shared(&second_seen);
+    make_jobs(held, 1, &held_seen, 1);
+    make_jobs(first, 1, &first_seen, 1);
+    make_jobs(second, 1, &second_seen, 0);
+    CHECK(pooling()->submit(pool, &held[0].pooled, 0) == 1);
+    CHECK(await_count(&held_seen, &held_seen.entered, 1));
+    CHECK(pooling()->submit(pool, &first[0].pooled, WEIVEL_STANDARD_WIRE_POOL_RELEASE) == 1);
+    CHECK(await_count(&first_seen, &first_seen.entered, 1));
+    CHECK(pooling()->submit(pool, &second[0].pooled, WEIVEL_STANDARD_WIRE_POOL_RELEASE) == 1);
+    sleep_milliseconds(50);
+    CHECK(read_count(&second_seen, &second_seen.entered) == 0);
+    open_held(&held_seen);
+    CHECK(await_count(&second_seen, &second_seen.returned, 1));
+    CHECK(read_count(&first_seen, &first_seen.returned) == 0);
+    open_held(&first_seen);
+    pooling()->destroy(pool);
+    weivel_standard_lock_destroy(held_seen.lock);
+    weivel_standard_lock_destroy(first_seen.lock);
+    weivel_standard_lock_destroy(second_seen.lock);
+}
+
+#define DEFAULT_CEILING_64 1024u
+#define DEFAULT_CEILING_32 256u
+
+/** A ceiling of 0 is 1024 threads in a 64-bit process and 256 in a 32-bit one: that many held jobs, and no more. */
+static void check_the_default_ceiling_follows_the_pointer_size(void) {
+    uint32_t ceiling = sizeof(void *) >= 8 ? DEFAULT_CEILING_64 : DEFAULT_CEILING_32;
+    weivel_standard_wire_pool *pool = make_pool(0);
+    counted_job *jobs = calloc(ceiling + 1, sizeof *jobs);
+    shared seen;
+    uint32_t taken = 0;
+    uint32_t at;
+    CHECK(jobs != NULL);
+    make_shared(&seen);
+    make_jobs(jobs, ceiling + 1, &seen, 1);
+    for (at = 0; at < ceiling; at++) {
+        taken += (uint32_t)pooling()->submit(pool, &jobs[at].pooled, 0);
+    }
+    CHECK(taken == ceiling);
+    CHECK(await_count(&seen, &seen.entered, ceiling));
+    CHECK(pooling()->submit(pool, &jobs[ceiling].pooled, 0) == 0);
+    open_held(&seen);
+    pooling()->destroy(pool);
+    CHECK(read_count(&seen, &seen.returned) == ceiling);
+    weivel_standard_lock_destroy(seen.lock);
+    free(jobs);
+}
+
+typedef struct stopping {
+    weivel_standard_wire_pool *pool;
+    shared *seen;
+    uint32_t returned_at_stop;
+} stopping;
+
+static void stop_and_look(void *argument) {
+    stopping *stop = argument;
+    pooling()->stop(stop->pool);
+    stop->returned_at_stop = read_count(stop->seen, &stop->seen->returned);
+}
+
+/** Two stops at once each return only once the pool's threads were joined, its held job run to its end. */
+static void check_two_stops_at_once_each_wait_for_the_pool(void) {
+    weivel_standard_wire_pool *pool = make_pool(2);
+    counted_job jobs[2];
+    shared seen;
+    stopping stops[2];
+    weivel_standard_thread *threads[2];
+    opener opening;
+    weivel_standard_thread *thread;
+    int at;
+    make_shared(&seen);
+    make_jobs(jobs, 2, &seen, 1);
+    CHECK(pooling()->submit(pool, &jobs[0].pooled, 0) == 1);
+    CHECK(pooling()->submit(pool, &jobs[1].pooled, WEIVEL_STANDARD_WIRE_POOL_RELEASE) == 1);
+    CHECK(await_count(&seen, &seen.entered, 2));
+    for (at = 0; at < 2; at++) {
+        stops[at].pool = pool;
+        stops[at].seen = &seen;
+        stops[at].returned_at_stop = 0;
+        threads[at] = weivel_standard_thread_start(stop_and_look, &stops[at], 0);
+        CHECK(threads[at] != NULL);
+    }
+    opening.seen = &seen;
+    thread = weivel_standard_thread_start(open_later, &opening, 0);
+    CHECK(thread != NULL);
+    for (at = 0; at < 2; at++) {
+        weivel_standard_thread_join(threads[at]);
+        CHECK(stops[at].returned_at_stop == 2);
+    }
+    weivel_standard_thread_join(thread);
+    pooling()->destroy(pool);
+    weivel_standard_lock_destroy(seen.lock);
+}
+
 int main(void) {
     RUN_CASE(check_the_table_refuses_what_it_cannot_serve);
     RUN_CASE(check_every_job_gets_a_thread_at_once);
@@ -270,5 +376,8 @@ int main(void) {
     RUN_CASE(check_a_release_past_the_ceiling_runs_while_every_thread_is_held);
     RUN_CASE(check_a_job_may_hand_the_pool_another);
     RUN_CASE(check_a_stop_runs_every_job_it_took_and_refuses_the_rest);
+    RUN_CASE(check_a_release_takes_the_next_free_thread);
+    RUN_CASE(check_the_default_ceiling_follows_the_pointer_size);
+    RUN_CASE(check_two_stops_at_once_each_wait_for_the_pool);
     return check_summary("wire_pool_test");
 }
