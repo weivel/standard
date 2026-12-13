@@ -159,6 +159,23 @@ typedef struct cancellable {
     weivel_status (*cancel_handling)(void *context, const handling_request *argument);
 } cancellable;
 
+typedef struct cancel_receipt cancel_receipt;
+
+/** A wait whose cancel answers a handle, which a drop's cancel must release. First shape ends at `release_receipt`. */
+typedef struct receipt_cancellable {
+    uint32_t size;
+    void *context;
+    /** Waits until `ticket` is cancelled. @blocking until it is cancelled. */
+    weivel_status (*wait)(void *context, uint64_t ticket);
+    /**
+     * Ends the wait of `ticket`. @cancels wait and answers a receipt.
+     *
+     * @param receipt the consumer's empty handle, freed by `release_receipt`. Required.
+     */
+    weivel_status (*cancel)(void *context, uint64_t ticket, cancel_receipt **receipt);
+    void (*release_receipt)(void *context, cancel_receipt *receipt);
+} receipt_cancellable;
+
 WIRE_PROBE_API const weivel_standard_description *wire_takes_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_answers_definition_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_carries_definition_description(void);
@@ -167,5 +184,6 @@ WIRE_PROBE_API const weivel_standard_description *wire_ninefold_description(void
 WIRE_PROBE_API const weivel_standard_description *wire_subscriptions_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_takes_offer_description(void);
 WIRE_PROBE_API const weivel_standard_description *wire_cancellable_description(void);
+WIRE_PROBE_API const weivel_standard_description *wire_receipt_cancellable_description(void);
 
 #endif

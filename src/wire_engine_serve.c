@@ -1113,19 +1113,25 @@ static void finish_run(engine_run *run) {
     engine_resubmit_releases(engine);
 }
 
+/**
+ * The encode outcome a cancel's answers are released under: they are never sent, so each is released as an answer
+ * whose send failed, a handle included.
+ */
+#define CANCEL_ANSWERS_UNSENT WEIVEL_STATUS_MALFORMED
+
 /** A cancel a drop runs: its status reaches no one, and what it answered or refused is released at once. */
 static void run_cancel(engine_run *run) {
     engine_crossing kept;
     uint32_t answered = (uint32_t)engine_call_definition(run->shape, run->definition, run->operation, run->arguments);
     memset(&kept, 0, sizeof kept);
-    release_answers(run, &kept, answered, WEIVEL_STATUS_OK);
+    release_answers(run, &kept, answered, CANCEL_ANSWERS_UNSENT);
 }
 
 /** What a binding answered for a cancel, released as its provider is served; nothing is sent. */
 static void settle_host_cancel(engine_run *run, uint32_t answered) {
     engine_crossing kept;
     memset(&kept, 0, sizeof kept);
-    release_host_answers(run, &kept, answered, WEIVEL_STATUS_OK);
+    release_host_answers(run, &kept, answered, CANCEL_ANSWERS_UNSENT);
     if (!is_native(run)) {
         engine_free_decoded_answers(run->shape, run->operation, run->answers);
     }
