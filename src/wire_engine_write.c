@@ -153,7 +153,7 @@ static void write_by_combining(engine_connection *connection) {
         weivel_standard_lock_release(connection->lock);
     }
     if (handed) {
-        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, NULL, connection->id);
+        engine_signal(engine, connection, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING);
     }
     if (drained_feed) {
         engine_resume_if_drained(engine, connection);

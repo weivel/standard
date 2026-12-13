@@ -4,9 +4,9 @@
 /**
  * @file
  * The standard's blocking driver of the wire engine (`weivel/wire_engine.h`) for a C host program, over the default
- * transport (`weivel/wire_endpoint.h`), so a C program writes no wire code of its own. It runs, per connection, a
- * reader that blocks in a read and feeds the engine and a writer an OUTGOING record wakes; per listen, an accepting
- * thread; one drain thread, one timer thread, one release thread and the pool the engine's other calls run on.
+ * transport (`weivel/wire_endpoint.h`), so a C program writes no wire code of its own. It is the pump
+ * (`weivel/wire_pump.h`), which reads and writes every connection and accepts on every listen, with one drain thread,
+ * one timer thread, one release thread and the pool every run the pump does not make runs on, on top of it.
  * The host hands it a callback table, each callback's thread named on it: the drain thread calls MIRROR, LISTED,
  * WITHDRAWN, LOG and CONNECTED's; a pool thread SERVE's and RELEASE's; and the release thread LET_GO, PROVIDER_IDLE,
  * CANCELS_RAN and ENDED's. SERVE, RELEASE and LET_GO are the records of a provider the host serves HOST or HOST_NATIVE
@@ -23,10 +23,11 @@
  * records of other providers and connections keep flowing, a provider's releases
  * run alongside each other, and no stream of later releases holds a record back. The lane holds every record the
  * drain hands it, bounded per connection by the holdings one side hands across (spec 9.7), so the drain never waits on
- * it; a record the lane has no memory for waits in the drain, the records behind it with it, while the drain still
- * wakes every connection's writer and reader, so a `release` waiting for a stand-in call's answer is never held up.
+ * it; a record the lane has no memory for waits in the drain, the records behind it with it, while every
+ * connection's writer and reader still hear from the engine directly (the pump's writing), so a `release` waiting for a
+ * stand-in call's answer is never held up.
  *
- * Calls made where they are read (spec 10.6). A non-blocking call (not `@blocking`) into a C definition the engine
+ * Calls made where they are read (spec 10.6, the pump's reading). A non-blocking call (not `@blocking`) into a C definition the engine
  * serves, a provider's or one lent across, is made on the reading thread that read it, once its bytes were fed, and its
  * answer is written by that thread while the connection is idle; a frame reaches the writer thread only once a write
  * would wait. Blocking calls, releases, cancels and every SERVE of a HOST or HOST_NATIVE provider keep the pool. So a
@@ -40,7 +41,7 @@
  * be had (no memory or thread, or the connection closing) is that stand-in call refused unsent, and a release through
  * a stand-in then returns without waiting for the calls into what its handle's call lent, the engine logging it.
  *
- * Writing without waiting. A socket is written with a send that does not wait. A pipe has no such write, so the driver
+ * Writing without waiting. A socket is written with a send that does not wait. A pipe has no such write, so the pump
  * writes no more than the free room the pipe reports; while the other end has a read pending that the room cannot
  * fill, Windows reports none, and every frame then goes through the writer thread: correct, only slower.
  *

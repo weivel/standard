@@ -548,9 +548,27 @@ static int drained_below_low_water(engine *engine, engine_connection *connection
     return resumed;
 }
 
+void engine_signal(engine *engine, engine_connection *connection, uint32_t kind) {
+    int signals;
+    if (connection->signal == NULL) {
+        engine_record_u64(engine, kind, NULL, connection->id);
+        return;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    signals = connection->state != STATE_ENDED;
+    if (signals) {
+        connection->runs_in_flight++;
+    }
+    weivel_standard_lock_release(connection->lock);
+    if (signals) {
+        connection->signal(connection->try_write_context, kind);
+        engine_run_returned(connection);
+    }
+}
+
 void engine_resume_if_drained(engine *engine, engine_connection *connection) {
     if (connection != NULL && drained_below_low_water(engine, connection)) {
-        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME, NULL, connection->id);
+        engine_signal(engine, connection, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME);
     }
 }
 
@@ -658,45 +676,6 @@ size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t 
         engine_connection_release(owner);
     }
     return copied;
-}
-
-static int is_signal_record(const engine_record *record) {
-    uint32_t kind;
-    if (record->owner != NULL || record->length < 16) {
-        return 0;
-    }
-    kind = wire_get_u32(record->bytes);
-    return kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING || kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RESUME;
-}
-
-size_t engine_take_signals(weivel_standard_wire_engine *handle, uint32_t *kinds, uint64_t *connections,
-                           size_t capacity) {
-    engine *engine = ENGINE_OF(handle);
-    engine_record **link;
-    engine_record *previous = NULL;
-    size_t taken = 0;
-    weivel_standard_lock_acquire(engine->queue);
-    link = &engine->records;
-    while (*link != NULL && taken < capacity) {
-        engine_record *record = *link;
-        if (!is_signal_record(record)) {
-            previous = record;
-            link = &record->next;
-            continue;
-        }
-        kinds[taken] = wire_get_u32(record->bytes);
-        connections[taken] = wire_get_u64(record->bytes + 8);
-        taken++;
-        *link = record->next;
-        if (engine->records_tail == record) {
-            engine->records_tail = previous;
-        }
-        engine->record_count--;
-        weivel_standard_memory_release(record->made);
-        weivel_standard_memory_release(record);
-    }
-    weivel_standard_lock_release(engine->queue);
-    return taken;
 }
 
 /* Calls defined in the other sources, gathered into the table. */

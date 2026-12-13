@@ -54,8 +54,9 @@
  * a version 6 binding, which answers every SERVE, is still served. Version 8 appends the CANCELS_RAN record, handed
  * only to a binding built at version 8 or later, so a version 6 or 7 binding is still served. Version 9 appends the
  * FED flag of `submit` and the `waits` option, the flag passed only to a binding built at version 9 or later.
+ * Version 10 appends the opening's `signal`, read only from an opening that carries it.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 9u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 10u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -176,6 +177,14 @@ typedef int (*weivel_standard_wire_engine_waits)(void *context);
 /** Writes what the transport takes of `bytes` without blocking and answers how many, 0 when it would block. */
 typedef size_t (*weivel_standard_wire_engine_try_write)(void *context, const uint8_t *bytes, size_t length);
 
+/**
+ * Tells a connection's host, in place of an OUTGOING or RESUME record, that its writer takes over or its paused reading
+ * may read again: `kind` is that record's. Called on the thread that made it, holding no lock of the engine's, and
+ * counted as a run in flight, so never after the connection's ENDED record. Once the connection began ending it is
+ * called only with OUTGOING, once, on which `take` answers ENDED. Never blocks.
+ */
+typedef void (*weivel_standard_wire_engine_signal)(void *context, uint32_t kind);
+
 /** What create takes. First shape ends at `seed`. */
 typedef struct weivel_standard_wire_engine_options {
     uint32_t size;
@@ -223,6 +232,11 @@ typedef struct weivel_standard_wire_engine_opening {
     int64_t now;
     weivel_standard_wire_engine_try_write try_write;
     void *try_write_context;
+    /**
+     * Called with `try_write_context`, so the connection's OUTGOING and RESUME never wait in the record queue for a
+     * drain; NULL for those records. Engine version 10.
+     */
+    weivel_standard_wire_engine_signal signal;
 } weivel_standard_wire_engine_opening;
 
 /** How a provider is served. */

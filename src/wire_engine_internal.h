@@ -451,6 +451,7 @@ struct engine_connection {
     uint32_t deadline_milliseconds;
     weivel_standard_wire_engine_try_write try_write;
     void *try_write_context;
+    weivel_standard_wire_engine_signal signal;
     /** The frame being read: its bytes so far. */
     uint8_t *reading;
     size_t reading_length;
@@ -746,6 +747,11 @@ engine_record *engine_record_make(engine_connection *owner, const uint8_t *bytes
 int engine_record_link(engine *engine, engine_record *record);
 void engine_wake(engine *engine);
 void engine_resume_if_drained(engine *engine, engine_connection *connection);
+/**
+ * Hands the connection's host an OUTGOING or RESUME: through its `signal`, counted as a run in flight so its context
+ * outlives the call, or as a record when it gave none. The caller holds a reference and no lock.
+ */
+void engine_signal(engine *engine, engine_connection *connection, uint32_t kind);
 engine_outcome engine_end_connection(engine *engine, engine_connection *connection, uint32_t why,
                                      const char *detail);
 void engine_log(engine *engine, uint32_t level, const char *text);
@@ -964,14 +970,6 @@ engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t 
  * it holds, so nothing behind it waits.
  */
 size_t engine_take_oversized_record(weivel_standard_wire_engine *handle, size_t limit, uint8_t *head, size_t capacity);
-/**
- * Takes up to `capacity` OUTGOING and RESUME records out of the queue, wherever they stand, into `kinds` and
- * `connections`, the rest kept in order; answers how many. For a driver that cannot yet act on a record ahead of them:
- * each only wakes a connection's own thread to look at what the engine already holds, so acting on one early is no
- * reordering.
- */
-size_t engine_take_signals(weivel_standard_wire_engine *handle, uint32_t *kinds, uint64_t *connections,
-                           size_t capacity);
 /**
  * The token of the provider a host names by `provider` (a PROVIDER_IDLE record's), into `*token`, so a driver orders
  * that record behind the RELEASE records naming the token; 0 for a provider the engine never made.
