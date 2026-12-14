@@ -970,7 +970,7 @@ static void settle_received(engine_run *run, const engine_crossing *crossing, ui
 }
 
 static int answer_is_kept(const engine_run *run, const engine_crossing *crossing, size_t at) {
-    return crossing->held != NULL && run->answers[at] == crossing->held->pointer;
+    return crossing->held_answer != NULL && run->answers[at] == crossing->held_answer;
 }
 
 /** Releases what the provider answered, once encoded, but what an id keeps. */
