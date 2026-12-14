@@ -697,6 +697,47 @@ static void check_a_held_answer_releases_its_definition_across(void) {
     pair_free(&made);
 }
 
+/** Holds a served call's thread once its answer left, until the peer released what it answered. */
+static void await_the_release_after_the_answer(struct engine *engine, int point) {
+    (void)engine;
+    if (point == ENGINE_PAUSE_ANSWER_SENT) {
+        CHECK(await_counter(&loans_released, 1));
+    }
+}
+
+/**
+ * The peer releases a held answer while the thread that served it is still after sending it: the release frees the
+ * held entry, and the serving thread still tells the answer it keeps from one it releases, so the loan is released
+ * once, never read through the freed entry.
+ */
+static void check_a_held_answer_released_while_its_sender_finishes_is_released_once(void) {
+    pair made;
+    carries_definition carries;
+    const carries_definition *mirror;
+    uint64_t provider_id = 0;
+    loan answer;
+    memset(&carries, 0, sizeof carries);
+    carries.size = (uint32_t)sizeof carries;
+    carries.borrow = carries_borrow;
+    carries.release_loan = carries_release_loan;
+    count_by(&loans_released, -counted(&loans_released));
+    CHECK(stand_pair(&made, "carries", wire_carries_definition_description(), &carries, &provider_id));
+    mirror = mirror_definition(&made);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        memset(&answer, 0, sizeof answer);
+        answer.size = (uint32_t)sizeof answer;
+        engine_pause_at = await_the_release_after_the_answer;
+        CHECK(mirror->borrow(mirror->context, 9, &answer) == WEIVEL_STATUS_OK);
+        mirror->release_loan(mirror->context, &answer);
+        CHECK(await_counter(&loans_released, 1));
+        pair_end(&made);
+        engine_pause_at = NULL;
+        CHECK(counted(&loans_released) == 1);
+    }
+    pair_free(&made);
+}
+
 static void check_a_drop_fails_the_call_waiting_on_it(void) {
     pair made;
     takes_definition takes;
@@ -2259,6 +2300,7 @@ int main(void) {
     RUN(check_a_binding_older_than_the_staged_call_is_refused);
     RUN(check_an_answered_definition_is_called_and_handed_back);
     RUN(check_a_held_answer_releases_its_definition_across);
+    RUN(check_a_held_answer_released_while_its_sender_finishes_is_released_once);
     RUN(check_a_drop_fails_the_call_waiting_on_it);
     RUN(check_a_call_past_the_served_cap_is_refused);
     RUN(check_a_provider_added_while_connected_is_mirrored);
