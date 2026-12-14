@@ -16,6 +16,7 @@
 #include "weivel/wire.h"
 #include "weivel/wire_endpoint.h"
 #include "weivel/wire_driver.h"
+#include "weivel/wire_pump.h"
 #include "weivel/wire_engine.h"
 
 /**
@@ -371,6 +372,7 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_engine_opening, now);
     FIELD(weivel_standard_wire_engine_opening, try_write);
     FIELD(weivel_standard_wire_engine_opening, try_write_context);
+    FIELD(weivel_standard_wire_engine_opening, signal);
     SIZE(weivel_standard_wire_engine_opening);
     FIELD(weivel_standard_wire_engine_provider, size);
     FIELD(weivel_standard_wire_engine_provider, capability);
@@ -444,6 +446,27 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_driver_options, withdrawal_milliseconds);
     FIELD(weivel_standard_wire_driver_options, thread_ceiling);
     SIZE(weivel_standard_wire_driver_options);
+    FIELD(weivel_standard_wire_pump_options, size);
+    FIELD(weivel_standard_wire_pump_options, limits);
+    FIELD(weivel_standard_wire_pump_options, bounds);
+    FIELD(weivel_standard_wire_pump_options, withdrawal_milliseconds);
+    FIELD(weivel_standard_wire_pump_options, wake);
+    FIELD(weivel_standard_wire_pump_options, wake_context);
+    FIELD(weivel_standard_wire_pump_options, submit);
+    FIELD(weivel_standard_wire_pump_options, submit_context);
+    SIZE(weivel_standard_wire_pump_options);
+    FIELD(weivel_standard_wire_pump_functions, size);
+    FIELD(weivel_standard_wire_pump_functions, create);
+    FIELD(weivel_standard_wire_pump_functions, engine);
+    FIELD(weivel_standard_wire_pump_functions, listen);
+    FIELD(weivel_standard_wire_pump_functions, connect);
+    FIELD(weivel_standard_wire_pump_functions, end);
+    FIELD(weivel_standard_wire_pump_functions, accepted);
+    FIELD(weivel_standard_wire_pump_functions, connected);
+    FIELD(weivel_standard_wire_pump_functions, ended);
+    FIELD(weivel_standard_wire_pump_functions, stop);
+    FIELD(weivel_standard_wire_pump_functions, destroy);
+    SIZE(weivel_standard_wire_pump_functions);
 }
 
 static void print_validation_layouts(void) {

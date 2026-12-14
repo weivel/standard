@@ -623,6 +623,30 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_strea
     }
 }
 
+/**
+ * 1 when a send would not wait. A poll that answers writable on macOS means the room is past the send low-water mark, so
+ * a send takes part of the bytes rather than sleeping.
+ *
+ * @implNote macOS's send on a Unix stream socket sleeps for room despite MSG_DONTWAIT once less than the low-water mark
+ * is free; measured on CI, a pump's caller hung in try_write past 3000 small frames to a peer that stopped reading.
+ */
+static int sends_without_waiting(int socket) {
+#if defined(__APPLE__)
+    struct pollfd watched;
+    int ready;
+    watched.fd = socket;
+    watched.events = POLLOUT;
+    do {
+        watched.revents = 0;
+        ready = poll(&watched, 1, 0);
+    } while (ready < 0 && errno == EINTR);
+    return ready > 0 && (watched.revents & POLLOUT) != 0;
+#else
+    (void)socket;
+    return 1;
+#endif
+}
+
 size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
 #if defined(MSG_NOSIGNAL)
     int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
@@ -630,6 +654,9 @@ size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *byt
     int flags = MSG_DONTWAIT;
 #endif
     ssize_t put;
+    if (!sends_without_waiting(stream->socket)) {
+        return 0;
+    }
     do {
         put = send(stream->socket, bytes, length, flags);
     } while (put < 0 && errno == EINTR);

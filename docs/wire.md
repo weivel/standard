@@ -280,17 +280,23 @@ What this version does not serve yet: an operation that answers a held answer be
 definition, which is refused when its contract is handed in, since the codec's handles cannot tell which of the two a
 definition belongs to.
 
-`include/weivel/wire_driver.h` is the standard's driver of the engine for a C host program, over the default
-transport: a reader and a writer thread per connection, an accepting thread per listen, a drain thread calling the
-host's callbacks for the records a C host acts on, a release thread, a timer thread advancing the engine's time, and
-the pool every call the engine makes runs on, each pool thread with a 1 MiB stack. The drain reads records into a
+`include/weivel/wire_pump.h` is the standard's pump of the engine over the default transport: a connection's reading
+threads and its writer thread, and an accepting thread per listen, and nothing else. A host that drains records
+itself, as a TypeScript event loop does (spec 10.6), uses it alone: it hands the pump each CONNECTED and ENDED record
+it drained, runs every run the pump hands its `submit`, and keeps the engine's time. `include/weivel/wire_driver.h` is
+the standard's driver of the engine for a C host program: the pump, and on top of it a drain thread calling the host's
+callbacks for the records a C host acts on, a release thread, a timer thread advancing the engine's time, and the pool
+every run the pump does not make runs on, each pool thread with a 1 MiB stack; no thread's logic exists twice. The drain reads records into a
 64 KiB area; a record longer than that (a SERVE carrying large staged inputs) grows the area to the length the engine
 reports, never past the frame limit, which no record can pass: a SERVE's or an ANSWERED record's staged part is written
 into a buffer reserved under that limit, and a MIRROR record is shorter than the list frame it came from. While there
 is no memory for the room, the record stays at the head of the queue and the drain tries again each tick, so nothing
-behind it is skipped. The driver's `try_write` writes what the transport takes without waiting (a socket's
+behind it is skipped. The pump's `try_write` writes what the transport takes without waiting (a socket's
 non-blocking send, or no more than a pipe's free room), so a frame is written by the thread that made it while the
-connection is idle and reaches the writer thread through an OUTGOING record only once a write would wait. A reader
+connection is idle and reaches the writer thread only once a write would wait. The engine tells the pump so, and that
+a paused reading may read again, on the connection itself (the opening's `signal`, engine version 10) in place of
+OUTGOING and RESUME records, so no record a host has yet to drain holds a connection's writing or reading up: a drain
+thread waiting on a call's answer (spec 10.7) still has the call written and its answer read. A reader
 reads what has arrived and feeds it whole, so frames that arrived together cost one read. A
 non-blocking call into a C definition the engine serves is made by the thread that read it, once its feed returned,
 and its answer written by that thread, so a round trip costs the transport's wakes and the engine's own work; blocking
@@ -300,15 +306,16 @@ under it, the thread lets go of its reading, which another reading thread of the
 started when none is idle, never a pool thread, all joined when the connection closes), and hands the calls its feed
 read after that one to the pool, so none waits behind it. Only with no reading thread to be had (no memory or thread,
 or the connection closing) is the stand-in call refused unsent, and a release then returns without that wait, logged.
-Whether a connection's reading is paused is read from the engine after every RESUME, and each `try_write` counts as a
+Whether a connection's reading is paused is read from the engine after every RESUME, and an interrupt wakes a paused
+reading too, which then ends the connection rather than wait for a resume; each `try_write` counts as a
 run in flight, so ENDED never comes while one is still running. The thread holding a connection's reading, once reading ends
-(the peer left, the engine refused a frame, or the host or the driver interrupted it), joins the writer and closes the
+(the peer left, the engine refused a frame, or the host or the pump interrupted it), joins the writer and closes the
 transport, giving its place in the listener's census back, before it tells the engine; so the other side hears the
 end at once while this side's engine still waits out the calls in flight before ENDED, nothing uses the transport
 after that close, and the reader is joined once ENDED comes. An end the engine starts on its own (a deadline `advance`
-reaches, a withdrawal's among them, or a host calling the engine's `end` directly) queues an OUTGOING record for the
-connection, and `take` answers ENDED from then on: a binding whose `take` answers ENDED ends its transport at once, as
-the driver's writer does by interrupting it, which wakes the reader into the close above. The driver tells the host each connection that
+reaches, a withdrawal's among them, or a host calling the engine's `end` directly) signals OUTGOING (queues an
+OUTGOING record for a binding that gave no `signal`), and `take` answers ENDED from then on: a binding whose `take`
+answers ENDED ends its transport at once, as the pump's writer does by interrupting it, which wakes the reader into the close above. The driver tells the host each connection that
 passed its handshake, an accepted one with the export it serves, and forwards each LISTED record, so a host ends its
 export's connections itself with `weivel_standard_wire_driver_end` rather than waiting for a withdrawal's deadline;
 `weivel_standard_wire_driver_accepted` lists every connection the driver accepted for an export and has not heard end,
@@ -341,9 +348,9 @@ connection in the order they were queued; a waiting record is parked on the newe
 the next older one as that one returns, so every wait follows records queued earlier, each record is reached in the
 end, and taking one never rescans the lane. The lane holds every record the drain hands it, bounded per connection by
 the holdings one side hands across (spec 9.7), so the drain never waits on it; a record the lane has no memory for is
-tried again each tick, the records behind it waiting in their order, while the drain still acts on every OUTGOING and
-RESUME, which only wake a connection's writer or reader, so a host's `release` waiting for a stand-in call's answer
-is never held up by the lane. Past the pool's ceiling a
+tried again each tick, the records behind it waiting in their order, while every connection's writer and reader still
+hear from the engine without a record, so a host's `release` waiting for a stand-in call's answer is never held up by
+the lane. Past the pool's ceiling a
 release, the host's or one the engine flags, waits for the pool's release worker, one thread beyond the ceiling that
 runs only releases, or for the next pool thread that comes free, so a release never waits behind calls blocked on
 something only a release frees. Only a host release handed on after the pool stopped, during destroy's last drain,

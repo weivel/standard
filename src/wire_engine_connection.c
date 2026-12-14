@@ -375,6 +375,7 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
         read.deadline_milliseconds == 0 ? ENGINE_DEFAULT_DEADLINE : read.deadline_milliseconds;
     connection->try_write = read.try_write;
     connection->try_write_context = read.try_write_context;
+    connection->signal = read.signal;
     connection->id = engine_next_id(engine);
     weivel_standard_lock_acquire(engine->registry);
     fresh = remember_nonce(engine, read.nonce);
@@ -691,6 +692,7 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
                                      const char *detail) {
     engine_run *cancels;
     int finishes;
+    int signals;
     weivel_standard_lock_acquire(connection->lock);
     if (connection->state == STATE_ENDED) {
         weivel_standard_lock_release(connection->lock);
@@ -703,16 +705,26 @@ engine_outcome engine_end_connection(engine *engine, engine_connection *connecti
         engine_free_outgoing(connection);
     }
     cancels = engine_cancels_take_locked(connection);
+    signals = connection->signal != NULL;
+    if (signals) {
+        connection->runs_in_flight++;
+    }
     finishes = connection->runs_in_flight == 0;
     connection->end_finished = finishes;
     weivel_standard_lock_release(connection->lock);
-    engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, NULL, connection->id);
+    if (signals) {
+        connection->signal(connection->try_write_context, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING);
+    } else {
+        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_OUTGOING, NULL, connection->id);
+    }
     engine_fail_waiting(connection);
     weivel_standard_lock_wake_waiters(connection->lock);
     engine_cancels_submit(engine, cancels);
     report_cancels_ran_if_settled(connection);
     if (finishes) {
         finish_end(connection);
+    } else if (signals) {
+        engine_run_returned(connection);
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
