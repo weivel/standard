@@ -256,7 +256,8 @@ inside `run` does: a marked loop waiting in C on a peer whose provider calls it 
 once rather than queued for the waiting loop. A call the binding starts on its own, or after the SERVE was answered,
 names none and carries the calling thread's cause or a fresh one. A handler that calls C synchronously brackets that call
 with `enter_serve`, naming its SERVE's call as `within` does, and `leave_serve`, so the C code's calls into stand-ins
-carry the same cause. A HOST provider's calls reach the binding as SERVE records
+carry the same cause. The driver brackets every `serve` it runs this way, so a HOST or HOST_NATIVE provider served
+through it carries its SERVE's cause into every stand-in call `serve` makes on its own thread. A HOST provider's calls reach the binding as SERVE records
 with staged inputs, answered with `answer`, each naming the provider's token, the index of the capability called in the
 provider's list (0 for a provider of one capability and for an adopted definition) and that capability's operation, so
 one provider of several capabilities routes each call; HOST_NATIVE's carry the call's arguments in C memory instead, one

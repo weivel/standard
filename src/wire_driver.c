@@ -223,13 +223,21 @@ static void free_job(driver_job *job) {
     }
 }
 
-static void do_job(weivel_standard_wire_driver *driver, const driver_job *job) {
+/** Runs `serve` entered into its SERVE, so every call it makes into a stand-in carries that SERVE's cause. */
+static void serve_entered(weivel_standard_wire_driver *driver, const driver_job *job) {
     const weivel_standard_wire_driver_callbacks *callbacks = &driver->callbacks;
+    uint64_t previous = 0;
+    driver->api->enter_serve(driver->engine, job->id, &previous);
+    callbacks->serve(callbacks->context, job->id, job->subject, job->capability, job->operation, job->blocking,
+                     (void *)(uintptr_t)job->extra, job->inputs, job->inputs_length);
+    driver->api->leave_serve(driver->engine, previous);
+}
+
+static void do_job(weivel_standard_wire_driver *driver, const driver_job *job) {
     if (job->kind == JOB_RUN) {
         driver->api->run(driver->engine, job->id, NULL, NULL);
     } else {
-        callbacks->serve(callbacks->context, job->id, job->subject, job->capability, job->operation, job->blocking,
-                         (void *)(uintptr_t)job->extra, job->inputs, job->inputs_length);
+        serve_entered(driver, job);
     }
 }
 

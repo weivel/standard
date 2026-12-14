@@ -49,10 +49,12 @@
  * through the engine's table, which a callback may call. A drain-thread or release-thread callback never blocks: it
  * never waits for another record, a call's answer or a plugin's outcome (the engine's rule for a record handler). The
  * release thread is marked as the engine's (`mark_thread`), so a handle it releases through a stand-in is released
- * without waiting for the peer, and a stand-in call it makes anyway is a marked thread's wait (spec 10.7). A `serve`
- * or `release` may block (spec 9.5), since each has a thread of its own and holds no record of another provider behind
- * it, but one blocked on something only a later SERVE can provide waits on the pool's ceiling, and a `release` must
- * never wait for a later record of any kind.
+ * without waiting for the peer, and a stand-in call it makes anyway is a marked thread's wait (spec 10.7): when the
+ * peer's `serve`, entered into the SERVE that call made, calls back into this program, that call back carries the
+ * release thread's call's cause and is refused here at once, as a call back from an engine-served C provider is. A
+ * `serve` or `release` may block (spec 9.5), since each has a thread of its own and holds no record of another
+ * provider behind it, but one blocked on something only a later SERVE can provide waits on the pool's ceiling, and a
+ * `release` must never wait for a later record of any kind.
  *
  * The pool. Below its ceiling (`thread_ceiling`) each call and each release gets a thread at once; past it a call is
  * refused and a release, the host's or one the engine flags, waits for the pool's release worker, one thread beyond
@@ -124,7 +126,11 @@ typedef struct weivel_standard_wire_driver_callbacks {
      * this returns. Every reference those inputs carry (a received handle, definition or description) is the host's
      * from here on, which ends its holding of each with the engine's `release`, as for any reference it is handed.
      * With no `serve`, no thread left under the ceiling or no memory, the driver answers REFUSED, naming why, and
-     * the references the inputs carried are undone with it.
+     * the references the inputs carried are undone with it. The driver runs `serve` entered into its SERVE
+     * (`enter_serve`), so every call this thread makes into a stand-in before `serve` returns carries the call's
+     * cause, and a call back into a peer whose loop waits on it is refused there at once (spec 10.7); a call made
+     * on another thread carries none. `serve` returns normally: a jump out of it skips the leave of its SERVE and
+     * the driver's own accounting of the job.
      */
     void (*serve)(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
                   uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length);
