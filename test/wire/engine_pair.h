@@ -45,6 +45,8 @@ typedef struct pair_side {
     int pump_started;
     /** What the drain saw, guarded by `lock`. */
     uint32_t record_counts[32];
+    /** The same, counted once `on_record` returned, which pair_await_records waits on. */
+    uint32_t acted_counts[32];
     /** Every entry the MIRROR records named, the reference stand_in takes, with its capability and its mirror. */
     uint64_t mirrors[PAIR_MOST_MIRRORS];
     char mirror_capabilities[PAIR_MOST_MIRRORS][64];
@@ -93,7 +95,7 @@ uint64_t pair_mirror_named(pair_side *side, const char *capability);
 /** Opens the connection: the exporter accepts serving `export_id`, the importer connects. */
 int pair_open(pair *made, const uint8_t *exporter_secret, const uint8_t *importer_secret);
 
-/** Waits up to ten seconds until `side` saw `count` records of `kind`; answers 1 once it did. */
+/** Waits up to ten seconds until `side` acted on `count` records of `kind`, its `on_record` included; 1 once it did. */
 int pair_await_records(pair_side *side, uint32_t kind, uint32_t count);
 
 uint32_t pair_records(pair_side *side, uint32_t kind);
