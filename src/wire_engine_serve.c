@@ -119,6 +119,20 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
     return take_run_of(engine, id, 0);
 }
 
+uint64_t engine_cause_of_serve(engine *engine, uint64_t call) {
+    const engine_run *run;
+    uint64_t cause = 0;
+    weivel_standard_lock_acquire(engine->runs_lock);
+    for (run = engine->runs; run != NULL; run = run->next) {
+        if (run->id == call && is_host_run(run)) {
+            cause = run->cause;
+            break;
+        }
+    }
+    weivel_standard_lock_release(engine->runs_lock);
+    return cause;
+}
+
 /** Hands a run to the pool with `flags` beside its own; answers 0 at the pool's ceiling, the run then taken back. */
 static int submit_run_flagged(engine *engine, engine_run *run, uint32_t flags) {
     flags |= run->blocking;
@@ -137,9 +151,9 @@ static int submit_run(engine *engine, engine_run *run) {
     return submit_run_flagged(engine, run, 0);
 }
 
-/** A non-blocking call the feeder read, which a binding of version 9 or later may make on the feeding thread. */
-static uint32_t fed_flags(const engine *engine, const engine_run *run) {
-    return engine->version >= 9u && !run->blocking ? WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED : 0u;
+/** A non-blocking call the feeder read, which the binding may make on the feeding thread. */
+static uint32_t fed_flags(const engine_run *run) {
+    return !run->blocking ? WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED : 0u;
 }
 
 /** Releases are never refused: one the pool cannot take now waits for the next run to end. */
@@ -817,7 +831,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     }
     if (is_host_provider(target.provider)) {
         serve_on_host(connection, run, &target);
-    } else if (!submit_run_flagged(connection->engine, run, fed_flags(connection->engine, run))) {
+    } else if (!submit_run_flagged(connection->engine, run, fed_flags(run))) {
         refuse_counted_run(connection, run, &target, POOL_REFUSAL, WEIVEL_STATUS_REFUSED);
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;

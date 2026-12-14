@@ -68,8 +68,6 @@ typedef struct pair_side {
     started_thread threads[PAIR_MOST_THREADS];
     size_t thread_count;
     size_t ceiling;
-    /** The engine version the side's binding states at create; 0 for WEIVEL_STANDARD_WIRE_ENGINE_VERSION. */
-    uint32_t version;
     /** Called on the drain thread for every record after the side acted on it, holding no lock; NULL for none. */
     void (*on_record)(struct pair_side *side, const uint8_t *record);
     void *user;

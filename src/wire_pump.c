@@ -25,7 +25,7 @@
 #define READ_CHUNK ((size_t)64 * 1024)
 #define ACCEPT_RETRY_MILLISECONDS 50u
 #define FED_RUNS 64u
-#define OLDEST_PUMP_VERSION 10u
+#define OLDEST_PUMP_VERSION 11u
 
 struct pump_reading;
 

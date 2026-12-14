@@ -845,23 +845,20 @@ static weivel_standard_wire_engine *bare_engine(const weivel_standard_wire_engin
     return engine;
 }
 
-/** The version that reshaped the RELEASE record, the oldest a binding may be built at. */
-#define RELEASE_RESHAPED_VERSION 6u
+/** The version that reshaped the staged `call`, the oldest a binding may be built at. */
+#define CALL_RESHAPED_VERSION 11u
 
-/**
- * A binding built before the RELEASE record was reshaped is served no table and no engine, and one built since, the
- * cancels of version 7 reshaping no record, is served.
- */
-static void check_a_binding_older_than_the_release_record_is_refused(void) {
+/** A binding built before the staged `call` took the SERVE it is made within is served no table and no engine. */
+static void check_a_binding_older_than_the_staged_call_is_refused(void) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     weivel_standard_wire_engine_options options;
     weivel_standard_wire_engine *engine = NULL;
-    CHECK(weivel_standard_wire_engine_api(RELEASE_RESHAPED_VERSION - 1) == NULL);
-    CHECK(weivel_standard_wire_engine_api(RELEASE_RESHAPED_VERSION) != NULL);
+    CHECK(weivel_standard_wire_engine_api(CALL_RESHAPED_VERSION - 1) == NULL);
+    CHECK(weivel_standard_wire_engine_api(CALL_RESHAPED_VERSION) != NULL);
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
-    options.version = RELEASE_RESHAPED_VERSION - 1;
+    options.version = CALL_RESHAPED_VERSION - 1;
     options.submit = refuse_runs;
     CHECK(api->create(&options, &engine) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED && engine == NULL);
 }
@@ -2259,7 +2256,7 @@ int main(void) {
     RUN(check_a_second_provider_of_one_name_is_refused);
     RUN(check_a_wrong_secret_is_refused);
     RUN(check_nonces_are_refused_when_zero_or_repeated);
-    RUN(check_a_binding_older_than_the_release_record_is_refused);
+    RUN(check_a_binding_older_than_the_staged_call_is_refused);
     RUN(check_an_answered_definition_is_called_and_handed_back);
     RUN(check_a_held_answer_releases_its_definition_across);
     RUN(check_a_drop_fails_the_call_waiting_on_it);

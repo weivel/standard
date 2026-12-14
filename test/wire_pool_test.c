@@ -116,7 +116,7 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     weivel_standard_wire_pool *pool = NULL;
     weivel_standard_wire_pool_job bare;
     CHECK(weivel_standard_wire_pool_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION + 1) == NULL);
-    CHECK(weivel_standard_wire_pool_api(9) == NULL);
+    CHECK(weivel_standard_wire_pool_api(10) == NULL);
     CHECK(pooling() != NULL && pooling()->size == sizeof(weivel_standard_wire_pool_functions));
     memset(&options, 0, sizeof options);
     CHECK(pooling()->create(&options, &pool) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED && pool == NULL);

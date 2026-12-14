@@ -695,7 +695,7 @@ static void check_a_binding_calls_a_mirror_and_invokes_c(void) {
     made.importer.user = &binding;
     made.importer.on_record = act_as_host;
     CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &provider));
-    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
     weivel_standard_lock_acquire(made.importer.lock);
@@ -709,9 +709,9 @@ static void check_a_binding_calls_a_mirror_and_invokes_c(void) {
     weivel_standard_lock_release(made.importer.lock);
     inputs.length--;
     area = area_of(&inputs);
-    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
-    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_RELEASE_CURSOR,
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_RELEASE_CURSOR, 0,
                                   &call) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
     pair_free(&made);
 }
@@ -744,7 +744,7 @@ static void check_a_staged_reflection_leaves_no_block(void) {
     made.importer.user = &binding;
     made.importer.on_record = act_as_host;
     CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &provider));
-    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_REFLECT, &call) ==
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_REFLECT, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
     weivel_standard_lock_acquire(made.importer.lock);
@@ -809,7 +809,7 @@ static uint32_t call_with_u64(pair_side *side, uint64_t target, uint32_t operati
     inputs.length = 0;
     put_u64(&inputs, value);
     area = area_of(&inputs);
-    return side->api->call(side->engine, &area, target, operation, call);
+    return side->api->call(side->engine, &area, target, operation, 0, call);
 }
 
 /** The ANSWERED record of a borrow: its held answer's reference and the lent definition's reference. */
@@ -929,7 +929,7 @@ static uint32_t visit_adopted(pair *made, host_binding *binding, uint64_t refere
     put_u32(&inputs, 2);
     inputs.bytes[inputs.length++] = 3;
     area = area_of(&inputs);
-    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 1, &call) ==
+    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 1, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, answered));
     return answered_status(&made->importer, binding);
@@ -979,6 +979,187 @@ static void check_a_nested_serve_into_an_adopted_definition_is_refused_while_the
         CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 1);
     }
     pair_free(&made);
+}
+
+/* A TypeScript host's B2: the loop waits in C on a peer whose JavaScript provider calls back. */
+
+#define HEAR_OPERATION 0u
+#define VISIT_OPERATION 1u
+
+/**
+ * The exporter's host, a JavaScript provider of `takes`: a SERVE of `visit` calls the visitor it was handed back with
+ * a staged call made within that SERVE, and answers the SERVE with that call's status once its ANSWERED arrives. The
+ * importer's host is the loop, which while it waits in C leaves every SERVE it is handed unanswered, as a busy loop
+ * does.
+ */
+typedef struct calling_back {
+    uint64_t serve;
+    uint64_t nested;
+    uint32_t nested_status;
+    int answered;
+    /** The importer's loop is inside its C call, and the SERVE it was handed meanwhile, left for later. */
+    int loop_busy;
+    uint64_t deferred;
+    guarded_flag returned;
+    uint32_t returned_status;
+    pair *made;
+} calling_back;
+
+static calling_back the_calling_back;
+
+static void call_the_visitor_back(pair_side *side, const uint8_t *record) {
+    calling_back *back = &the_calling_back;
+    staged_bytes inputs;
+    weivel_standard_wire_engine_area area;
+    uint64_t serve = wire_get_u64(record + 8);
+    uint64_t visitor = wire_get_u64(record + SERVE_INPUTS + 8);
+    uint64_t nested = 0;
+    inputs.length = 0;
+    put_u64(&inputs, 3);
+    area = area_of(&inputs);
+    weivel_standard_lock_acquire(side->lock);
+    back->serve = serve;
+    weivel_standard_lock_release(side->lock);
+    CHECK(side->api->call(side->engine, &area, visitor, HEAR_OPERATION, serve, &nested) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    weivel_standard_lock_acquire(side->lock);
+    back->nested = nested;
+    weivel_standard_lock_release(side->lock);
+}
+
+static void act_as_calling_back(pair_side *side, const uint8_t *record) {
+    calling_back *back = &the_calling_back;
+    uint32_t kind = wire_get_u32(record);
+    if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE && wire_get_u32(record + 28) == VISIT_OPERATION) {
+        call_the_visitor_back(side, record);
+    } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED) {
+        staged_bytes nothing;
+        uint64_t serve;
+        uint32_t status = wire_get_u32(record + 16);
+        nothing.length = 0;
+        weivel_standard_lock_acquire(side->lock);
+        serve = wire_get_u64(record + 8) == back->nested ? back->serve : 0;
+        back->nested_status = status;
+        weivel_standard_lock_release(side->lock);
+        if (serve != 0) {
+            answer_staged(side, serve, status, &nothing);
+        }
+    }
+}
+
+static void act_as_busy_loop(pair_side *side, const uint8_t *record) {
+    calling_back *back = &the_calling_back;
+    if (wire_get_u32(record) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        uint64_t call = wire_get_u64(record + 8);
+        int busy;
+        staged_bytes nothing;
+        nothing.length = 0;
+        weivel_standard_lock_acquire(side->lock);
+        busy = back->loop_busy;
+        if (busy) {
+            back->deferred = call;
+        }
+        weivel_standard_lock_release(side->lock);
+        if (!busy) {
+            answer_staged(side, call, WEIVEL_STATUS_OK, &nothing);
+        }
+    }
+}
+
+typedef struct loop_call {
+    pair *made;
+    const takes_definition *mirror;
+    const void *lent;
+} loop_call;
+
+/** The importer's marked loop, calling the peer's `visit` in C and lending its own adopted listener. */
+static void call_from_the_loop(void *argument) {
+    loop_call *calling = argument;
+    pair_side *side = &calling->made->importer;
+    weivel_status status;
+    CHECK(side->api->mark_thread(side->engine, 1) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    status = calling->mirror->visit(calling->mirror->context, 1, calling->lent);
+    CHECK(side->api->mark_thread(side->engine, 0) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    weivel_standard_lock_acquire(side->lock);
+    the_calling_back.returned_status = (uint32_t)status;
+    the_calling_back.loop_busy = 0;
+    weivel_standard_lock_release(side->lock);
+    flag_set(&the_calling_back.returned);
+}
+
+#define LOOP_WATCH_MILLISECONDS 5000u
+
+static int await_returned(void) {
+    unsigned long long began = milliseconds_now();
+    while (!flag_read(&the_calling_back.returned) && milliseconds_now() - began < LOOP_WATCH_MILLISECONDS) {
+        sleep_milliseconds(1);
+    }
+    return flag_read(&the_calling_back.returned);
+}
+
+/** Answers a SERVE the busy loop left, so a run that failed to return still ends. */
+static void answer_what_the_loop_left(pair *made) {
+    staged_bytes nothing;
+    uint64_t deferred;
+    nothing.length = 0;
+    weivel_standard_lock_acquire(made->importer.lock);
+    deferred = the_calling_back.deferred;
+    the_calling_back.deferred = 0;
+    weivel_standard_lock_release(made->importer.lock);
+    if (deferred != 0) {
+        answer_staged(&made->importer, deferred, WEIVEL_STATUS_OK, &nothing);
+    }
+}
+
+/**
+ * Spec 10.7's B2 with a TypeScript host on each side: the importer's marked loop calls the exporter's JavaScript
+ * provider in C, lending its own adopted listener, and that provider calls the listener back with a staged call made
+ * within its SERVE. The call back carries the cause of the loop's call, so the importer refuses its SERVE at once
+ * rather than queueing it for the waiting loop, and the loop's call returns that refusal instead of waiting for ever.
+ */
+static void check_a_call_back_within_a_serve_is_refused_while_the_loop_waits(void) {
+    pair made;
+    host_binding binding;
+    const weivel_standard_description *takes_description = wire_takes_definition_description();
+    weivel_standard_wire_engine_adoption adoption;
+    uint64_t reference = 0;
+    uint64_t generation = 0;
+    loop_call calling;
+    started_thread loop;
+    memset(&the_calling_back, 0, sizeof the_calling_back);
+    flag_initialise(&the_calling_back.returned);
+    memset(&binding, 0, sizeof binding);
+    CHECK(pair_make(&made, NULL));
+    made.importer.user = &binding;
+    made.importer.on_record = act_as_busy_loop;
+    made.exporter.on_record = act_as_calling_back;
+    CHECK(stand_served_as(&made, "takes", takes_description, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = ADOPTED_TOKEN;
+    adoption.description = takes_description->definitions[0];
+    CHECK(made.importer.api->adopt(made.importer.engine, &adoption, &reference, &generation) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    calling.made = &made;
+    calling.mirror = NULL;
+    calling.lent = NULL;
+    made.importer.api->stand_in(made.importer.engine, made.importer.mirrors[0], (const void **)&calling.mirror);
+    made.importer.api->stand_in(made.importer.engine, reference, &calling.lent);
+    CHECK(calling.mirror != NULL && calling.lent != NULL);
+    if (calling.mirror != NULL && calling.lent != NULL) {
+        weivel_standard_lock_acquire(made.importer.lock);
+        the_calling_back.loop_busy = 1;
+        weivel_standard_lock_release(made.importer.lock);
+        CHECK(thread_start(&loop, call_from_the_loop, &calling));
+        CHECK(await_returned());
+        answer_what_the_loop_left(&made);
+        thread_join(&loop);
+        CHECK(the_calling_back.returned_status == WEIVEL_STATUS_REFUSED);
+        CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) == 0);
+    }
+    pair_free(&made);
+    flag_destroy(&the_calling_back.returned);
 }
 
 /* A binding releasing the handle of a call that lent its own definition. */
@@ -1039,7 +1220,7 @@ static uint64_t subscribe_adopted(pair *made, host_binding *binding, uint64_t ad
     put_u32(&inputs, 2);
     inputs.bytes[inputs.length++] = 3;
     area = area_of(&inputs);
-    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 0, &call) ==
+    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 0, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, 1));
     weivel_standard_lock_acquire(made->importer.lock);
@@ -1734,7 +1915,7 @@ static uint64_t subscribe_again(pair *made, host_binding *binding, uint64_t adop
     put_u32(&inputs, 2);
     inputs.bytes[inputs.length++] = 3;
     area = area_of(&inputs);
-    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 0, &call) ==
+    CHECK(made->importer.api->call(made->importer.engine, &area, made->importer.mirrors[0], 0, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, answered));
     weivel_standard_lock_acquire(made->importer.lock);
@@ -1837,7 +2018,7 @@ static void check_inputs_longer_than_their_capacity_are_malformed(void) {
     CHECK(pair_make(&made, NULL));
     CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, &served));
     area.in_length = area.in_capacity + 1;
-    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, &call) ==
+    CHECK(made.importer.api->call(made.importer.engine, &area, made.importer.mirrors[0], PROBE_SCALARS, 0, &call) ==
           WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
     pair_free(&made);
 }
@@ -1864,6 +2045,7 @@ int main(void) {
     RUN(check_a_held_answer_is_released_by_its_reference);
     RUN(check_an_adopted_definition_is_served_as_serve_records);
     RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
+    RUN(check_a_call_back_within_a_serve_is_refused_while_the_loop_waits);
     RUN(check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent);
     RUN(check_a_queued_cancel_taken_back_by_a_release_counts_no_served_call_out);
     RUN(check_a_handle_reference_outliving_its_handle_answers_ended);
