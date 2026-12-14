@@ -16,6 +16,7 @@
 #include "weivel/wire.h"
 #include "weivel/wire_endpoint.h"
 #include "weivel/wire_driver.h"
+#include "weivel/wire_pool.h"
 #include "weivel/wire_pump.h"
 #include "weivel/wire_engine.h"
 
@@ -446,6 +447,18 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_driver_options, withdrawal_milliseconds);
     FIELD(weivel_standard_wire_driver_options, thread_ceiling);
     SIZE(weivel_standard_wire_driver_options);
+    FIELD(weivel_standard_wire_pool_job, run);
+    FIELD(weivel_standard_wire_pool_job, next);
+    SIZE(weivel_standard_wire_pool_job);
+    FIELD(weivel_standard_wire_pool_options, size);
+    FIELD(weivel_standard_wire_pool_options, thread_ceiling);
+    SIZE(weivel_standard_wire_pool_options);
+    FIELD(weivel_standard_wire_pool_functions, size);
+    FIELD(weivel_standard_wire_pool_functions, create);
+    FIELD(weivel_standard_wire_pool_functions, submit);
+    FIELD(weivel_standard_wire_pool_functions, stop);
+    FIELD(weivel_standard_wire_pool_functions, destroy);
+    SIZE(weivel_standard_wire_pool_functions);
     FIELD(weivel_standard_wire_pump_options, size);
     FIELD(weivel_standard_wire_pump_options, limits);
     FIELD(weivel_standard_wire_pump_options, bounds);

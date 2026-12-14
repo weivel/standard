@@ -23,6 +23,7 @@ The public headers, each one a part of the standard: the declarations, and in th
 - [wire_driver.h](../../../../include/weivel/wire_driver.h) - the blocking driver of the wire engine for a C host program, so a C program writes no wire code of its own
 - [wire_endpoint.h](../../../../include/weivel/wire_endpoint.h) - the default transport: listening, accepting, connecting, reading and writing frames, and who may connect
 - [wire_engine.h](../../../../include/weivel/wire_engine.h) - the wire engine: everything that defines or decides calls between two host processes, written once for every language
+- [wire_pool.h](../../../../include/weivel/wire_pool.h) - the pool: a thread at once for every job up to a ceiling, and a release worker so a release is never refused
 - [wire_pump.h](../../../../include/weivel/wire_pump.h) - the pump of the wire engine: each connection's reading and writing threads, for a host that drains records itself
 - [wire_staged.h](../../../../include/weivel/wire_staged.h) - the staged form a binding hands the engine its values in, frozen independently of the wire
 <!-- end generated -->

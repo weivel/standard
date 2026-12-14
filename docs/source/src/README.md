@@ -52,7 +52,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_decode.c](../../../src/wire_decode.c) - the decoder: a first pass that checks and measures the bytes, one that fills exactly what it measured, then the definitions and held answers handed to the caller's handles
 - [wire_described.c](../../../src/wire_described.c) - a DESCRIPTION read from its canonical form and laid out here: each struct by the local one of its name or by this platform's C rules, then checked
 - [wire_described.h](../../../src/wire_described.h) - reading and laying out a received description
-- [wire_driver.c](../../../src/wire_driver.c) - the driver: the pump, and the drain thread, timer, pool and release lane a C host needs on top of it
+- [wire_driver.c](../../../src/wire_driver.c) - the driver: the pump and the pool, and the drain thread, timer and release lane a C host needs on top of them
 - [wire_encode.c](../../../src/wire_encode.c) - the encoder: one part of a call, walked through the contract and bounded by the limits
 - [wire_endpoint.c](../../../src/wire_endpoint.c) - the transport's frames, the handshake proving the secret both ways without sending it, its deadline, the listener's limits and the counted references, over the platform's stream
 - [wire_endpoint_internal.h](../../../src/wire_endpoint_internal.h) - connecting while speaking a given version, for the tests
@@ -76,6 +76,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [wire_fingerprint.c](../../../src/wire_fingerprint.c) - a contract's fingerprint: the SHA-256 of a label and its description's canonical form, `blocking` aside, and whether two descriptions are alike
 - [wire_frame.c](../../../src/wire_frame.c) - the frame's header, its length, the buffer and the limits
 - [wire_offered.c](../../../src/wire_offered.c) - which operations a definition offers, as a crossing marks them
+- [wire_pool.c](../../../src/wire_pool.c) - the pool: its threads, the queue of jobs and the releases waiting past the ceiling
 - [wire_pump.c](../../../src/wire_pump.c) - the pump: a connection's reading threads and writer, a listen's accepting thread, the non-blocking calls made on the reader
 - [wire_pump_internal.h](../../../src/wire_pump_internal.h) - the pump's pause point, which a test sets to act inside a window
 - [wire_reader.c](../../../src/wire_reader.c) - the decoder's reads of the bytes and takes of its block, shared by the part and the description readers

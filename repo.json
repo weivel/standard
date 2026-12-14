@@ -6,7 +6,7 @@
     "weivel"
   ],
   "standard": {
-    "version": 11,
+    "version": 12,
     "oldest": 2
   },
   "dependencies": [

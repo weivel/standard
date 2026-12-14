@@ -283,10 +283,14 @@ definition belongs to.
 `include/weivel/wire_pump.h` is the standard's pump of the engine over the default transport: a connection's reading
 threads and its writer thread, and an accepting thread per listen, and nothing else. A host that drains records
 itself, as a TypeScript event loop does (spec 10.6), uses it alone: it hands the pump each CONNECTED and ENDED record
-it drained, runs every run the pump hands its `submit`, and keeps the engine's time. `include/weivel/wire_driver.h` is
-the standard's driver of the engine for a C host program: the pump, and on top of it a drain thread calling the host's
-callbacks for the records a C host acts on, a release thread, a timer thread advancing the engine's time, and the pool
-every run the pump does not make runs on, each pool thread with a 1 MiB stack; no thread's logic exists twice. The drain reads records into a
+it drained, runs every run the pump hands its `submit`, and keeps the engine's time. `include/weivel/wire_pool.h` is
+the standard's pool, also usable alone: each job handed to it gets a thread at once, an idle one or a new one below its
+ceiling, each with a 1 MiB stack, and past the ceiling a job is refused but for a release, which waits for the pool's
+release worker or the next thread that comes free; a job is the host's own structure, so the pool knows nothing of the
+engine, and a host's `submit` hands it a job per run that calls the engine's `run`. `include/weivel/wire_driver.h` is
+the standard's driver of the engine for a C host program: the pump and the pool, and on top of them a drain thread
+calling the host's callbacks for the records a C host acts on, a release thread and a timer thread advancing the
+engine's time; no thread's logic exists twice. The drain reads records into a
 64 KiB area; a record longer than that (a SERVE carrying large staged inputs) grows the area to the length the engine
 reports, never past the frame limit, which no record can pass: a SERVE's or an ANSWERED record's staged part is written
 into a buffer reserved under that limit, and a MIRROR record is shorter than the list frame it came from. While there
