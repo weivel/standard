@@ -119,6 +119,26 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
     return take_run_of(engine, id, 0);
 }
 
+engine_outcome engine_enter_serve_call(weivel_standard_wire_engine *handle, uint64_t call, uint64_t *previous) {
+    engine *engine = ENGINE_OF(handle);
+    uint64_t cause;
+    if (engine == NULL || previous == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    *previous = engine_thread_cause();
+    cause = call != 0 ? engine_cause_of_serve(engine, call) : 0;
+    engine_set_thread_cause(cause);
+    return cause != 0 ? WEIVEL_STANDARD_WIRE_ENGINE_DONE : WEIVEL_STANDARD_WIRE_ENGINE_NONE;
+}
+
+engine_outcome engine_leave_serve_call(weivel_standard_wire_engine *handle, uint64_t previous) {
+    if (ENGINE_OF(handle) == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    engine_set_thread_cause(previous);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
 uint64_t engine_cause_of_serve(engine *engine, uint64_t call) {
     const engine_run *run;
     uint64_t cause = 0;

@@ -48,9 +48,10 @@
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
  * field, record kind, staged kind or outcome appended, and with each record or call that changes shape. While the
  * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
- * the SERVE it is made within, so no binding below version 11 is served.
+ * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
+ * `leave_serve`, so a version 11 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 11u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 12u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -529,6 +530,18 @@ typedef struct weivel_standard_wire_engine_functions {
                                                     uint32_t outcome);
     /** The host released a mirror plugin: what is still held of it is released across. */
     weivel_standard_wire_engine_outcome (*forget)(weivel_standard_wire_engine *engine, uint64_t mirror);
+    /**
+     * Before a SERVE's handler calls C synchronously: the calling thread's calls into stand-ins carry the cause of the
+     * SERVE `call` names, as `within` gives a staged `call` its cause (spec 10.7), until `leave_serve` hands back
+     * `*previous`, the thread's cause before. A SERVE already answered, or 0, gives the thread none, so its calls
+     * carry fresh causes. Engine version 12.
+     *
+     * @return DONE once the thread carries the SERVE's cause; NONE when it carries none; MALFORMED for NULL.
+     */
+    weivel_standard_wire_engine_outcome (*enter_serve)(weivel_standard_wire_engine *engine, uint64_t call,
+                                                       uint64_t *previous);
+    /** After the handler's C call returned: the thread carries `previous` again, as `enter_serve` handed it out. */
+    weivel_standard_wire_engine_outcome (*leave_serve)(weivel_standard_wire_engine *engine, uint64_t previous);
 } weivel_standard_wire_engine_functions;
 
 /**

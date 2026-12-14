@@ -708,6 +708,8 @@ engine_outcome engine_run_call(weivel_standard_wire_engine *, uint64_t, weivel_s
                                uint32_t *);
 engine_outcome engine_mirrored_call(weivel_standard_wire_engine *, uint64_t, uint32_t);
 engine_outcome engine_forget_call(weivel_standard_wire_engine *, uint64_t);
+engine_outcome engine_enter_serve_call(weivel_standard_wire_engine *, uint64_t, uint64_t *);
+engine_outcome engine_leave_serve_call(weivel_standard_wire_engine *, uint64_t);
 
 static const weivel_standard_wire_engine_functions FUNCTIONS = {
     (uint32_t)sizeof(weivel_standard_wire_engine_functions),
@@ -738,6 +740,8 @@ static const weivel_standard_wire_engine_functions FUNCTIONS = {
     engine_run_call,
     engine_mirrored_call,
     engine_forget_call,
+    engine_enter_serve_call,
+    engine_leave_serve_call,
 };
 
 const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version) {

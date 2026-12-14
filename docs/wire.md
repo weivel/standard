@@ -235,8 +235,9 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 11; while the engine is pre-release a reshape serves only the version it lands in, and version 11
-gave the staged `call` the SERVE it is made within, so no binding below version 11 is served.
+surface is version 12; while the engine is pre-release a reshape serves only the version it lands in, and version 11
+gave the staged `call` the SERVE it is made within, so no binding below version 11 is served; version 12 appends
+`enter_serve` and `leave_serve`.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
@@ -253,7 +254,9 @@ handed in, on the pool; each answers in an ANSWERED record. A `call` a SERVE's h
 as `within`, so it carries the cause of the call it is nested in (spec 10.7), as a C definition's call into a stand-in
 inside `run` does: a marked loop waiting in C on a peer whose provider calls it back then has that call back refused at
 once rather than queued for the waiting loop. A call the binding starts on its own, or after the SERVE was answered,
-names none and carries the calling thread's cause or a fresh one. A HOST provider's calls reach the binding as SERVE records
+names none and carries the calling thread's cause or a fresh one. A handler that calls C synchronously brackets that call
+with `enter_serve`, naming its SERVE's call as `within` does, and `leave_serve`, so the C code's calls into stand-ins
+carry the same cause. A HOST provider's calls reach the binding as SERVE records
 with staged inputs, answered with `answer`, each naming the provider's token, the index of the capability called in the
 provider's list (0 for a provider of one capability and for an adopted definition) and that capability's operation, so
 one provider of several capabilities routes each call; HOST_NATIVE's carry the call's arguments in C memory instead, one

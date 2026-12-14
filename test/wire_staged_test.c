@@ -1003,9 +1003,33 @@ typedef struct calling_back {
     guarded_flag returned;
     uint32_t returned_status;
     pair *made;
+    /** The provider calls the visitor through its C stand-in, as a JavaScript handler's synchronous C call does. */
+    int through_c;
+    /** And brackets that C call with `enter_serve` and `leave_serve`. */
+    int enters_serve;
 } calling_back;
 
 static calling_back the_calling_back;
+
+/** Calls the visitor through its C stand-in on the handler's thread, carrying the SERVE's cause while it enters it. */
+static void call_the_visitor_back_through_c(pair_side *side, uint64_t serve, uint64_t visitor) {
+    const listener *stand_in = NULL;
+    staged_bytes nothing;
+    uint64_t previous = 0;
+    weivel_status status = WEIVEL_STATUS_REFUSED;
+    nothing.length = 0;
+    CHECK(side->api->stand_in(side->engine, visitor, (const void **)&stand_in) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (stand_in != NULL) {
+        if (the_calling_back.enters_serve) {
+            CHECK(side->api->enter_serve(side->engine, serve, &previous) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        }
+        status = stand_in->hear(stand_in->context, 3);
+        if (the_calling_back.enters_serve) {
+            CHECK(side->api->leave_serve(side->engine, previous) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        }
+    }
+    answer_staged(side, serve, (uint32_t)status, &nothing);
+}
 
 static void call_the_visitor_back(pair_side *side, const uint8_t *record) {
     calling_back *back = &the_calling_back;
@@ -1014,6 +1038,10 @@ static void call_the_visitor_back(pair_side *side, const uint8_t *record) {
     uint64_t serve = wire_get_u64(record + 8);
     uint64_t visitor = wire_get_u64(record + SERVE_INPUTS + 8);
     uint64_t nested = 0;
+    if (back->through_c) {
+        call_the_visitor_back_through_c(side, serve, visitor);
+        return;
+    }
     inputs.length = 0;
     put_u64(&inputs, 3);
     area = area_of(&inputs);
@@ -1111,13 +1139,8 @@ static void answer_what_the_loop_left(pair *made) {
     }
 }
 
-/**
- * Spec 10.7's B2 with a TypeScript host on each side: the importer's marked loop calls the exporter's JavaScript
- * provider in C, lending its own adopted listener, and that provider calls the listener back with a staged call made
- * within its SERVE. The call back carries the cause of the loop's call, so the importer refuses its SERVE at once
- * rather than queueing it for the waiting loop, and the loop's call returns that refusal instead of waiting for ever.
- */
-static void check_a_call_back_within_a_serve_is_refused_while_the_loop_waits(void) {
+/** B2 over an engine pair: the exporter's provider calls the importer's lent listener back, staged or through C. */
+static void run_a_call_back_while_the_loop_waits(int through_c) {
     pair made;
     host_binding binding;
     const weivel_standard_description *takes_description = wire_takes_definition_description();
@@ -1127,6 +1150,8 @@ static void check_a_call_back_within_a_serve_is_refused_while_the_loop_waits(voi
     loop_call calling;
     started_thread loop;
     memset(&the_calling_back, 0, sizeof the_calling_back);
+    the_calling_back.through_c = through_c;
+    the_calling_back.enters_serve = through_c;
     flag_initialise(&the_calling_back.returned);
     memset(&binding, 0, sizeof binding);
     CHECK(pair_make(&made, NULL));
@@ -1160,6 +1185,25 @@ static void check_a_call_back_within_a_serve_is_refused_while_the_loop_waits(voi
     }
     pair_free(&made);
     flag_destroy(&the_calling_back.returned);
+}
+
+/**
+ * Spec 10.7's B2 with a TypeScript host on each side: the importer's marked loop calls the exporter's JavaScript
+ * provider in C, lending its own adopted listener, and that provider calls the listener back with a staged call made
+ * within its SERVE. The call back carries the cause of the loop's call, so the importer refuses its SERVE at once
+ * rather than queueing it for the waiting loop, and the loop's call returns that refusal instead of waiting for ever.
+ */
+static void check_a_call_back_within_a_serve_is_refused_while_the_loop_waits(void) {
+    run_a_call_back_while_the_loop_waits(0);
+}
+
+/**
+ * Spec 10.7's B2 through C (rev 65): the exporter's JavaScript handler calls C synchronously, which calls the visitor
+ * back through its stand-in. Entered into its SERVE, the handler's thread carries the loop's cause into that call, so
+ * the importer refuses the call back at once rather than queueing it for the waiting loop.
+ */
+static void check_a_call_back_through_c_within_an_entered_serve_is_refused_while_the_loop_waits(void) {
+    run_a_call_back_while_the_loop_waits(1);
 }
 
 /* A binding releasing the handle of a call that lent its own definition. */
@@ -2046,6 +2090,7 @@ int main(void) {
     RUN(check_an_adopted_definition_is_served_as_serve_records);
     RUN(check_a_nested_serve_into_an_adopted_definition_is_refused_while_the_loop_waits);
     RUN(check_a_call_back_within_a_serve_is_refused_while_the_loop_waits);
+    RUN(check_a_call_back_through_c_within_an_entered_serve_is_refused_while_the_loop_waits);
     RUN(check_releasing_a_handle_refuses_serves_queued_for_what_its_call_lent);
     RUN(check_a_queued_cancel_taken_back_by_a_release_counts_no_served_call_out);
     RUN(check_a_handle_reference_outliving_its_handle_answers_ended);
