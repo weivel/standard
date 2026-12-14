@@ -1081,7 +1081,7 @@ static void send_served_answer(engine_run *run, uint32_t answered) {
     settle_received(run, &crossing, sent);
     count_crossings(run, answered, encoded);
     engine_send_answer(connection, &frame, run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
-    if (engine_pause_at != NULL) {
+    if (crossing.held_answer != NULL && engine_pause_at != NULL) {
         engine_pause_at(connection->engine, ENGINE_PAUSE_ANSWER_SENT);
     }
     if (is_host_run(run)) {

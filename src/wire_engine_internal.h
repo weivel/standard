@@ -613,7 +613,7 @@ typedef struct engine_loop_wait {
 #define ENGINE_PAUSE_SERVE_STORED 1
 /** A CALL read, its target found and its inputs decoded, not yet counted in. */
 #define ENGINE_PAUSE_CALL_TARGETED 2
-/** A served call's answer sent, what it answered not yet released. */
+/** A served call's answer that holds an answer sent, what it answered not yet released. */
 #define ENGINE_PAUSE_ANSWER_SENT 3
 
 /**
