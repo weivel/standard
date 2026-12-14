@@ -25,7 +25,7 @@ engine_outcome engine_adopt_call(weivel_standard_wire_engine *handle, const weiv
 }
 
 engine_outcome engine_call_call(weivel_standard_wire_engine *handle, weivel_standard_wire_engine_area *area,
-                                uint64_t target, uint32_t operation, uint64_t *call) {
+                                uint64_t target, uint32_t operation, uint64_t within, uint64_t *call) {
     engine *engine = ENGINE_OF(handle);
     if (engine == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
@@ -33,7 +33,7 @@ engine_outcome engine_call_call(weivel_standard_wire_engine *handle, weivel_stan
     if (!is_area(area) || call == NULL || target == 0) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    return engine_staged_call(engine, area, target, operation, call);
+    return engine_staged_call(engine, area, target, operation, within, call);
 }
 
 engine_outcome engine_invoke_call(weivel_standard_wire_engine *handle, weivel_standard_wire_engine_area *area,

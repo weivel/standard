@@ -79,7 +79,7 @@ typedef struct weivel_standard_wire_pool_functions {
     void (*destroy)(weivel_standard_wire_pool *pool);
 } weivel_standard_wire_pool_functions;
 
-/** The pool's calls for a binding built against engine `version`: NULL above the library's version or below 10. */
+/** The pool's calls for a binding built against engine `version`: NULL above the library's version or below 11. */
 WEIVEL_STANDARD_API const weivel_standard_wire_pool_functions *weivel_standard_wire_pool_api(uint32_t version);
 
 #endif

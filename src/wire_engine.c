@@ -8,8 +8,8 @@
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_options, seed) + sizeof(uint64_t))
 
-/** The oldest binding version served: version 6 reshaped the RELEASE record, and nothing older is kept (spec 10.10). */
-#define OLDEST_VERSION 6u
+/** The oldest binding version served: version 11 reshaped the staged `call`, and nothing older is kept (spec 10.10). */
+#define OLDEST_VERSION 11u
 
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
 static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;
@@ -148,7 +148,6 @@ static engine_outcome engine_create(const weivel_standard_wire_engine_options *o
     made->bounds = read_bounds(read.bounds);
     made->references_per_connection = ENGINE_REFERENCES_PER_CONNECTION;
     made->references_per_program = ENGINE_REFERENCES_PER_PROGRAM;
-    made->version = read.version;
     made->wake = read.wake;
     made->wake_context = read.wake_context;
     made->submit = read.submit;
@@ -695,7 +694,7 @@ engine_outcome engine_end_call(weivel_standard_wire_engine *, uint64_t, uint32_t
 engine_outcome engine_adopt_call(weivel_standard_wire_engine *, const weivel_standard_wire_engine_adoption *,
                                  uint64_t *, uint64_t *);
 engine_outcome engine_call_call(weivel_standard_wire_engine *, weivel_standard_wire_engine_area *, uint64_t,
-                                uint32_t, uint64_t *);
+                                uint32_t, uint64_t, uint64_t *);
 engine_outcome engine_invoke_call(weivel_standard_wire_engine *, weivel_standard_wire_engine_area *, const void *,
                                   const weivel_standard_description *, uint32_t, uint64_t *);
 engine_outcome engine_answer_call(weivel_standard_wire_engine *, weivel_standard_wire_engine_area *, uint64_t,
