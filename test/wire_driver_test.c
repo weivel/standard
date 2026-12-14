@@ -93,6 +93,10 @@ typedef struct host {
     uint64_t let_go_count;
     /** Set when the host serves `receipt_cancellable` natively rather than the probe. */
     int serves_receipts;
+    /** Set when the host serves `takes` natively, calling each visitor back through its stand-in from `serve`. */
+    int calls_back;
+    /** How many calls of the host's adopted listener reached `serve`. */
+    uint64_t listener_served;
     /**
      * How many `cancels_ran` calls came, for which connection, how many ENDs had come before the first, and what
      * `count_cancels` of `watched` read as it came.
@@ -766,12 +770,46 @@ static int is_serving_receipts(host *seen) {
  * Serves `scalars` and `open`. A call of GATED_FLAGS waits for the gate, which every test opens however its
  * checks went, then reads its inputs again, so a copy the driver freed or shared with a later record reads wrong.
  */
+#define LISTENER_TOKEN 4242u
+
+/**
+ * Answers a call of the host's adopted listener OK with no answers, counting it; or serves `visit` natively by calling
+ * its visitor back through the stand-in from `serve` itself, as a provider calling C synchronously does, answering the
+ * call back's status.
+ */
+static void serve_by_calling_back(host *seen, uint64_t call, uint64_t token, void *native) {
+    weivel_standard_wire_engine *engine = weivel_standard_wire_driver_engine(seen->driver);
+    weivel_standard_wire_engine_area nothing;
+    weivel_status status = WEIVEL_STATUS_OK;
+    memset(&nothing, 0, sizeof nothing);
+    nothing.size = (uint32_t)sizeof nothing;
+    if (token == LISTENER_TOKEN) {
+        weivel_standard_lock_acquire(seen->lock);
+        seen->listener_served++;
+        weivel_standard_lock_release(seen->lock);
+        CHECK(weivel_standard_wire_driver_api()->answer(engine, &nothing, call, (uint32_t)status) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        return;
+    } else {
+        void **arguments = native;
+        const listener *visitor = NULL;
+        memcpy(&visitor, arguments[1], sizeof visitor);
+        status = visitor == NULL ? WEIVEL_STATUS_MALFORMED : visitor->hear(visitor->context, 3);
+    }
+    CHECK(weivel_standard_wire_driver_api()->answer(engine, NULL, call, (uint32_t)status) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
 static void on_serve(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
                      uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length) {
     host *seen = context;
     weivel_standard_wire_engine_outcome outcome;
     uint32_t flags;
     (void)blocking;
+    if (token == LISTENER_TOKEN || seen->calls_back) {
+        serve_by_calling_back(seen, call, token, native);
+        return;
+    }
     CHECK(token == HOST_TOKEN || token == OTHER_TOKEN);
     if (is_serving_receipts(seen)) {
         serve_receipts(seen, call, operation, native);
@@ -986,6 +1024,56 @@ static void join_scalars_call(scalars_call *call) {
 
 static int answered_whole(const scalars_call *call) {
     return call->status == WEIVEL_STATUS_OK && call->inverted == ~call->flags && call->grown == 3;
+}
+
+/**
+ * Spec 10.7 through the driver: the importer's marked thread calls the exporter's HOST_NATIVE `visit`, lending an
+ * adopted listener of its own, and the exporter's `serve` calls that listener back synchronously through its stand-in.
+ * The driver runs `serve` entered into its SERVE, so the call back carries the cause of the marked thread's call and
+ * the importer refuses it at once, rather than handing it to its pool as an unrelated call.
+ */
+static void check_a_native_serve_calling_back_through_c_is_refused_while_the_loop_waits(void) {
+    host exporter;
+    host importer;
+    const weivel_standard_wire_engine_functions *api = weivel_standard_wire_driver_api();
+    const weivel_standard_description *takes_description = wire_takes_definition_description();
+    weivel_standard_wire_engine_adoption adoption;
+    weivel_standard_wire_engine *engine;
+    const takes_definition *mirror = NULL;
+    const void *lent = NULL;
+    char endpoint[512];
+    uint64_t connection = 0;
+    uint64_t reference = 0;
+    uint64_t generation = 0;
+    CHECK(make_host_serving(&exporter, 0, 1));
+    CHECK(make_host_serving(&importer, 0, 1));
+    exporter.calls_back = 1;
+    importer.capability = "takes";
+    engine = weivel_standard_wire_driver_engine(importer.driver);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_served(&exporter, "takes", takes_description, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE, endpoint);
+    CHECK(api->contract(engine, "takes", takes_description, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_seen(&importer, &importer.mirror));
+    CHECK(api->stand_in(engine, read_seen(&importer, &importer.mirror), (const void **)&mirror) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = LISTENER_TOKEN;
+    adoption.description = takes_description->definitions[0];
+    CHECK(api->adopt(engine, &adoption, &reference, &generation) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(api->stand_in(engine, reference, &lent) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    if (mirror != NULL && lent != NULL) {
+        CHECK(api->mark_thread(engine, 1) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(mirror->visit(mirror->context, 1, lent) == WEIVEL_STATUS_REFUSED);
+        CHECK(api->mark_thread(engine, 0) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        CHECK(read_seen(&importer, &importer.listener_served) == 0);
+    }
+    CHECK(api->release(engine, reference, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    free_host(&importer);
+    free_host(&exporter);
 }
 
 static void check_a_native_provider_is_served_from_serve(void) {
@@ -3742,6 +3830,7 @@ int main(int argument_count, char **arguments) {
     check_failed_handshakes_give_their_place_back();
     check_long_names_reach_the_host_whole();
     check_a_native_provider_is_served_from_serve();
+    check_a_native_serve_calling_back_through_c_is_refused_while_the_loop_waits();
     check_a_native_provider_of_two_capabilities_is_served_each();
     check_a_blocking_serve_holds_no_call_behind_it(WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE);
     check_a_blocking_serve_holds_no_call_behind_it(WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST);

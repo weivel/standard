@@ -124,7 +124,10 @@ typedef struct weivel_standard_wire_driver_callbacks {
      * this returns. Every reference those inputs carry (a received handle, definition or description) is the host's
      * from here on, which ends its holding of each with the engine's `release`, as for any reference it is handed.
      * With no `serve`, no thread left under the ceiling or no memory, the driver answers REFUSED, naming why, and
-     * the references the inputs carried are undone with it.
+     * the references the inputs carried are undone with it. The driver runs `serve` entered into its SERVE
+     * (`enter_serve`), so every call this thread makes into a stand-in before `serve` returns carries the call's
+     * cause, and a call back into a peer whose loop waits on it is refused there at once (spec 10.7); a call made
+     * on another thread carries none.
      */
     void (*serve)(void *context, uint64_t call, uint64_t token, uint32_t capability, uint32_t operation,
                   uint32_t blocking, void *native, const uint8_t *inputs, size_t inputs_length);
