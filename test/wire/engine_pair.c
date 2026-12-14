@@ -150,12 +150,18 @@ static void keep_entries(pair_side *side, const uint8_t *record) {
     }
 }
 
-static void act_on_record(pair_side *side, const uint8_t *record) {
-    uint32_t kind = wire_get_u32(record);
+/** Counted once the side and its `on_record` acted, so a test awaiting the count reads what they set. */
+static void count_record(pair_side *side, uint32_t kind) {
     weivel_standard_lock_acquire(side->lock);
     if (kind < sizeof side->record_counts / sizeof side->record_counts[0]) {
         side->record_counts[kind]++;
     }
+    weivel_standard_lock_release(side->lock);
+}
+
+static void act_on_record(pair_side *side, const uint8_t *record) {
+    uint32_t kind = wire_get_u32(record);
+    weivel_standard_lock_acquire(side->lock);
     if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) {
         keep_entries(side, record);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED) {
@@ -191,6 +197,7 @@ static void act_on_record(pair_side *side, const uint8_t *record) {
     if (side->on_record != NULL) {
         side->on_record(side, record);
     }
+    count_record(side, kind);
 }
 
 static void drain(void *argument) {
