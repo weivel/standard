@@ -533,14 +533,19 @@ typedef struct weivel_standard_wire_engine_functions {
     /**
      * Before a SERVE's handler calls C synchronously: the calling thread's calls into stand-ins carry the cause of the
      * SERVE `call` names, as `within` gives a staged `call` its cause (spec 10.7), until `leave_serve` hands back
-     * `*previous`, the thread's cause before. A SERVE already answered, or 0, gives the thread none, so its calls
-     * carry fresh causes. Engine version 12.
+     * `*previous`, the thread's cause before. A SERVE answered after the enter keeps its cause on the thread until the
+     * leave. For 0, a SERVE already answered or one never handed out, the thread's cause is left as it was. The enter
+     * and its leave are made on the same thread. Engine version 12.
      *
-     * @return DONE once the thread carries the SERVE's cause; NONE when it carries none; MALFORMED for NULL.
+     * @return DONE once the thread carries the SERVE's cause; NONE when its cause is left as it was; MALFORMED for
+     * NULL.
      */
     weivel_standard_wire_engine_outcome (*enter_serve)(weivel_standard_wire_engine *engine, uint64_t call,
                                                        uint64_t *previous);
-    /** After the handler's C call returned: the thread carries `previous` again, as `enter_serve` handed it out. */
+    /**
+     * After the handler's C call returned, on the thread that entered: the thread carries `previous` again, as
+     * `enter_serve` handed it out.
+     */
     weivel_standard_wire_engine_outcome (*leave_serve)(weivel_standard_wire_engine *engine, uint64_t previous);
 } weivel_standard_wire_engine_functions;
 

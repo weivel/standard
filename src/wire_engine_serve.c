@@ -127,8 +127,11 @@ engine_outcome engine_enter_serve_call(weivel_standard_wire_engine *handle, uint
     }
     *previous = engine_thread_cause();
     cause = call != 0 ? engine_cause_of_serve(engine, call) : 0;
+    if (cause == 0) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_NONE;
+    }
     engine_set_thread_cause(cause);
-    return cause != 0 ? WEIVEL_STANDARD_WIRE_ENGINE_DONE : WEIVEL_STANDARD_WIRE_ENGINE_NONE;
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
 engine_outcome engine_leave_serve_call(weivel_standard_wire_engine *handle, uint64_t previous) {

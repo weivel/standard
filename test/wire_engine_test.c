@@ -887,19 +887,20 @@ static weivel_standard_wire_engine *bare_engine(const weivel_standard_wire_engin
 }
 
 /**
- * Entering no SERVE, or one that was never handed out or is answered, gives the thread no cause, and leaving hands
- * back the cause it had before.
+ * Entering no SERVE, or one that was never handed out or is answered, leaves the thread's cause as it was, and leaving
+ * hands back the cause it had before.
  */
-static void check_entering_no_serve_gives_the_thread_no_cause(void) {
+static void check_entering_no_serve_leaves_the_thread_its_cause(void) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     weivel_standard_wire_engine *engine = bare_engine(api, NULL);
     uint64_t previous = 0;
     engine_set_thread_cause(77);
     CHECK(api->enter_serve(engine, 0, &previous) == WEIVEL_STANDARD_WIRE_ENGINE_NONE && previous == 77);
-    CHECK(engine_thread_cause() == 0);
-    CHECK(api->enter_serve(engine, 12345, &previous) == WEIVEL_STANDARD_WIRE_ENGINE_NONE && previous == 0);
-    CHECK(api->leave_serve(engine, 77) == WEIVEL_STANDARD_WIRE_ENGINE_DONE && engine_thread_cause() == 77);
+    CHECK(engine_thread_cause() == 77);
+    CHECK(api->enter_serve(engine, 12345, &previous) == WEIVEL_STANDARD_WIRE_ENGINE_NONE && previous == 77);
+    CHECK(engine_thread_cause() == 77);
+    CHECK(api->leave_serve(engine, previous) == WEIVEL_STANDARD_WIRE_ENGINE_DONE && engine_thread_cause() == 77);
     CHECK(api->enter_serve(engine, 0, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
     CHECK(api->leave_serve(NULL, 0) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
     engine_set_thread_cause(0);
@@ -2320,7 +2321,7 @@ int main(void) {
     RUN(check_a_binding_older_than_the_staged_call_is_refused);
     RUN(check_an_answered_definition_is_called_and_handed_back);
     RUN(check_a_held_answer_releases_its_definition_across);
-    RUN(check_entering_no_serve_gives_the_thread_no_cause);
+    RUN(check_entering_no_serve_leaves_the_thread_its_cause);
     RUN(check_a_held_answer_released_while_its_sender_finishes_is_released_once);
     RUN(check_a_drop_fails_the_call_waiting_on_it);
     RUN(check_a_call_past_the_served_cap_is_refused);
