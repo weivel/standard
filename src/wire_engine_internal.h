@@ -323,6 +323,8 @@ typedef struct engine_crossing {
     size_t handle_count;
     size_t handle_capacity;
     engine_entry *held;
+    /** What `held` keeps, read once the answer left, when the peer's release may already have freed `held`. */
+    const void *held_answer;
     engine_received_held *received_held;
     uint32_t refused_by_bound;
 } engine_crossing;
