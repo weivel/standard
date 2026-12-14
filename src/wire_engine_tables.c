@@ -805,6 +805,7 @@ static weivel_status hold_answer(void *context, size_t parameter, const void *an
             entry->release = engine_release_named(crossing->shape, operation->parameters[parameter + 1].release);
             entry->target = crossing->target;
             crossing->held = entry;
+            crossing->held_answer = answer;
             *id = entry->id;
         }
     }
@@ -866,6 +867,7 @@ void engine_crossing_undo(engine_crossing *crossing) {
         engine_entry_unlink(connection, crossing->held);
         engine_entry_free(crossing->held);
         crossing->held = NULL;
+        crossing->held_answer = NULL;
     }
     weivel_standard_lock_release(connection->lock);
     crossing->count = 0;

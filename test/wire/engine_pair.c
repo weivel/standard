@@ -150,6 +150,15 @@ static void keep_entries(pair_side *side, const uint8_t *record) {
     }
 }
 
+/** Counted once the side and its `on_record` acted, so a test awaiting the count reads what they set. */
+static void count_acted(pair_side *side, uint32_t kind) {
+    weivel_standard_lock_acquire(side->lock);
+    if (kind < sizeof side->acted_counts / sizeof side->acted_counts[0]) {
+        side->acted_counts[kind]++;
+    }
+    weivel_standard_lock_release(side->lock);
+}
+
 static void act_on_record(pair_side *side, const uint8_t *record) {
     uint32_t kind = wire_get_u32(record);
     weivel_standard_lock_acquire(side->lock);
@@ -191,6 +200,7 @@ static void act_on_record(pair_side *side, const uint8_t *record) {
     if (side->on_record != NULL) {
         side->on_record(side, record);
     }
+    count_acted(side, kind);
 }
 
 static void drain(void *argument) {
@@ -332,9 +342,17 @@ uint32_t pair_records(pair_side *side, uint32_t kind) {
     return count;
 }
 
+static uint32_t acted_records(pair_side *side, uint32_t kind) {
+    uint32_t count;
+    weivel_standard_lock_acquire(side->lock);
+    count = side->acted_counts[kind];
+    weivel_standard_lock_release(side->lock);
+    return count;
+}
+
 int pair_await_records(pair_side *side, uint32_t kind, uint32_t count) {
     time_t deadline = time(NULL) + 10;
-    while (pair_records(side, kind) < count) {
+    while (acted_records(side, kind) < count) {
         if (time(NULL) > deadline) {
             return 0;
         }

@@ -12,7 +12,7 @@
  */
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_pool_options, thread_ceiling) + sizeof(uint32_t))
-#define OLDEST_POOL_VERSION 10u
+#define OLDEST_POOL_VERSION 11u
 
 typedef struct pool_worker {
     struct pool_worker *next;

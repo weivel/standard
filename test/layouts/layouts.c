@@ -422,6 +422,8 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_engine_functions, run);
     FIELD(weivel_standard_wire_engine_functions, mirrored);
     FIELD(weivel_standard_wire_engine_functions, forget);
+    FIELD(weivel_standard_wire_engine_functions, enter_serve);
+    FIELD(weivel_standard_wire_engine_functions, leave_serve);
     SIZE(weivel_standard_wire_engine_functions);
     FIELD(weivel_standard_wire_driver_callbacks, size);
     FIELD(weivel_standard_wire_driver_callbacks, context);

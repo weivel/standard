@@ -323,6 +323,8 @@ typedef struct engine_crossing {
     size_t handle_count;
     size_t handle_capacity;
     engine_entry *held;
+    /** What `held` keeps, read once the answer left, when the peer's release may already have freed `held`. */
+    const void *held_answer;
     engine_received_held *received_held;
     uint32_t refused_by_bound;
 } engine_crossing;
@@ -611,6 +613,8 @@ typedef struct engine_loop_wait {
 #define ENGINE_PAUSE_SERVE_STORED 1
 /** A CALL read, its target found and its inputs decoded, not yet counted in. */
 #define ENGINE_PAUSE_CALL_TARGETED 2
+/** A served call's answer that holds an answer sent, what it answered not yet released. */
+#define ENGINE_PAUSE_ANSWER_SENT 3
 
 /**
  * NULL unless a test sets it: called at each pause point, so a test can act inside a window no frame or record
@@ -621,7 +625,6 @@ extern void (*engine_pause_at)(struct engine *engine, int point);
 struct engine {
     weivel_standard_wire_limits limits;
     engine_bounds bounds;
-    uint32_t version;
     weivel_standard_wire_engine_wake wake;
     void *wake_context;
     weivel_standard_wire_engine_submit submit;
@@ -898,6 +901,8 @@ void engine_run_free(engine_run *run);
 void engine_refuse_serves_lent_to(engine_connection *connection, uint64_t lending_call, const uint64_t *lent,
                                   size_t lent_count);
 engine_run *engine_take_run(engine *engine, uint64_t id);
+/** The cause of the host's SERVE `call` still unanswered, or 0. */
+uint64_t engine_cause_of_serve(engine *engine, uint64_t call);
 /** Hands each cancel run made at a drop to the pool or the binding, each linked by `next`. */
 void engine_cancels_submit(engine *engine, engine_run *cancels);
 /** 1 when the calling thread may wait for what a connection's reading brings: the host's `waits`, or 1 without one. */
@@ -984,7 +989,7 @@ int engine_area_in_length(const weivel_standard_wire_engine_area *area, size_t *
 
 /* wire_engine_calls.c */
 engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_area *area, uint64_t target,
-                                  uint32_t operation, uint64_t *call);
+                                  uint32_t operation, uint64_t within, uint64_t *call);
 /** Releases across the received handle the binding's reference `reference` names, answered by the object `target`. */
 engine_outcome engine_release_received_handle(engine *engine, uint64_t target, uint64_t reference, const char *type);
 /** Frees the blocks a decode kept in answers' STORAGE members and trees, for answers no consumer will release. */

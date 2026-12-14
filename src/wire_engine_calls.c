@@ -474,6 +474,12 @@ static uint64_t cause_of_call(engine *engine) {
     return engine_thread_cause() != 0 ? engine_thread_cause() : engine_fresh_cause(engine);
 }
 
+/** A staged call's cause: the SERVE's it is made within while that SERVE is unanswered, else as any call's. */
+static uint64_t cause_of_staged_call(engine *engine, uint64_t within) {
+    uint64_t cause = within != 0 ? engine_cause_of_serve(engine, within) : 0;
+    return cause != 0 ? cause : cause_of_call(engine);
+}
+
 /**
  * Marks the call a marked thread is about to make and wait on, before its frame can leave, so a SERVE nested in it,
  * which only that thread could run, is refused rather than queued behind the wait (spec 10.7). Each marked thread
@@ -896,7 +902,7 @@ engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel
 }
 
 engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_area *area, uint64_t target,
-                                  uint32_t operation, uint64_t *call) {
+                                  uint32_t operation, uint64_t within, uint64_t *call) {
     engine_stand_in *stand_in = stand_in_of(engine, target);
     engine_connection *connection;
     engine_waiting *waiting = NULL;
@@ -922,8 +928,8 @@ engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_ar
         return outcome;
     }
     *call = container->id;
-    status = send_across(stand_in, connection, operation, container->arguments, container, cause_of_call(engine),
-                         &waiting);
+    status = send_across(stand_in, connection, operation, container->arguments, container,
+                         cause_of_staged_call(engine, within), &waiting);
     if (waiting == NULL) {
         engine_record_answered(engine, NULL, container->id, stand_in->shape, operation, container->arguments, NULL,
                                status);

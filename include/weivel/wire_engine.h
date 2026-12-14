@@ -46,17 +46,12 @@
 
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
- * field, record kind, staged kind or outcome appended, and with each record that changes shape. Version 5 put the
- * capability a call is for into the SERVE record, and version 6 the connection and the capability a release is for
- * into the RELEASE record; while the engine is pre-release a reshape serves only the version it lands in
- * (spec 10.10), so no binding below version 6 is served. Version 7 cancels what a dropped connection was serving
- * (spec 9.12): a SERVE may run a cancel its description names, whose answer reaches no one. It reshapes no record, so
- * a version 6 binding, which answers every SERVE, is still served. Version 8 appends the CANCELS_RAN record, handed
- * only to a binding built at version 8 or later, so a version 6 or 7 binding is still served. Version 9 appends the
- * FED flag of `submit` and the `waits` option, the flag passed only to a binding built at version 9 or later.
- * Version 10 appends the opening's `signal`, read only from an opening that carries it.
+ * field, record kind, staged kind or outcome appended, and with each record or call that changes shape. While the
+ * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
+ * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
+ * `leave_serve`, so a version 11 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 10u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 12u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -485,10 +480,14 @@ typedef struct weivel_standard_wire_engine_functions {
     weivel_standard_wire_engine_outcome (*adopt)(weivel_standard_wire_engine *engine,
                                                  const weivel_standard_wire_engine_adoption *adoption,
                                                  uint64_t *reference, uint64_t *generation);
-    /** Calls `operation` of a mirror or a received definition with inputs staged in the area. */
+    /**
+     * Calls `operation` of a mirror or a received definition with inputs staged in the area. `within` is the call of
+     * the SERVE whose handler makes this call, so it carries that SERVE's cause (spec 10.7); 0 for a call the binding
+     * starts on its own, or a SERVE already answered, which carry the calling thread's cause or a fresh one.
+     */
     weivel_standard_wire_engine_outcome (*call)(weivel_standard_wire_engine *engine,
                                                 weivel_standard_wire_engine_area *area, uint64_t target,
-                                                uint32_t operation, uint64_t *call);
+                                                uint32_t operation, uint64_t within, uint64_t *call);
     /** Calls `operation` of a local C definition with staged inputs, on the pool. */
     weivel_standard_wire_engine_outcome (*invoke)(weivel_standard_wire_engine *engine,
                                                   weivel_standard_wire_engine_area *area, const void *definition,
@@ -531,6 +530,23 @@ typedef struct weivel_standard_wire_engine_functions {
                                                     uint32_t outcome);
     /** The host released a mirror plugin: what is still held of it is released across. */
     weivel_standard_wire_engine_outcome (*forget)(weivel_standard_wire_engine *engine, uint64_t mirror);
+    /**
+     * Before a SERVE's handler calls C synchronously: the calling thread's calls into stand-ins carry the cause of the
+     * SERVE `call` names, as `within` gives a staged `call` its cause (spec 10.7), until `leave_serve` hands back
+     * `*previous`, the thread's cause before. A SERVE answered after the enter keeps its cause on the thread until the
+     * leave. For 0, a SERVE already answered or one never handed out, the thread's cause is left as it was. The enter
+     * and its leave are made on the same thread. Engine version 12.
+     *
+     * @return DONE once the thread carries the SERVE's cause; NONE when its cause is left as it was; MALFORMED for
+     * NULL.
+     */
+    weivel_standard_wire_engine_outcome (*enter_serve)(weivel_standard_wire_engine *engine, uint64_t call,
+                                                       uint64_t *previous);
+    /**
+     * After the handler's C call returned, on the thread that entered: the thread carries `previous` again, as
+     * `enter_serve` handed it out.
+     */
+    weivel_standard_wire_engine_outcome (*leave_serve)(weivel_standard_wire_engine *engine, uint64_t previous);
 } weivel_standard_wire_engine_functions;
 
 /**

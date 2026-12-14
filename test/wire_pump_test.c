@@ -448,7 +448,8 @@ static weivel_standard_wire_engine_outcome start_scalars_call(pump_host *importe
     area.in_length = sizeof inputs;
     area.out = out;
     area.out_capacity = sizeof out;
-    return importer->api->call(importer->engine, &area, field_of(importer, &importer->entry), SCALARS_OPERATION, call);
+    return importer->api->call(importer->engine, &area, field_of(importer, &importer->entry), SCALARS_OPERATION, 0,
+                               call);
 }
 
 /** Makes one staged call and drains until its ANSWERED record. */
@@ -610,7 +611,7 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     const weivel_standard_wire_pump_functions *pumping =
         weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     CHECK(weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION + 1) == NULL);
-    CHECK(weivel_standard_wire_pump_api(9) == NULL);
+    CHECK(weivel_standard_wire_pump_api(10) == NULL);
     CHECK(pumping != NULL && pumping->size == sizeof *pumping);
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;

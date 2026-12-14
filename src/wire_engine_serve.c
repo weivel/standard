@@ -119,6 +119,43 @@ engine_run *engine_take_run(engine *engine, uint64_t id) {
     return take_run_of(engine, id, 0);
 }
 
+engine_outcome engine_enter_serve_call(weivel_standard_wire_engine *handle, uint64_t call, uint64_t *previous) {
+    engine *engine = ENGINE_OF(handle);
+    uint64_t cause;
+    if (engine == NULL || previous == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    *previous = engine_thread_cause();
+    cause = call != 0 ? engine_cause_of_serve(engine, call) : 0;
+    if (cause == 0) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_NONE;
+    }
+    engine_set_thread_cause(cause);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+engine_outcome engine_leave_serve_call(weivel_standard_wire_engine *handle, uint64_t previous) {
+    if (ENGINE_OF(handle) == NULL) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
+    }
+    engine_set_thread_cause(previous);
+    return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+}
+
+uint64_t engine_cause_of_serve(engine *engine, uint64_t call) {
+    const engine_run *run;
+    uint64_t cause = 0;
+    weivel_standard_lock_acquire(engine->runs_lock);
+    for (run = engine->runs; run != NULL; run = run->next) {
+        if (run->id == call && is_host_run(run)) {
+            cause = run->cause;
+            break;
+        }
+    }
+    weivel_standard_lock_release(engine->runs_lock);
+    return cause;
+}
+
 /** Hands a run to the pool with `flags` beside its own; answers 0 at the pool's ceiling, the run then taken back. */
 static int submit_run_flagged(engine *engine, engine_run *run, uint32_t flags) {
     flags |= run->blocking;
@@ -137,9 +174,9 @@ static int submit_run(engine *engine, engine_run *run) {
     return submit_run_flagged(engine, run, 0);
 }
 
-/** A non-blocking call the feeder read, which a binding of version 9 or later may make on the feeding thread. */
-static uint32_t fed_flags(const engine *engine, const engine_run *run) {
-    return engine->version >= 9u && !run->blocking ? WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED : 0u;
+/** A non-blocking call the feeder read, which the binding may make on the feeding thread. */
+static uint32_t fed_flags(const engine_run *run) {
+    return !run->blocking ? WEIVEL_STANDARD_WIRE_ENGINE_SUBMIT_FED : 0u;
 }
 
 /** Releases are never refused: one the pool cannot take now waits for the next run to end. */
@@ -817,7 +854,7 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     }
     if (is_host_provider(target.provider)) {
         serve_on_host(connection, run, &target);
-    } else if (!submit_run_flagged(connection->engine, run, fed_flags(connection->engine, run))) {
+    } else if (!submit_run_flagged(connection->engine, run, fed_flags(run))) {
         refuse_counted_run(connection, run, &target, POOL_REFUSAL, WEIVEL_STATUS_REFUSED);
     }
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -956,7 +993,7 @@ static void settle_received(engine_run *run, const engine_crossing *crossing, ui
 }
 
 static int answer_is_kept(const engine_run *run, const engine_crossing *crossing, size_t at) {
-    return crossing->held != NULL && run->answers[at] == crossing->held->pointer;
+    return crossing->held_answer != NULL && run->answers[at] == crossing->held_answer;
 }
 
 /** Releases what the provider answered, once encoded, but what an id keeps. */
@@ -1067,6 +1104,9 @@ static void send_served_answer(engine_run *run, uint32_t answered) {
     settle_received(run, &crossing, sent);
     count_crossings(run, answered, encoded);
     engine_send_answer(connection, &frame, run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
+    if (crossing.held_answer != NULL && engine_pause_at != NULL) {
+        engine_pause_at(connection->engine, ENGINE_PAUSE_ANSWER_SENT);
+    }
     if (is_host_run(run)) {
         release_host_answers(run, &crossing, answered, encoded);
         if (!is_native(run)) {
