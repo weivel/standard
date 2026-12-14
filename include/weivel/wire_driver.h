@@ -51,10 +51,10 @@
  * release thread is marked as the engine's (`mark_thread`), so a handle it releases through a stand-in is released
  * without waiting for the peer, and a stand-in call it makes anyway is a marked thread's wait (spec 10.7): when the
  * peer's `serve`, entered into the SERVE that call made, calls back into this program, that call back carries the
- * release thread's call's cause and is refused here at once, as a call back from an engine-served C provider is. A `serve`
- * or `release` may block (spec 9.5), since each has a thread of its own and holds no record of another provider behind
- * it, but one blocked on something only a later SERVE can provide waits on the pool's ceiling, and a `release` must
- * never wait for a later record of any kind.
+ * release thread's call's cause and is refused here at once, as a call back from an engine-served C provider is. A
+ * `serve` or `release` may block (spec 9.5), since each has a thread of its own and holds no record of another
+ * provider behind it, but one blocked on something only a later SERVE can provide waits on the pool's ceiling, and a
+ * `release` must never wait for a later record of any kind.
  *
  * The pool. Below its ceiling (`thread_ceiling`) each call and each release gets a thread at once; past it a call is
  * refused and a release, the host's or one the engine flags, waits for the pool's release worker, one thread beyond
