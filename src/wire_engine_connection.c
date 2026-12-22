@@ -201,6 +201,9 @@ static void handshake_passed(engine_connection *connection) {
         engine_wake(engine);
     }
     if (connection->export != NULL) {
+        if (engine_pause_at != NULL) {
+            engine_pause_at(engine, ENGINE_PAUSE_LISTING);
+        }
         engine_send_list(connection);
     }
     engine_announce_deadline(engine);

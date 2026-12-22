@@ -625,6 +625,10 @@ typedef struct engine_loop_wait {
 #define ENGINE_PAUSE_CALL_TARGETED 2
 /** A served call's answer that holds an answer sent, what it answered not yet released. */
 #define ENGINE_PAUSE_ANSWER_SENT 3
+/** An exporter's CONNECTED queued, its list not yet begun. */
+#define ENGINE_PAUSE_LISTING 4
+/** A provider marked withdrawn, no connection told yet. */
+#define ENGINE_PAUSE_WITHDRAWING 5
 
 /**
  * NULL unless a test sets it: called at each pause point, so a test can act inside a window no frame or record

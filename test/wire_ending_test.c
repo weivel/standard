@@ -12,6 +12,7 @@
 #include "wire_bytes.h"
 #include "wire/engine_pair.h"
 #include "wire/kinds.h"
+#include "wire_engine_internal.h"
 
 /**
  * @file
@@ -486,11 +487,121 @@ static void check_racing_ends_are_one(void) {
     }
 }
 
+/** The pair a pause point acts on, and the exporter's connection held past its end. */
+static watched_pair *paused;
+static engine_connection *held;
+static started_thread ending_thread;
+
+/** Another thread ends the connection whole before its list begins. */
+static void end_before_listing(engine *engine, int point) {
+    if (point == ENGINE_PAUSE_LISTING) {
+        held = engine_find_connection(engine, paused->made.exporter.connection);
+        CHECK(thread_start(&ending_thread, end_side, &paused->made.exporter));
+        thread_join(&ending_thread);
+    }
+}
+
+static guarded_flag listing_over;
+
+static void tell_the_listing_is_over(pair_side *side, int fed) {
+    (void)side;
+    if (fed && held != NULL) {
+        flag_set(&listing_over);
+    }
+}
+
+static void check_an_ended_connection_lists_nothing(void) {
+    static watched_pair watched;
+    int64_t before = weivel_standard_memory_live_blocks();
+    make_watched(&watched);
+    paused = &watched;
+    held = NULL;
+    flag_initialise(&listing_over);
+    pair_watch_feeds(&watched.made.exporter, tell_the_listing_is_over);
+    engine_pause_at = end_before_listing;
+    CHECK(open_watched(&watched));
+    CHECK(wait_for(&listing_over));
+    CHECK(held != NULL && held->listed_count == 0);
+    engine_connection_release(held);
+    pair_end(&watched.made);
+    engine_pause_at = NULL;
+    free_watched(&watched, before);
+    flag_destroy(&listing_over);
+}
+
+#define MANY_PROVIDERS 64u
+
+/** Lets the list begin the moment another thread's end began, so what the end walks and the list grows overlap. */
+static void end_while_listing(engine *engine, int point) {
+    if (point == ENGINE_PAUSE_LISTING) {
+        engine_connection *listing = engine_find_connection(engine, paused->made.exporter.connection);
+        CHECK(thread_start(&ending_thread, end_side, &paused->made.exporter));
+        while (engine_state_of(listing) != STATE_ENDED) {
+        }
+        engine_connection_release(listing);
+    }
+}
+
+static void check_ends_racing_the_list(void) {
+    unsigned at;
+    for (at = 0; at < RACES; at++) {
+        static watched_pair watched;
+        int64_t before = weivel_standard_memory_live_blocks();
+        uint64_t id;
+        unsigned provider;
+        make_watched(&watched);
+        for (provider = 0; provider < MANY_PROVIDERS; provider++) {
+            char name[32];
+            snprintf(name, sizeof name, "provider%u", provider);
+            CHECK(provide(&watched, name, &id) == DONE);
+        }
+        paused = &watched;
+        engine_pause_at = end_while_listing;
+        CHECK(open_watched(&watched));
+        CHECK(settles(&watched, both_ended));
+        thread_join(&ending_thread);
+        pair_end(&watched.made);
+        engine_pause_at = NULL;
+        free_watched(&watched, before);
+    }
+}
+
+/* A name provided again while its withdrawal has told no connection yet. */
+
+static void provide_again(engine *engine, int point) {
+    uint64_t again = 0;
+    (void)engine;
+    if (point == ENGINE_PAUSE_WITHDRAWING) {
+        CHECK(provide(paused, "fixture", &again) == DONE);
+    }
+}
+
+static void check_a_name_provided_again_is_heard_after_its_withdrawal(void) {
+    static watched_pair watched;
+    int64_t before = weivel_standard_memory_live_blocks();
+    make_watched(&watched);
+    CHECK(open_listed(&watched));
+    paused = &watched;
+    engine_pause_at = provide_again;
+    withdraw(&watched);
+    CHECK(pair_await_records(&watched.made.importer, WITHDRAWN, 1));
+    CHECK(pair_await_records(&watched.made.importer, MIRROR, 2));
+    CHECK(pair_await_records(&watched.made.exporter, PROVIDER_IDLE, 1));
+    CHECK(pair_records(&watched.made.importer, WITHDRAWN) == 1);
+    CHECK(pair_records(&watched.made.importer, ENDED) == 0);
+    pair_end(&watched.made);
+    engine_pause_at = NULL;
+    free_watched(&watched, before);
+}
+
 #define CASE_DEADLINE 120000u
 
 int main(void) {
     run_case("an end while welcoming", check_an_end_while_welcoming_stays, CASE_DEADLINE);
     run_case("racing ends", check_racing_ends_are_one, CASE_DEADLINE);
+    run_case("an end before the list", check_an_ended_connection_lists_nothing, CASE_DEADLINE);
+    run_case("a name provided again", check_a_name_provided_again_is_heard_after_its_withdrawal, CASE_DEADLINE);
+    run_case("ends racing the list", check_ends_racing_the_list, CASE_DEADLINE);
     run_case("a handshake without memory", check_the_handshake_ends_or_passes, CASE_DEADLINE);
     run_case("opening without memory", check_opening_ends_or_passes, CASE_DEADLINE);
     run_case("providers without memory", check_no_provider_is_added_or_withdrawn_in_silence, CASE_DEADLINE);

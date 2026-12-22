@@ -241,7 +241,8 @@ mirror, a provider's PROVIDER_IDLE record with the provider, the ANSWERED record
 call, and the run of a release with the handle or held answer it releases, so no release is dropped either.
 
 A host names a provider by the id one `provide` call answers, which carries every capability of that provider; the
-export refuses a second provider of the same import name, whatever its identity, until the first is withdrawn, and
+export refuses a second provider of the same import name, whatever its identity, until the first is withdrawn (one
+provided while the withdrawal is still being told withdraws the first from each connection before it is added), and
 answers ENDED to a second withdrawal of one provider, the two at once included, and PROVIDER_IDLE
 names the provider once every capability of it is idle. The importer reports one MIRROR record per provider, each
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a

@@ -442,7 +442,9 @@ typedef struct weivel_standard_wire_engine_functions {
                                                                uint64_t *export_id);
     /**
      * Adds an implementation to an export, listed on every connection from now on. OUT_OF_MEMORY added nothing; a
-     * connection there is no memory to list it on ends instead, as WHY_MEMORY.
+     * connection there is no memory to list it on ends instead, as WHY_MEMORY. REFUSED while the export serves a
+     * provider of the same import name; once that one's `withdraw` was called, DONE, even before `withdraw` returned:
+     * every connection hears the withdrawal before the addition.
      */
     weivel_standard_wire_engine_outcome (*provide)(weivel_standard_wire_engine *engine, uint64_t export_id,
                                                    const weivel_standard_wire_engine_provider *provider,
