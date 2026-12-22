@@ -340,6 +340,12 @@ static engine_outcome check_opening(engine *engine, const weivel_standard_wire_e
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
+static void free_unopened(engine_connection *connection) {
+    weivel_standard_lock_destroy(connection->lock);
+    weivel_standard_memory_release(connection->ended_record);
+    weivel_standard_memory_release(connection);
+}
+
 engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weivel_standard_wire_engine_opening *opening,
                                 uint64_t *id) {
     engine *engine = ENGINE_OF(handle);
@@ -361,8 +367,8 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
     connection->lock = weivel_standard_lock_create();
-    if (connection->lock == NULL) {
-        weivel_standard_memory_release(connection);
+    if (connection->lock == NULL || !engine_record_reserve_ended(connection)) {
+        free_unopened(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
     connection->engine = engine;
@@ -391,8 +397,7 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
     }
     weivel_standard_lock_release(engine->registry);
     if (!fresh) {
-        weivel_standard_lock_destroy(connection->lock);
-        weivel_standard_memory_release(connection);
+        free_unopened(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
     }
     *id = connection->id;
@@ -678,7 +683,7 @@ static void finish_end(engine_connection *connection) {
     engine_listings_end(connection);
     engine_mirrors_end(connection);
     engine_finish_runs_of(connection);
-    engine_record_ended(engine, connection, connection->why_ended, connection->detail_ended);
+    engine_record_ended(connection);
     engine_announce_deadline(engine);
     retire_if_done(connection);
 }

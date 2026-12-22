@@ -394,7 +394,7 @@ typedef enum weivel_standard_wire_engine_why {
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE = 4,
     /** A queue passed its hard bound. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND = 5,
-    /** Memory ran out. */
+    /** Memory ran out for what the peer sent, or for a frame it would have waited for. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6
 } weivel_standard_wire_engine_why;
 
@@ -496,7 +496,8 @@ typedef struct weivel_standard_wire_engine_functions {
     /**
      * Answers a SERVE record with its status and the answers or refusal staged in the area. The answers may name only
      * handles the binding adopted. MALFORMED for a call no queued SERVE record named, and for an answer that does not
-     * stage, which leaves the call waiting for a correct answer.
+     * stage, or OUT_OF_MEMORY for one there is no memory to stage, either of which leaves the call waiting for another
+     * answer; a status other than OK and REFUSED stages nothing, so it is always taken.
      */
     weivel_standard_wire_engine_outcome (*answer)(weivel_standard_wire_engine *engine,
                                                   weivel_standard_wire_engine_area *area, uint64_t call,

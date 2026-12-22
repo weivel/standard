@@ -72,6 +72,8 @@ typedef struct pair_side {
     size_t ceiling;
     /** Called on the drain thread for every record after the side acted on it, holding no lock; NULL for none. */
     void (*on_record)(struct pair_side *side, const uint8_t *record);
+    /** What pair_watch_feeds set, guarded by `lock`: called before every feed, `fed` 0, and after it, `fed` 1. */
+    void (*on_feed)(struct pair_side *side, int fed);
     void *user;
 } pair_side;
 
@@ -94,6 +96,9 @@ uint64_t pair_mirror_named(pair_side *side, const char *capability);
 
 /** Opens the connection: the exporter accepts serving `export_id`, the importer connects. */
 int pair_open(pair *made, const uint8_t *exporter_secret, const uint8_t *importer_secret);
+
+/** Calls `on_feed` around every feed of `side` from now on, on its pump thread. */
+void pair_watch_feeds(pair_side *side, void (*on_feed)(pair_side *side, int fed));
 
 /** Waits up to ten seconds until `side` acted on `count` records of `kind`, its `on_record` included; 1 once it did. */
 int pair_await_records(pair_side *side, uint32_t kind, uint32_t count);

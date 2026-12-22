@@ -325,7 +325,7 @@ void engine_send_list(engine_connection *connection) {
     weivel_standard_wire_buffer frame;
     size_t count;
     size_t at;
-    int writes;
+    engine_sent sent;
     if (providers == NULL) {
         return;
     }
@@ -343,12 +343,10 @@ void engine_send_list(engine_connection *connection) {
     for (at = 0; at < connection->listed_count; at++) {
         put_entry(&frame, connection->listed[at]);
     }
-    writes = engine_send_locked(connection, &frame, 0);
+    sent = engine_send_locked(connection, &frame, 0);
     weivel_standard_lock_release(connection->lock);
     weivel_standard_memory_release(providers);
-    if (writes) {
-        engine_write_queued(connection);
-    }
+    engine_settle_sent(connection, sent);
 }
 
 /** Lists every capability of a provider on a connection past its list, in one LIST_UPDATE, so it adds a whole provider. */
@@ -356,7 +354,7 @@ static void add_to_connection(engine_connection *connection, const engine_provid
     weivel_standard_wire_buffer frame;
     uint32_t added = 0;
     size_t at;
-    int writes = 0;
+    engine_sent sent = ENGINE_SENT_QUEUED;
     size_t before;
     weivel_standard_lock_acquire(connection->lock);
     before = connection->listed_count;
@@ -374,16 +372,14 @@ static void add_to_connection(engine_connection *connection, const engine_provid
             added++;
         }
         if (added == group->member_count) {
-            writes = engine_send_locked(connection, &frame, 0);
+            sent = engine_send_locked(connection, &frame, 0);
         } else {
             connection->listed_count = before;
             weivel_standard_wire_buffer_release(&frame);
         }
     }
     weivel_standard_lock_release(connection->lock);
-    if (writes) {
-        engine_write_queued(connection);
-    }
+    engine_settle_sent(connection, sent);
 }
 
 /**
@@ -532,7 +528,7 @@ static void withdraw_from_connection(engine_connection *connection, engine_provi
     uint32_t *indexes = weivel_standard_memory_allocate(group->member_count * sizeof *indexes);
     size_t count = 0;
     size_t at;
-    int writes = 0;
+    engine_sent sent = ENGINE_SENT_QUEUED;
     if (indexes == NULL) {
         return;
     }
@@ -553,13 +549,11 @@ static void withdraw_from_connection(engine_connection *connection, engine_provi
             engine_put_u32(&frame, indexes[at]);
         }
         engine_put_u32(&frame, 0);
-        writes = engine_send_locked(connection, &frame, 0);
+        sent = engine_send_locked(connection, &frame, 0);
     }
     weivel_standard_lock_release(connection->lock);
     weivel_standard_memory_release(indexes);
-    if (writes) {
-        engine_write_queued(connection);
-    }
+    engine_settle_sent(connection, sent);
 }
 
 /** The provider group a host names by `id`, or NULL. */

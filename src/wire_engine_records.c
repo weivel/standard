@@ -40,13 +40,28 @@ void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, 
     finish(engine, &maker, owner);
 }
 
-void engine_record_ended(engine *engine, engine_connection *connection, uint32_t why, const char *detail) {
-    record_maker maker;
-    begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED);
-    engine_put_u64(&maker.buffer, connection->id);
-    engine_put_u32(&maker.buffer, why);
-    engine_put_text(&maker.buffer, detail == NULL ? "" : detail);
-    finish(engine, &maker, NULL);
+#define ENDED_DETAIL_AT 24u
+
+int engine_record_reserve_ended(engine_connection *connection) {
+    uint8_t room[ENDED_DETAIL_AT + sizeof connection->detail_ended] = {0};
+    connection->ended_record = engine_record_make(NULL, room, sizeof room);
+    return connection->ended_record != NULL;
+}
+
+void engine_record_ended(engine_connection *connection) {
+    engine_record *record = connection->ended_record;
+    size_t detail_length = strlen(connection->detail_ended);
+    connection->ended_record = NULL;
+    record->length = ENDED_DETAIL_AT + detail_length;
+    wire_put_u32(record->bytes, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED);
+    wire_put_u32(record->bytes + 4, (uint32_t)record->length);
+    wire_put_u64(record->bytes + 8, connection->id);
+    wire_put_u32(record->bytes + 16, connection->why_ended);
+    wire_put_u32(record->bytes + 20, (uint32_t)detail_length);
+    memcpy(record->bytes + ENDED_DETAIL_AT, connection->detail_ended, detail_length);
+    if (engine_record_link(connection->engine, record)) {
+        engine_wake(connection->engine);
+    }
 }
 
 void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes) {

@@ -249,7 +249,8 @@ target_sources(wire_staged_test PRIVATE test_threads.c wire/engine_pair.c wire/s
 target_include_directories(wire_staged_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(wire_staged_test PRIVATE weivel_standard_libffi)
 standard_test(wire_release_test wire_release_test weivel_standard_testing weivel_standard_wire_probe)
-target_sources(wire_release_test PRIVATE test_threads.c wire/engine_pair.c wire/samples.c)
+target_sources(wire_release_test PRIVATE test_threads.c wire/engine_pair.c wire/samples.c case_deadline.c)
+set_tests_properties(wire_release_test PROPERTIES TIMEOUT 300)
 target_link_libraries(wire_release_test PRIVATE weivel_standard_libffi)
 weivel_describe(wire_release_test
     HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/kinds.h wire/releasing.h

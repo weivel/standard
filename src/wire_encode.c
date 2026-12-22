@@ -688,6 +688,11 @@ static int write_part(const weivel_standard_wire_contract *contract, const wire_
     return 1;
 }
 
+/** A buffer the engine found no memory for earlier says it has room and holds none (wire_engine_write.c). */
+static int ran_out_of_memory(const weivel_standard_wire_buffer *buffer) {
+    return buffer->bytes == NULL && buffer->capacity > 0;
+}
+
 static weivel_status encode(const weivel_standard_wire_contract *contract, size_t operation,
                             weivel_standard_wire_part part, void *const *arguments,
                             const weivel_standard_wire_handles *handles, const wire_staged *staged,
@@ -703,6 +708,9 @@ static weivel_status encode(const weivel_standard_wire_contract *contract, size_
     if (buffer == NULL || buffer->size < WIRE_BUFFER_FIRST_SHAPE || buffer->length > buffer->capacity) {
         return weivel_standard_refuse_call(refusal, "the buffer is NULL or below its first shape",
                                            "pass an empty buffer with its size set");
+    }
+    if (ran_out_of_memory(buffer)) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
     called = &contract->operations[operation];
     length_before = buffer->length;

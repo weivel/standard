@@ -35,15 +35,19 @@ static int64_t blocks_counted(void) {
 
 /** @implNote Per thread, so an armed failure lands on the arming thread's allocation whatever other threads allocate. */
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t countdown;
+static WEIVEL_STANDARD_THREAD_LOCAL int fails_on;
 static WEIVEL_STANDARD_THREAD_LOCAL int failed;
 
 static int fails_now(void) {
     if (countdown == 0) {
         return 0;
     }
-    countdown--;
-    if (countdown > 0) {
+    if (countdown > 1) {
+        countdown--;
         return 0;
+    }
+    if (!fails_on) {
+        countdown = 0;
     }
     failed = 1;
     return 1;
@@ -82,7 +86,13 @@ void weivel_standard_memory_release(void *block) {
 
 void weivel_standard_memory_fail_at(uint64_t nth) {
     countdown = nth;
+    fails_on = 0;
     failed = 0;
+}
+
+void weivel_standard_memory_fail_from(uint64_t nth) {
+    weivel_standard_memory_fail_at(nth);
+    fails_on = 1;
 }
 
 int weivel_standard_memory_failed(void) {

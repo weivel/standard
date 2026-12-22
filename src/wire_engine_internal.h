@@ -206,6 +206,8 @@ typedef struct engine_entry {
     uint64_t lending_call;
     /** The target an answered definition or handle belongs to (an entry index or a definition id), for withdrawal. */
     uint64_t target;
+    /** A handle or held answer: the run its release takes, made with it so no lack of memory drops the release. */
+    struct engine_run *release_run;
 } engine_entry;
 
 /** The kinds of object a reference names. */
@@ -392,7 +394,6 @@ typedef struct engine_waiting {
     size_t lent_count;
     /** 1 for a binding's call, whose answer becomes an ANSWERED record. */
     uint32_t staged;
-    uint64_t record_call;
     void **storages;
     /** A binding's call: the run holding the arguments its inputs were decoded into and its answers are read from. */
     struct engine_run *container;
@@ -520,6 +521,8 @@ struct engine_connection {
     uint32_t references;
     uint32_t why_ended;
     char detail_ended[160];
+    /** The ENDED record, made with the connection so its host hears the end whatever memory is left. */
+    struct engine_record *ended_record;
 };
 
 /** A call the pool makes. */
@@ -577,6 +580,8 @@ typedef struct engine_run {
     void **blocks;
     size_t block_count;
     size_t block_capacity;
+    /** A binding's invoke or call: the ANSWERED record saying out of memory, for when no other can be made. */
+    struct engine_record *fallback_answer;
 } engine_run;
 
 /** A queued record. */
@@ -784,7 +789,10 @@ void engine_cancel_finished(engine_connection *connection);
 
 /* wire_engine_records.c */
 void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value);
-void engine_record_ended(engine *engine, engine_connection *connection, uint32_t why, const char *detail);
+/** Makes the connection's ENDED record, unqueued; 0 when out of memory. */
+int engine_record_reserve_ended(engine_connection *connection);
+/** Queues the connection's ENDED record, once, saying why it ended. */
+void engine_record_ended(engine_connection *connection);
 /** Queue without waking, as engine_queue_record_unwoken does, setting `*wakes` when the caller must wake. */
 void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes);
 void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers, int *wakes);
@@ -829,15 +837,20 @@ void engine_stand_ins_free_pooled(engine *engine, const engine_shape *shape);
 int engine_stand_in_owns(engine *engine, const void *definition, engine_stand_in **found);
 
 /* wire_engine_write.c */
-void engine_write_frame(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made);
-int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made);
-int engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
-void engine_write_queued(engine_connection *connection);
+/** What became of a frame: lost for want of memory, queued with a writer at work, or queued for the caller to write. */
+typedef enum engine_sent { ENGINE_SENT_LOST, ENGINE_SENT_QUEUED, ENGINE_SENT_WRITES } engine_sent;
+/** Finishes a frame and queues it under the connection's lock, which the caller holds. */
+engine_sent engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
+/** Writes what engine_send_locked queued, or ends the connection of a frame it lost; the caller holds no lock. */
+void engine_settle_sent(engine_connection *connection, engine_sent sent);
+/** Ends a connection memory ran out for a frame of, which its other side would otherwise wait for without end. */
+void engine_end_for_memory(engine_connection *connection);
 int engine_frame_begin(weivel_standard_wire_buffer *buffer, uint32_t kind, uint64_t call, uint32_t operation,
                        uint32_t status);
 int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer);
+/** Sends a frame, or ends the connection when memory runs out for it. */
 void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
-/** Sends a served call's answer, which counts the call out of the served caps once it is written. */
+/** As engine_send, of a served call's answer, which counts the call out of the served caps once written or lost. */
 void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served);
 void engine_count_served_out(engine_connection *connection, int blocking);
 void engine_put_u32(weivel_standard_wire_buffer *buffer, uint32_t value);
@@ -997,12 +1010,13 @@ void engine_free_decoded_answers(const engine_shape *shape, size_t operation, vo
 /** Decodes a binding's staged inputs into a run's arguments. */
 engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel_standard_wire_engine_area *area);
 /**
- * Queues the ANSWERED record of a binding's call, its answers or refusal staged from `arguments` naming the handles
- * `connection` received (NULL for none), after one reference
- * per held answer the operation may answer (`held`, NULL for none held), and answers the status the record carries.
+ * Queues the ANSWERED record of a binding's call `called`, once, its answers or refusal staged from the call's
+ * arguments naming the handles `connection` received (NULL for none), after one reference per held answer the
+ * operation may answer (`held`, NULL for none held), and answers the status the record carries: OUT_OF_MEMORY when
+ * there is none for the rest.
  */
-uint32_t engine_record_answered(engine *engine, engine_connection *connection, uint64_t call, engine_shape *shape,
-                                size_t operation, void *const *arguments, const uint64_t *held, uint32_t status);
+uint32_t engine_record_answered(engine *engine, engine_connection *connection, engine_run *called,
+                                const uint64_t *held, uint32_t status);
 /** The answers of `operation` that cross with a held id, as the ANSWERED record carries one reference for each. */
 size_t engine_held_answer_count(const engine_shape *shape, size_t operation);
 /**

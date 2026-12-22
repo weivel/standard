@@ -73,6 +73,7 @@ void engine_run_free(engine_run *run) {
     weivel_standard_memory_release(run->variables);
     weivel_standard_memory_release(run->received);
     weivel_standard_memory_release(run->handed);
+    weivel_standard_memory_release(run->fallback_answer);
     if (run->ended != NULL) {
         engine_entry_free(run->ended);
     }
@@ -531,12 +532,16 @@ static int is_native(const engine_run *run) {
     return run->provider->serving == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE;
 }
 
-/** The SERVE record of a call a HOST or HOST_NATIVE provider answers, unqueued; NULL when its inputs cannot stage. */
-static engine_record *stage_serve(engine_connection *connection, engine_run *run) {
+/**
+ * The SERVE record of a call a HOST or HOST_NATIVE provider answers, unqueued; NULL when its inputs cannot stage,
+ * `staged` then saying whether memory ran out.
+ */
+static engine_record *stage_serve(engine_connection *connection, engine_run *run, weivel_status *staged) {
     engine *engine = connection->engine;
     weivel_standard_wire_buffer buffer;
     engine_staging staging;
     engine_record *record = NULL;
+    *staged = WEIVEL_STATUS_OUT_OF_MEMORY;
     engine_record_begin(&buffer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE);
     engine_put_u64(&buffer, run->id);
     engine_put_u64(&buffer, run->provider->token);
@@ -545,12 +550,16 @@ static engine_record *stage_serve(engine_connection *connection, engine_run *run
     engine_put_u32(&buffer, run->blocking);
     engine_put_u64(&buffer, is_native(run) ? (uint64_t)(uintptr_t)run->arguments : 0);
     engine_staging_begin(&staging, engine, connection);
-    if (buffer.bytes != NULL &&
-        (is_native(run) ||
-         wire_staged_encode(run->shape->wire, run->operation, WEIVEL_STANDARD_WIRE_INPUTS, (void *const *)run->arguments,
-                            &staging.handles, &staging.staged, &engine->limits, &buffer, NULL) == WEIVEL_STATUS_OK)) {
+    if (buffer.bytes != NULL) {
+        *staged = is_native(run) ? WEIVEL_STATUS_OK
+                                 : wire_staged_encode(run->shape->wire, run->operation, WEIVEL_STANDARD_WIRE_INPUTS,
+                                                      (void *const *)run->arguments, &staging.handles,
+                                                      &staging.staged, &engine->limits, &buffer, NULL);
+    }
+    if (*staged == WEIVEL_STATUS_OK) {
         wire_put_u32(buffer.bytes + 4, (uint32_t)buffer.length);
         record = engine_record_make(connection, buffer.bytes, buffer.length);
+        *staged = record == NULL ? WEIVEL_STATUS_OUT_OF_MEMORY : WEIVEL_STATUS_OK;
     }
     weivel_standard_wire_buffer_release(&buffer);
     if (record == NULL) {
@@ -604,13 +613,16 @@ static void drop_serve(engine *engine, engine_record *record) {
 /** Hands a call to the binding as a SERVE record, which it answers with `answer`; the run waits among the runs. */
 static void serve_on_host(engine_connection *connection, engine_run *run, call_target *target) {
     engine_record *record;
+    weivel_status staged;
     if (loop_waits_on(connection->engine, run->cause)) {
         refuse_counted_run(connection, run, target, LOOP_REFUSAL, WEIVEL_STATUS_REFUSED);
         return;
     }
-    record = stage_serve(connection, run);
+    record = stage_serve(connection, run, &staged);
     if (record == NULL) {
-        refuse_counted_run(connection, run, target, "", WEIVEL_STATUS_MALFORMED);
+        refuse_counted_run(connection, run, target, "",
+                           staged == WEIVEL_STATUS_OUT_OF_MEMORY ? WEIVEL_STATUS_OUT_OF_MEMORY
+                                                                 : WEIVEL_STATUS_MALFORMED);
         return;
     }
     if (record->made_count > 0) {
@@ -899,12 +911,8 @@ static int operation_is_crossing_release(const engine_shape *shape, uint32_t ope
 }
 
 static void submit_release_of(engine_connection *connection, engine_entry *entry) {
-    engine_run *run = weivel_standard_memory_allocate_zeroed(1, sizeof *run);
-    if (run == NULL) {
-        weivel_standard_memory_release(entry->carried);
-        weivel_standard_memory_release(entry);
-        return;
-    }
+    engine_run *run = entry->release_run;
+    entry->release_run = NULL;
     run->id = engine_next_id(connection->engine);
     run->kind = RUN_RELEASE;
     run->blocking = 1;
@@ -1042,7 +1050,9 @@ static uint32_t encode_answer(engine_run *run, engine_crossing *crossing, uint32
     }
     if (encoded != WEIVEL_STATUS_OK) {
         engine_crossing_undo(crossing);
-        return crossing->refused_by_bound ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_MALFORMED;
+        return crossing->refused_by_bound               ? WEIVEL_STATUS_REFUSED
+               : encoded == WEIVEL_STATUS_OUT_OF_MEMORY ? WEIVEL_STATUS_OUT_OF_MEMORY
+                                                        : WEIVEL_STATUS_MALFORMED;
     }
     return WEIVEL_STATUS_OK;
 }
@@ -1227,7 +1237,8 @@ static void settle_host_cancel(engine_run *run, uint32_t answered) {
 
 /** Queues a cancel's SERVE record; a cancel that cannot be queued is let go, and the drop waits as before. */
 static void serve_cancel_on_host(engine_connection *connection, engine_run *run) {
-    engine_record *record = stage_serve(connection, run);
+    weivel_status staged;
+    engine_record *record = stage_serve(connection, run, &staged);
     if (record == NULL) {
         finish_run(run);
         return;
@@ -1258,10 +1269,9 @@ static void run_invoke(engine_run *run) {
     engine *engine = run->invoker;
     engine_crossing kept;
     uint32_t answered = (uint32_t)engine_call_definition(run->shape, run->definition, run->operation, run->arguments);
-    engine_record_answered(engine, NULL, run->id, run->shape, run->operation, (void *const *)run->arguments, NULL,
-                           answered);
+    uint32_t recorded = engine_record_answered(engine, NULL, run, NULL, answered);
     memset(&kept, 0, sizeof kept);
-    release_answers(run, &kept, answered, WEIVEL_STATUS_OK);
+    release_answers(run, &kept, answered, recorded == answered ? WEIVEL_STATUS_OK : recorded);
     engine_run_free(run);
     engine_resubmit_releases(engine);
 }
@@ -1361,6 +1371,15 @@ int engine_area_in_length(const weivel_standard_wire_engine_area *area, size_t *
     return 1;
 }
 
+static engine_record *make_fallback_answer(uint64_t call) {
+    uint8_t bytes[20];
+    wire_put_u32(bytes, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED);
+    wire_put_u32(bytes + 4, sizeof bytes);
+    wire_put_u64(bytes + 8, call);
+    wire_put_u32(bytes + 16, WEIVEL_STATUS_OUT_OF_MEMORY);
+    return engine_record_make(NULL, bytes, sizeof bytes);
+}
+
 engine_run *engine_run_prepare(engine *engine, engine_shape *shape, size_t operation) {
     engine_run *run = weivel_standard_memory_allocate_zeroed(1, sizeof *run);
     if (run == NULL) {
@@ -1372,7 +1391,8 @@ engine_run *engine_run_prepare(engine *engine, engine_shape *shape, size_t opera
     run->shape = shape;
     run->operation = operation;
     run->blocking = (uint32_t)engine_is_blocking(shape, operation);
-    if (!prepare_variables(run)) {
+    run->fallback_answer = make_fallback_answer(run->id);
+    if (run->fallback_answer == NULL || !prepare_variables(run)) {
         engine_run_free(run);
         return NULL;
     }

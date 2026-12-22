@@ -1,3 +1,4 @@
+#include "case_deadline.h"
 #include "check.h"
 #include "test_threads.h"
 
@@ -20,7 +21,8 @@
  * @file
  * Every kind of answer a release can carry, answered across an engine pair and released, leaves no block of the
  * standard's allocator once both engines are gone: a C caller's through its stand-in, a binding's through the staged
- * form, and the serving side's of each kind of provider.
+ * form, and the serving side's of each kind of provider. Nor does a call any allocation of which failed, on either
+ * side, and its caller is always answered.
  */
 
 enum { RELEASING_COUNT = 0, RELEASING_LEND = 1, RELEASING_WEIGH = 2 };
@@ -196,13 +198,17 @@ static uint64_t adopt_a_listener(pair_side *side) {
     return reference;
 }
 
+static void stage_the_lease(pair_side *side, staged_answer *staged) {
+    wire_put_u64(staged->bytes, adopt_a_listener(side));
+    staged->length = 8;
+    put_u32(staged, 2);
+    staged->bytes[staged->length++] = 3;
+    put_text(staged, "lent");
+}
+
 static void lend_staged(pair_side *side, uint64_t call) {
     staged_answer staged = {{0}, 0};
-    wire_put_u64(staged.bytes, adopt_a_listener(side));
-    staged.length = 8;
-    put_u32(&staged, 2);
-    staged.bytes[staged.length++] = 3;
-    put_text(&staged, "lent");
+    stage_the_lease(side, &staged);
     answer_staged(side, call, WEIVEL_STATUS_OK, staged.bytes, staged.length);
 }
 
@@ -666,10 +672,320 @@ static void check_a_binding_served_answers_leave_no_block(void) {
     leaves_no_block("trees served natively", &provided, releases_a_tree);
 }
 
+/* Memory running out on a call's way, and on its answer's. */
+
+/** Past the allocations either side makes for one call, so the last failure of each sweep falls on nothing. */
+#define MOST_ALLOCATIONS 48u
+
+/** The allocation failing next where the case under way arms it, set before the call that meets it; 0 for none. */
+static uint64_t fails_at;
+static int fails_on_from_there;
+static uint32_t statuses_seen;
+
+static void run_out_of_memory(void) {
+    if (fails_on_from_there) {
+        weivel_standard_memory_fail_from(fails_at);
+    } else {
+        weivel_standard_memory_fail_at(fails_at);
+    }
+}
+
+static void find_memory_again(void) {
+    weivel_standard_memory_fail_at(0);
+}
+
+/** Each provider's answer is made on the pool thread that called it, so what it arms falls on its answer's way. */
+static weivel_status lends_and_runs_out(void *context, uint64_t amount, lease *answer) {
+    weivel_status status = lends(context, amount, answer);
+    run_out_of_memory();
+    return status;
+}
+
+static weivel_status counts_and_runs_out(void *context, uint64_t amount, tally *answer) {
+    weivel_status status = counts(context, amount, answer);
+    run_out_of_memory();
+    return status;
+}
+
+static weivel_status weighs_and_runs_out(void *context, uint64_t amount, weivel_standard_value_tree *tree,
+                                         const char **name) {
+    weivel_status status = weighs(context, amount, tree, name);
+    run_out_of_memory();
+    return status;
+}
+
+static weivel_status finds_and_runs_out(void *context, const char *key, const char *const *keys, size_t key_count,
+                                        const uint8_t *bytes, size_t length, const char **found,
+                                        weivel_standard_service_refusal *refusal) {
+    weivel_status status = finds(context, key, keys, key_count, bytes, length, found, refusal);
+    run_out_of_memory();
+    return status;
+}
+
+/** An answer the engine had no memory to stage waits for the binding to answer again. */
+static void serve_the_lease_and_run_out(pair_side *side, const uint8_t *record) {
+    staged_answer staged = {{0}, 0};
+    weivel_standard_wire_engine_area area;
+    uint64_t call = wire_get_u64(record + 8);
+    weivel_standard_wire_engine_outcome outcome;
+    if (wire_get_u32(record) != WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        return;
+    }
+    stage_the_lease(side, &staged);
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = staged.bytes;
+    area.in_capacity = staged.length;
+    run_out_of_memory();
+    outcome = side->api->answer(side->engine, &area, call, WEIVEL_STATUS_OK);
+    find_memory_again();
+    if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY) {
+        outcome = side->api->answer(side->engine, &area, call, WEIVEL_STATUS_OK);
+    }
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+/** The caller is answered, told out of memory, or refused by a connection that ended; nothing else. */
+static void is_answered(uint32_t status) {
+    CHECK(status == WEIVEL_STATUS_OK || status == WEIVEL_STATUS_OUT_OF_MEMORY || status == WEIVEL_STATUS_REFUSED);
+    statuses_seen |= status <= WEIVEL_STATUS_OUT_OF_MEMORY ? 1u << status : 0;
+}
+
+static uint32_t lends_once(const releasing *mirror) {
+    lease lent;
+    uint32_t status;
+    memset(&lent, 0, sizeof lent);
+    lent.size = (uint32_t)sizeof lent;
+    status = (uint32_t)mirror->lend(mirror->context, 1, &lent);
+    CHECK(status != WEIVEL_STATUS_OK || (lent.label != NULL && strcmp(lent.label, "lent") == 0));
+    mirror->release_lease(mirror->context, &lent);
+    return status;
+}
+
+static uint32_t counts_once(const releasing *mirror) {
+    tally counted;
+    uint32_t status;
+    memset(&counted, 0, sizeof counted);
+    status = (uint32_t)mirror->count(mirror->context, 9, &counted);
+    CHECK(status != WEIVEL_STATUS_OK || (counted.count == 9 && strcmp(counted.label, "counted") == 0));
+    mirror->release_tally(mirror->context, &counted);
+    return status;
+}
+
+static uint32_t weighs_once(const releasing *mirror) {
+    weivel_standard_value_tree tree;
+    const char *name = NULL;
+    uint32_t status;
+    memset(&tree, 0, sizeof tree);
+    tree.size = (uint32_t)sizeof tree;
+    status = (uint32_t)mirror->weigh(mirror->context, 1, &tree, &name);
+    CHECK(status != WEIVEL_STATUS_OK || (values_equal(sample_tree(), &tree.root) && strcmp(name, "weighed") == 0));
+    mirror->release_tree(mirror->context, &tree);
+    return status;
+}
+
+static void is_answered_a_lease(pair *made, const void *definition) {
+    (void)made;
+    is_answered(lends_once(definition));
+}
+
+static void is_answered_a_count(pair *made, const void *definition) {
+    (void)made;
+    is_answered(counts_once(definition));
+}
+
+static void is_answered_a_tree(pair *made, const void *definition) {
+    (void)made;
+    is_answered(weighs_once(definition));
+}
+
+static void is_answered_a_refusal(pair *made, const void *definition) {
+    const probe *mirror = definition;
+    weivel_standard_service_refusal refusal;
+    const char *found = NULL;
+    uint32_t status;
+    (void)made;
+    memset(&refusal, 0, sizeof refusal);
+    refusal.size = (uint32_t)sizeof refusal;
+    status = (uint32_t)mirror->find(mirror->context, "nothing found", NULL, 0, NULL, 0, &found, &refusal);
+    CHECK(status == WEIVEL_STATUS_REFUSED || status == WEIVEL_STATUS_OUT_OF_MEMORY);
+    is_answered(status);
+    mirror->release_refusal(mirror->context, &refusal);
+}
+
+/** The calling thread runs out: making the call, or releasing what it was answered. */
+static void calls_and_runs_out(pair *made, const void *definition) {
+    uint32_t status;
+    (void)made;
+    run_out_of_memory();
+    status = lends_once(definition);
+    find_memory_again();
+    is_answered(status);
+}
+
+static void counts_and_runs_out_calling(pair *made, const void *definition) {
+    uint32_t status;
+    (void)made;
+    run_out_of_memory();
+    status = counts_once(definition);
+    find_memory_again();
+    is_answered(status);
+}
+
+static void run_out_while_fed(pair_side *side, int fed) {
+    (void)side;
+    if (fed) {
+        find_memory_again();
+    } else {
+        run_out_of_memory();
+    }
+}
+
+static void is_answered_while_the_provider_reads(pair *made, const void *definition) {
+    pair_watch_feeds(&made->exporter, run_out_while_fed);
+    is_answered(lends_once(definition));
+    pair_end(made);
+}
+
+static void is_answered_while_the_caller_reads(pair *made, const void *definition) {
+    pair_watch_feeds(&made->importer, run_out_while_fed);
+    is_answered(lends_once(definition));
+    pair_end(made);
+}
+
+/** A binding's call answers an ANSWERED record unless it was refused at once. */
+static void is_answered_staged(pair_side *side, const void *definition, uint32_t operation, int runs_out_calling) {
+    uint64_t amount = 1;
+    void *arguments[3] = {NULL, NULL, NULL};
+    weivel_standard_wire_buffer staged;
+    weivel_standard_wire_engine_area area;
+    weivel_standard_wire_engine_outcome outcome;
+    uint32_t before = pair_records(side, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED);
+    uint64_t call = 0;
+    arguments[0] = &amount;
+    staged = stage_inputs(side, releasing_description(), operation, arguments);
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = staged.bytes;
+    area.in_capacity = staged.length;
+    if (runs_out_calling) {
+        run_out_of_memory();
+    }
+    outcome = definition == NULL ? side->api->call(side->engine, &area, side->mirrors[0], operation, 0, &call)
+                                 : side->api->invoke(side->engine, &area, definition, releasing_description(),
+                                                     operation, &call);
+    find_memory_again();
+    weivel_standard_wire_buffer_release(&staged);
+    if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY) {
+        is_answered(WEIVEL_STATUS_OUT_OF_MEMORY);
+        return;
+    }
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(side, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, before + 1));
+    weivel_standard_lock_acquire(side->lock);
+    is_answered(((answered *)side->user)->status);
+    weivel_standard_lock_release(side->lock);
+}
+
+static void a_binding_is_answered_while_it_reads(pair *made, const void *definition) {
+    (void)definition;
+    pair_watch_feeds(&made->importer, run_out_while_fed);
+    is_answered_staged(&made->importer, NULL, RELEASING_WEIGH, 0);
+    pair_end(made);
+}
+
+static void a_binding_runs_out_calling(pair *made, const void *definition) {
+    (void)definition;
+    is_answered_staged(&made->importer, NULL, RELEASING_LEND, 1);
+}
+
+static releasing a_releasing_running_out(void) {
+    releasing made = a_releasing();
+    made.lend = lends_and_runs_out;
+    made.count = counts_and_runs_out;
+    made.weigh = weighs_and_runs_out;
+    return made;
+}
+
+static void a_binding_invokes_what_runs_out(pair *made, const void *definition) {
+    static releasing local;
+    (void)definition;
+    local = a_releasing_running_out();
+    is_answered_staged(&made->importer, &local, RELEASING_COUNT, 0);
+}
+
+/** Every allocation in turn fails, alone and then with all after it, where `use` or its provider arms it. */
+static void answers_whatever_fails(const char *what, const served *provided,
+                                   void (*use)(pair *made, const void *mirror), uint32_t last_status) {
+    for (fails_on_from_there = 0; fails_on_from_there < 2; fails_on_from_there++) {
+        statuses_seen = 0;
+        for (fails_at = 1; fails_at <= MOST_ALLOCATIONS; fails_at++) {
+            char named[128];
+            snprintf(named, sizeof named, "%s, allocation %u failing%s", what, (unsigned)fails_at,
+                     fails_on_from_there ? " and all after it" : "");
+            leaves_no_block(named, provided, use);
+        }
+        CHECK((statuses_seen & (1u << last_status)) != 0);
+        CHECK((statuses_seen & ~(1u << last_status)) != 0 || last_status == WEIVEL_STATUS_REFUSED);
+    }
+    fails_at = 0;
+}
+
+static void check_an_answer_without_memory_never_leaves_its_caller_waiting(void) {
+    releasing provider = a_releasing_running_out();
+    probe refusing = a_probe();
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, NULL, 0};
+    provided.description = releasing_description();
+    provided.definition = &provider;
+    answers_whatever_fails("a tally", &provided, is_answered_a_count, WEIVEL_STATUS_OK);
+    answers_whatever_fails("a lease", &provided, is_answered_a_lease, WEIVEL_STATUS_OK);
+    answers_whatever_fails("a tree", &provided, is_answered_a_tree, WEIVEL_STATUS_OK);
+    refusing.find = finds_and_runs_out;
+    provided.description = wire_probe_description();
+    provided.definition = &refusing;
+    answers_whatever_fails("a refusal", &provided, is_answered_a_refusal, WEIVEL_STATUS_REFUSED);
+}
+
+static void check_a_staged_answer_without_memory_never_leaves_its_caller_waiting(void) {
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, serve_the_lease_and_run_out, 0};
+    provided.description = releasing_description();
+    answers_whatever_fails("a lease served staged", &provided, is_answered_a_lease, WEIVEL_STATUS_OK);
+}
+
+static void check_a_call_without_memory_never_waits(void) {
+    releasing provider = a_releasing();
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, NULL, 0};
+    provided.description = releasing_description();
+    provided.definition = &provider;
+    answers_whatever_fails("a lease called for", &provided, calls_and_runs_out, WEIVEL_STATUS_OK);
+    answers_whatever_fails("a tally called for", &provided, counts_and_runs_out_calling, WEIVEL_STATUS_OK);
+    answers_whatever_fails("a call read", &provided, is_answered_while_the_provider_reads, WEIVEL_STATUS_OK);
+    answers_whatever_fails("an answer read", &provided, is_answered_while_the_caller_reads, WEIVEL_STATUS_OK);
+}
+
+static void check_a_bindings_call_without_memory_is_answered(void) {
+    releasing provider = a_releasing();
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, NULL, 0};
+    provided.description = releasing_description();
+    provided.definition = &provider;
+    answers_whatever_fails("a binding's answer read", &provided, a_binding_is_answered_while_it_reads,
+                           WEIVEL_STATUS_OK);
+    answers_whatever_fails("a binding's call", &provided, a_binding_runs_out_calling, WEIVEL_STATUS_OK);
+    answers_whatever_fails("a binding's invoke", &provided, a_binding_invokes_what_runs_out, WEIVEL_STATUS_OK);
+}
+
+#define CASE_DEADLINE 60000u
+
 int main(void) {
     check_a_c_callers_answers_leave_no_block();
     check_a_c_callers_stored_structs_leave_no_block();
     check_a_bindings_answers_leave_no_block();
     check_a_binding_served_answers_leave_no_block();
+    run_case("an answer without memory", check_an_answer_without_memory_never_leaves_its_caller_waiting,
+             CASE_DEADLINE);
+    run_case("a staged answer without memory", check_a_staged_answer_without_memory_never_leaves_its_caller_waiting,
+             CASE_DEADLINE);
+    run_case("a call without memory", check_a_call_without_memory_never_waits, CASE_DEADLINE);
+    run_case("a binding's call without memory", check_a_bindings_call_without_memory_is_answered, CASE_DEADLINE);
     return check_summary("wire_release_test");
 }

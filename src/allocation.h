@@ -16,6 +16,8 @@ void weivel_standard_memory_release(void *block);
 #ifdef WEIVEL_STANDARD_TESTING
 /** Makes the nth allocation from now on the calling thread fail, 1 being the next; 0 disarms. */
 void weivel_standard_memory_fail_at(uint64_t nth);
+/** As weivel_standard_memory_fail_at, every allocation after the nth failing too until it is disarmed. */
+void weivel_standard_memory_fail_from(uint64_t nth);
 /** 1 once the failure armed on the calling thread has fallen. */
 int weivel_standard_memory_failed(void);
 int64_t weivel_standard_memory_live_blocks(void);

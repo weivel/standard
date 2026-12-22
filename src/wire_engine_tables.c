@@ -24,6 +24,8 @@ typedef struct owed_releases {
     owed_release *items;
     size_t count;
     size_t capacity;
+    /** 1 once memory ran out for one: the other side would wait for it, so the connection ends instead. */
+    int lost;
 } owed_releases;
 
 static void owe(owed_releases *owed, uint64_t id, uint64_t call, uint32_t count) {
@@ -31,6 +33,7 @@ static void owe(owed_releases *owed, uint64_t id, uint64_t call, uint32_t count)
         size_t capacity = owed->capacity == 0 ? 8 : owed->capacity * 2;
         owed_release *grown = weivel_standard_memory_reallocate(owed->items, capacity * sizeof *grown);
         if (grown == NULL) {
+            owed->lost = 1;
             return;
         }
         owed->items = grown;
@@ -50,6 +53,9 @@ static void pay(engine_connection *connection, owed_releases *owed) {
     weivel_standard_memory_release(owed->items);
     owed->items = NULL;
     owed->count = 0;
+    if (owed->lost) {
+        engine_end_for_memory(connection);
+    }
 }
 
 void engine_send_release(engine_connection *connection, uint64_t id, uint64_t call, uint32_t count) {
@@ -175,6 +181,7 @@ void engine_entry_free(engine_entry *entry) {
     free_holdings(&entry->holdings);
     weivel_standard_memory_release(entry->storages);
     weivel_standard_memory_release(entry->carried);
+    weivel_standard_memory_release(entry->release_run);
     weivel_standard_memory_release(entry);
 }
 
@@ -300,7 +307,7 @@ static void retire_unlinked(engine_connection *connection, stand_in_list *retiri
 }
 
 void engine_release_attached(engine_connection *connection, uint64_t target) {
-    owed_releases owed = {NULL, 0, 0};
+    owed_releases owed = {NULL, 0, 0, 0};
     stand_in_list emptied = {NULL, 0, 0};
     stand_in_list retiring = {NULL, 0, 0};
     weivel_standard_lock_acquire(connection->lock);
@@ -416,7 +423,7 @@ void engine_attach_holdings(engine_connection *connection, uint64_t call, const 
 
 /** Sends the RELEASE for each holding of `call` the stand-ins hold, as the last handle the call answered went. */
 void engine_release_holdings_of_call(engine_connection *connection, uint64_t call) {
-    owed_releases owed = {NULL, 0, 0};
+    owed_releases owed = {NULL, 0, 0, 0};
     stand_in_list emptied = {NULL, 0, 0};
     stand_in_list retiring = {NULL, 0, 0};
     engine_stand_in *stand_in;
@@ -521,6 +528,13 @@ static engine_entry *add_entry(engine_connection *connection, uint32_t thing, vo
     engine_entry *entry = weivel_standard_memory_allocate_zeroed(1, sizeof *entry);
     if (entry == NULL) {
         return NULL;
+    }
+    if (thing != THING_DEFINITION) {
+        entry->release_run = weivel_standard_memory_allocate_zeroed(1, sizeof *entry->release_run);
+        if (entry->release_run == NULL) {
+            weivel_standard_memory_release(entry);
+            return NULL;
+        }
     }
     entry->id = ++connection->last_id;
     entry->thing = thing;

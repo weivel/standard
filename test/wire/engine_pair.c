@@ -235,6 +235,22 @@ static void drain(void *argument) {
     free(out);
 }
 
+void pair_watch_feeds(pair_side *side, void (*on_feed)(pair_side *side, int fed)) {
+    weivel_standard_lock_acquire(side->lock);
+    side->on_feed = on_feed;
+    weivel_standard_lock_release(side->lock);
+}
+
+static void tell_feed(pair_side *side, int fed) {
+    void (*on_feed)(pair_side *, int);
+    weivel_standard_lock_acquire(side->lock);
+    on_feed = side->on_feed;
+    weivel_standard_lock_release(side->lock);
+    if (on_feed != NULL) {
+        on_feed(side, fed);
+    }
+}
+
 /** Feeds what the other side writes until its pipe closes, then ends the connection. */
 static void pump(void *argument) {
     pair_side *side = argument;
@@ -246,7 +262,9 @@ static void pump(void *argument) {
             side->api->end(side->engine, side->connection, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
             break;
         }
+        tell_feed(side, 0);
         outcome = side->api->feed(side->engine, side->connection, bytes, length, NULL, NULL, NULL);
+        tell_feed(side, 1);
         free(bytes);
         if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
             break;

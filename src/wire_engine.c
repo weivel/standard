@@ -170,6 +170,7 @@ static void free_connection(engine_connection *connection) {
     weivel_standard_memory_release(connection->mirrors);
     weivel_standard_memory_release(connection->mirror_withdrawn);
     weivel_standard_memory_release(connection->descriptions);
+    weivel_standard_memory_release(connection->ended_record);
     weivel_standard_lock_destroy(connection->lock);
     weivel_standard_memory_release(connection);
 }

@@ -228,6 +228,13 @@ into its answers handed to the consumer member by member, which costs what the d
 operation polled again and again instead. A refused answer part ends its connection, since the answering side counted
 what the part handed across and no frame says it was refused.
 
+Memory running out never leaves a caller waiting. An answer there is no memory to encode is answered OUT_OF_MEMORY, and
+a call there is no memory to send is answered so on the calling side, never sent. A frame the other side would wait for
+(an answer, a release, a list or its update, a handshake step) and there is no memory to make or queue ends its
+connection, as WHY_MEMORY, so everything waiting on it is refused. What says so is made before it can be needed: a
+connection's ENDED record with the connection, the ANSWERED record saying OUT_OF_MEMORY with a binding's call, and the
+run of a release with the handle or held answer it releases, so no release is dropped either.
+
 A host names a provider by the id one `provide` call answers, which carries every capability of that provider; the
 export refuses a second provider of the same import name, whatever its identity, until the first is withdrawn, and
 answers ENDED to a second withdrawal of one provider, the two at once included, and PROVIDER_IDLE
