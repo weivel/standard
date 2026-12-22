@@ -440,11 +440,17 @@ typedef struct weivel_standard_wire_engine_functions {
     weivel_standard_wire_engine_outcome (*export_capabilities)(weivel_standard_wire_engine *engine,
                                                                const weivel_standard_host_export *planned,
                                                                uint64_t *export_id);
-    /** Adds an implementation to an export, listed on every connection from now on. */
+    /**
+     * Adds an implementation to an export, listed on every connection from now on. OUT_OF_MEMORY added nothing; a
+     * connection there is no memory to list it on ends instead, as WHY_MEMORY.
+     */
     weivel_standard_wire_engine_outcome (*provide)(weivel_standard_wire_engine *engine, uint64_t export_id,
                                                    const weivel_standard_wire_engine_provider *provider,
                                                    uint64_t *provider_id);
-    /** Stops new calls into the provider and withdraws it from every connection; PROVIDER_IDLE follows. */
+    /**
+     * Stops new calls into the provider and withdraws it from every connection; PROVIDER_IDLE follows, whatever memory
+     * is left: a connection there is no memory to withdraw it on ends instead, as WHY_MEMORY.
+     */
     weivel_standard_wire_engine_outcome (*withdraw)(weivel_standard_wire_engine *engine, uint64_t provider_id);
 
     /** Starts a connection on a transport the host holds. */

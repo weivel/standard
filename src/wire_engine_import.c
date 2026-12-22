@@ -179,11 +179,14 @@ typedef struct entry_batch {
     size_t count;
     engine_mirror_group **groups;
     size_t group_count;
+    /** The MIRROR record of each group, then a list's LISTED, linked in that order. */
+    engine_record *records;
     /** The index the batch's first entry takes. */
     uint32_t first;
 } entry_batch;
 
-static void free_group_of_batch(engine_mirror_group *group) {
+static void free_mirror_group(engine_mirror_group *group) {
+    weivel_standard_memory_release(group->withdrawn_record);
     weivel_standard_memory_release(group->members);
     weivel_standard_memory_release(group);
 }
@@ -197,7 +200,12 @@ static void batch_release(entry_batch *batch) {
         }
     }
     for (at = 0; at < batch->group_count; at++) {
-        free_group_of_batch(batch->groups[at]);
+        free_mirror_group(batch->groups[at]);
+    }
+    while (batch->records != NULL) {
+        engine_record *record = batch->records;
+        batch->records = record->next;
+        weivel_standard_memory_release(record);
     }
     weivel_standard_memory_release(batch->entries);
     weivel_standard_memory_release(batch->groups);
@@ -289,8 +297,42 @@ static int group_batch(engine_connection *connection, entry_batch *batch) {
         group->id = engine_next_id(connection->engine);
         group->connection = connection->id;
         batch->groups[batch->group_count++] = group;
+        group->withdrawn_record =
+            engine_record_make_u64(NULL, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, group->id);
+        if (group->withdrawn_record == NULL) {
+            return 0;
+        }
     }
     return 1;
+}
+
+/** Makes the records the batch is told by, before any of it is indexed; 0 when out of memory. */
+static int make_batch_records(engine_connection *connection, entry_batch *batch, int list) {
+    engine_record **link = &batch->records;
+    size_t at;
+    for (at = 0; at < batch->group_count; at++) {
+        *link = engine_record_make_mirror(connection, batch->groups[at]);
+        if (*link == NULL) {
+            return 0;
+        }
+        link = &(*link)->next;
+    }
+    if (list) {
+        *link = engine_record_make_listed(connection, (uint32_t)batch->group_count);
+    }
+    return !list || *link != NULL;
+}
+
+/** Queues the batch's records, answering 1 when the caller must wake. Under the connection's lock. */
+static int link_batch_records(engine *engine, entry_batch *batch) {
+    int wakes = 0;
+    while (batch->records != NULL) {
+        engine_record *record = batch->records;
+        batch->records = record->next;
+        record->next = NULL;
+        wakes |= engine_record_link(engine, record);
+    }
+    return wakes;
 }
 
 /** 1 when a mirror group of the connection, not withdrawn, stands for the import name. Under the registry lock. */
@@ -384,8 +426,6 @@ static size_t mirrored_in(const entry_batch *batch) {
  */
 static int index_batch(engine_connection *connection, entry_batch *batch, int list, int *standing) {
     engine *engine = connection->engine;
-    size_t groups = batch->group_count;
-    size_t at;
     int indexed = 0;
     int wakes = 0;
     weivel_standard_lock_acquire(engine->registry);
@@ -400,11 +440,8 @@ static int index_batch(engine_connection *connection, entry_batch *batch, int li
             }
         }
         weivel_standard_lock_release(engine->registry);
-        for (at = 0; indexed && at < groups; at++) {
-            engine_record_mirror(engine, connection, batch->groups[at], &wakes);
-        }
-        if (indexed && list) {
-            engine_record_listed(engine, connection, (uint32_t)groups, &wakes);
+        if (indexed) {
+            wakes = link_batch_records(engine, batch);
         }
         weivel_standard_lock_release(connection->lock);
     } else {
@@ -427,7 +464,7 @@ static int reads_and_indexes(engine_connection *connection, list_reader *reader,
     size_t at;
     memset(&batch, 0, sizeof batch);
     if (read_batch(connection, reader, count, !list, &batch) && names_each_once(connection, &batch) &&
-        group_batch(connection, &batch)) {
+        group_batch(connection, &batch) && make_batch_records(connection, &batch, list)) {
         indexed = index_batch(connection, &batch, list, &standing);
     }
     if (standing) {
@@ -506,12 +543,31 @@ static int withdraws_whole_providers(const engine_connection *connection, const 
 }
 
 /**
- * Marks the indexes withdrawn, answering at once each it mirrors nothing of in `answered` and naming each mirror group
- * the host must hear WITHDRAWN of in `groups`, by id, copied under the lock since a forget may free the group after.
+ * Queues the group's WITHDRAWN record, once, counted against `owner`, NULL for none; answers 1 when the caller must
+ * wake. Under the connection's lock, so it is never queued after the connection's ENDED.
  */
-static void mark_withdrawn(engine_connection *connection, const uint32_t *indexes, size_t count, uint32_t *answered,
-                           size_t *answered_count, uint64_t *groups, size_t *group_count) {
-    engine *engine = connection->engine;
+static int withdraw_mirror_group(engine *engine, engine_mirror_group *group, engine_connection *owner) {
+    engine_record *record = group->withdrawn_record;
+    int first;
+    weivel_standard_lock_acquire(engine->counts);
+    first = !group->withdrawn;
+    group->withdrawn = 1;
+    weivel_standard_lock_release(engine->counts);
+    if (!first) {
+        return 0;
+    }
+    group->withdrawn_record = NULL;
+    record->owner = owner;
+    return engine_record_link(engine, record);
+}
+
+/**
+ * Marks the indexes withdrawn, naming each it mirrors nothing of in `answered`, for the caller to answer at once, and
+ * telling the host of each mirror group; answers 1 when the caller must wake. Under the connection's lock.
+ */
+static int mark_withdrawn(engine_connection *connection, const uint32_t *indexes, size_t count, uint32_t *answered,
+                          size_t *answered_count) {
+    int wakes = 0;
     size_t at;
     for (at = 0; at < count; at++) {
         engine_mirror *mirror = connection->mirrors[indexes[at]];
@@ -521,13 +577,9 @@ static void mark_withdrawn(engine_connection *connection, const uint32_t *indexe
             continue;
         }
         mirror->withdrawn = 1;
-        weivel_standard_lock_acquire(engine->counts);
-        if (!mirror->group->withdrawn) {
-            mirror->group->withdrawn = 1;
-            groups[(*group_count)++] = mirror->group->id;
-        }
-        weivel_standard_lock_release(engine->counts);
+        wakes |= withdraw_mirror_group(connection->engine, mirror->group, connection);
     }
+    return wakes;
 }
 
 static int read_indexes(list_reader *reader, uint32_t *indexes, uint32_t count) {
@@ -542,29 +594,29 @@ static int read_indexes(list_reader *reader, uint32_t *indexes, uint32_t count) 
 
 /** Reads an update's withdrawals whole and withdraws them only when each provider they reach goes whole; 0 ends it. */
 static int withdraws(engine_connection *connection, list_reader *reader, uint32_t count) {
-    engine *engine = connection->engine;
     size_t slots = count == 0 ? 1 : count;
     uint32_t *indexes = NULL;
     uint32_t *answered = NULL;
-    uint64_t *groups = NULL;
     size_t answered_count = 0;
-    size_t group_count = 0;
     size_t at;
     int whole = 0;
+    int wakes = 0;
     if (count <= MIRRORS_PER_CONNECTION &&
         (indexes = weivel_standard_memory_allocate(slots * sizeof *indexes)) != NULL &&
         (answered = weivel_standard_memory_allocate(slots * sizeof *answered)) != NULL &&
-        (groups = weivel_standard_memory_allocate(slots * sizeof *groups)) != NULL &&
         read_indexes(reader, indexes, count)) {
         weivel_standard_lock_acquire(connection->lock);
         whole = connection->state == STATE_OPEN && withdraws_whole_providers(connection, indexes, count);
         if (whole) {
-            mark_withdrawn(connection, indexes, count, answered, &answered_count, groups, &group_count);
+            wakes = mark_withdrawn(connection, indexes, count, answered, &answered_count);
         }
         weivel_standard_lock_release(connection->lock);
         if (!whole) {
             log_for(connection, "the export withdrew an index it never listed, twice, or part of a provider");
         }
+    }
+    if (wakes) {
+        engine_wake(connection->engine);
     }
     for (at = 0; at < answered_count; at++) {
         weivel_standard_wire_buffer frame;
@@ -572,12 +624,8 @@ static int withdraws(engine_connection *connection, list_reader *reader, uint32_
         engine_put_u32(&frame, answered[at]);
         engine_send(connection, &frame, 1);
     }
-    for (at = 0; at < group_count; at++) {
-        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, connection, groups[at]);
-    }
     weivel_standard_memory_release(indexes);
     weivel_standard_memory_release(answered);
-    weivel_standard_memory_release(groups);
     return whole;
 }
 
@@ -808,8 +856,7 @@ static engine_outcome forget_group(engine *engine, uint64_t id) {
     for (at = 0; at < group->member_count; at++) {
         forget_entry(engine, group->members[at]);
     }
-    weivel_standard_memory_release(group->members);
-    weivel_standard_memory_release(group);
+    free_mirror_group(group);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -823,28 +870,20 @@ engine_outcome engine_forget_call(weivel_standard_wire_engine *handle, uint64_t 
 
 void engine_mirrors_end(engine_connection *connection) {
     engine *engine = connection->engine;
-    uint64_t *withdrawing;
-    size_t count = 0;
+    int wakes = 0;
     size_t at;
     weivel_standard_lock_acquire(connection->lock);
-    withdrawing = weivel_standard_memory_allocate((connection->mirror_count + 1) * sizeof *withdrawing);
-    for (at = 0; withdrawing != NULL && at < connection->mirror_count; at++) {
+    for (at = 0; at < connection->mirror_count; at++) {
         engine_mirror *mirror = connection->mirrors[at];
         if (mirror != NULL && !connection->mirror_withdrawn[at]) {
             connection->mirror_withdrawn[at] = 1;
-            weivel_standard_lock_acquire(engine->counts);
-            if (mirror->group != NULL && !mirror->group->withdrawn) {
-                mirror->group->withdrawn = 1;
-                withdrawing[count++] = mirror->group->id;
-            }
-            weivel_standard_lock_release(engine->counts);
+            wakes |= withdraw_mirror_group(engine, mirror->group, NULL);
         }
     }
     weivel_standard_lock_release(connection->lock);
-    for (at = 0; at < count; at++) {
-        engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, NULL, withdrawing[at]);
+    if (wakes) {
+        engine_wake(engine);
     }
-    weivel_standard_memory_release(withdrawing);
 }
 
 /** The stand-in a mirror's capability is provided by, made on first request. */

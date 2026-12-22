@@ -109,6 +109,8 @@ typedef struct engine_provider_group {
     uint32_t idle_queued;
     struct engine_provider **members;
     size_t member_count;
+    /** The PROVIDER_IDLE record, made with the group; NULL once queued. */
+    struct engine_record *idle_record;
 } engine_provider_group;
 
 /** One implementation an export serves: one capability of a provider group. */
@@ -348,6 +350,8 @@ typedef struct engine_mirror_group {
     uint32_t state;
     /** Guarded by the counts lock. */
     uint32_t withdrawn;
+    /** The WITHDRAWN record, made with the group and guarded by its connection's lock; NULL once queued. */
+    struct engine_record *withdrawn_record;
 } engine_mirror_group;
 
 /** A mirror entry the import side stands for one list entry, a member of one mirror group. */
@@ -521,8 +525,9 @@ struct engine_connection {
     uint32_t references;
     uint32_t why_ended;
     char detail_ended[160];
-    /** The ENDED record, made with the connection so its host hears the end whatever memory is left. */
+    /** The ENDED and CANCELS_RAN records, made with the connection so its host hears both whatever memory is left. */
     struct engine_record *ended_record;
+    struct engine_record *cancels_ran_record;
 };
 
 /** A call the pool makes. */
@@ -770,9 +775,11 @@ void engine_connection_retain(engine_connection *connection);
 /** What a call naming no live connection answers: ENDED for an id this engine gave, MALFORMED otherwise. */
 engine_outcome engine_no_connection(engine *engine, uint64_t id);
 void engine_connection_release(engine_connection *connection);
-/** Every live connection, or every one of `export` when it is not NULL, each held until the snapshot is released. */
-engine_connection **engine_snapshot_connections(engine *engine, engine_export *export, size_t *count);
-void engine_release_snapshot(engine_connection **snapshot, size_t count);
+/**
+ * Lets go of `previous`, NULL for none, and holds the live connection opened next after it, of `export` when that is
+ * not NULL; NULL past the last. A walk takes no memory, so it reaches every connection whatever is left.
+ */
+engine_connection *engine_next_connection(engine *engine, const engine_export *export, engine_connection *previous);
 uint32_t engine_pending(engine *engine);
 
 uint32_t engine_state_of(engine_connection *connection);
@@ -788,15 +795,20 @@ int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id);
 void engine_cancel_finished(engine_connection *connection);
 
 /* wire_engine_records.c */
-void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value);
-/** Makes the connection's ENDED record, unqueued; 0 when out of memory. */
-int engine_record_reserve_ended(engine_connection *connection);
-/** Queues the connection's ENDED record, once, saying why it ended. */
+/** Queues a record; 0 when out of memory. */
+int engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value);
+/** The records below are made unqueued, for engine_record_link; each is NULL when out of memory. */
+engine_record *engine_record_make_u64(engine_connection *owner, uint32_t kind, uint64_t value);
+engine_record *engine_record_make_mirror(engine_connection *connection, const engine_mirror_group *group);
+engine_record *engine_record_make_listed(engine_connection *connection, uint32_t providers);
+/** Queues a made record and wakes the host; the caller holds no lock. */
+void engine_record_queue(engine *engine, engine_record *record);
+/** Makes the connection's ENDED and CANCELS_RAN records, unqueued; 0 when out of memory. */
+int engine_record_reserve_end(engine_connection *connection);
+/** Queues the connection's ENDED record, saying why it ended; nothing once it was queued. */
 void engine_record_ended(engine_connection *connection);
-/** Queue without waking, as engine_queue_record_unwoken does, setting `*wakes` when the caller must wake. */
-void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes);
-void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers, int *wakes);
-void engine_record_deadline(engine *engine, uint32_t set, int64_t at);
+/** Queues a DEADLINE record; 0 when out of memory. */
+int engine_record_deadline(engine *engine, uint32_t set, int64_t at);
 void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, uint64_t generation);
 
 /* wire_engine_shape.c */

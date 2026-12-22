@@ -166,22 +166,40 @@ engine_outcome engine_handshake_begin(engine_connection *connection) {
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
-/** The handshake passed: the export lists, the import waits for the list. */
+/**
+ * The handshake passed: the export lists, the import waits for the list. An end that came first, from this side's own
+ * last step too, stays: CONNECTED is queued under the lock an end takes, so it is never queued after ENDED.
+ */
 static void handshake_passed(engine_connection *connection) {
     engine *engine = connection->engine;
+    engine_record *connected =
+        engine_record_make_u64(connection, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED, connection->id);
     int64_t now;
+    int wakes;
+    if (connected == NULL) {
+        engine_end_for_memory(connection);
+        return;
+    }
     weivel_standard_lock_acquire(engine->registry);
     now = engine->now;
     weivel_standard_lock_release(engine->registry);
     weivel_standard_lock_acquire(connection->lock);
+    if (connection->state == STATE_ENDED) {
+        weivel_standard_lock_release(connection->lock);
+        weivel_standard_memory_release(connected);
+        return;
+    }
     if (connection->export != NULL) {
         connection->state = STATE_OPEN;
     } else {
         connection->state = STATE_AWAITING_LIST;
         connection->deadline = now + (int64_t)connection->deadline_milliseconds;
     }
+    wakes = engine_record_link(engine, connected);
     weivel_standard_lock_release(connection->lock);
-    engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED, connection, connection->id);
+    if (wakes) {
+        engine_wake(engine);
+    }
     if (connection->export != NULL) {
         engine_send_list(connection);
     }
@@ -343,6 +361,7 @@ static engine_outcome check_opening(engine *engine, const weivel_standard_wire_e
 static void free_unopened(engine_connection *connection) {
     weivel_standard_lock_destroy(connection->lock);
     weivel_standard_memory_release(connection->ended_record);
+    weivel_standard_memory_release(connection->cancels_ran_record);
     weivel_standard_memory_release(connection);
 }
 
@@ -366,8 +385,9 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
     if (connection == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
+    connection->id = engine_next_id(engine);
     connection->lock = weivel_standard_lock_create();
-    if (connection->lock == NULL || !engine_record_reserve_ended(connection)) {
+    if (connection->lock == NULL || !engine_record_reserve_end(connection)) {
         free_unopened(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
@@ -382,7 +402,6 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
     connection->try_write = read.try_write;
     connection->try_write_context = read.try_write_context;
     connection->signal = read.signal;
-    connection->id = engine_next_id(engine);
     weivel_standard_lock_acquire(engine->registry);
     fresh = remember_nonce(engine, read.nonce);
     if (fresh) {
@@ -392,6 +411,7 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
         connection->deadline = read.now + (int64_t)connection->deadline_milliseconds;
         connection->state = read.role == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED ? STATE_LISTENER_PROOF : STATE_CHALLENGE;
         connection->references = 1;
+        engine_connection_retain(connection);
         connection->next = engine->connections;
         engine->connections = connection;
     }
@@ -402,6 +422,7 @@ engine_outcome engine_open_call(weivel_standard_wire_engine *handle, const weive
     }
     *id = connection->id;
     engine_handshake_begin(connection);
+    engine_connection_release(connection);
     engine_announce_deadline(engine);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
@@ -530,17 +551,16 @@ static int takes_cancels_ran_locked(engine_connection *connection) {
     return reports;
 }
 
-static void record_cancels_ran(engine_connection *connection) {
-    engine_record_u64(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN, NULL, connection->id);
-}
-
 static void report_cancels_ran_if_settled(engine_connection *connection) {
-    int reports;
+    engine_record *record = NULL;
     weivel_standard_lock_acquire(connection->lock);
-    reports = takes_cancels_ran_locked(connection);
+    if (takes_cancels_ran_locked(connection)) {
+        record = connection->cancels_ran_record;
+        connection->cancels_ran_record = NULL;
+    }
     weivel_standard_lock_release(connection->lock);
-    if (reports) {
-        record_cancels_ran(connection);
+    if (record != NULL) {
+        engine_record_queue(connection->engine, record);
     }
 }
 

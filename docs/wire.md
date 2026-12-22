@@ -231,9 +231,14 @@ what the part handed across and no frame says it was refused.
 Memory running out never leaves a caller waiting. An answer there is no memory to encode is answered OUT_OF_MEMORY, and
 a call there is no memory to send is answered so on the calling side, never sent. A frame the other side would wait for
 (an answer, a release, a list or its update, a handshake step) and there is no memory to make or queue ends its
-connection, as WHY_MEMORY, so everything waiting on it is refused. What says so is made before it can be needed: a
-connection's ENDED record with the connection, the ANSWERED record saying OUT_OF_MEMORY with a binding's call, and the
-run of a release with the handle or held answer it releases, so no release is dropped either.
+connection, as WHY_MEMORY, so everything waiting on it is refused, and so does a record telling the host of the
+connection (CONNECTED, a provider listed) there is no memory for. A connection ends once and stays ended: nothing moves
+its state on after, and CONNECTED is queued under the lock an end takes, so never after ENDED. So a provider is never
+listed or withdrawn in silence: `provide` answers OUT_OF_MEMORY when it added nothing, and past that, as for `withdraw`,
+the connections that cannot be told end, each walked to without memory. What an end or a withdrawal says is made before
+it can be needed: a connection's ENDED and CANCELS_RAN records with the connection, a mirror's WITHDRAWN record with the
+mirror, a provider's PROVIDER_IDLE record with the provider, the ANSWERED record saying OUT_OF_MEMORY with a binding's
+call, and the run of a release with the handle or held answer it releases, so no release is dropped either.
 
 A host names a provider by the id one `provide` call answers, which carries every capability of that provider; the
 export refuses a second provider of the same import name, whatever its identity, until the first is withdrawn, and

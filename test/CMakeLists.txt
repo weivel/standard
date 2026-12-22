@@ -256,6 +256,10 @@ weivel_describe(wire_release_test
     HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/kinds.h wire/releasing.h
     PREFIX releasing_described_
     SERVICE releasing SYMBOL releasing_description)
+standard_test(wire_ending_test wire_ending_test weivel_standard_testing weivel_standard_wire_probe)
+target_sources(wire_ending_test PRIVATE test_threads.c wire/engine_pair.c case_deadline.c)
+target_link_libraries(wire_ending_test PRIVATE weivel_standard_libffi)
+set_tests_properties(wire_ending_test PROPERTIES TIMEOUT 300)
 standard_test(wire_driver_test wire_driver_test weivel_standard weivel_standard_wire_probe)
 target_sources(wire_driver_test PRIVATE test_threads.c wire/endpoints.c)
 target_include_directories(wire_driver_test PRIVATE ${PROJECT_SOURCE_DIR}/src)

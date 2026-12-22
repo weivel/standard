@@ -17,41 +17,69 @@ static void begin(record_maker *maker, uint32_t kind) {
     engine_put_u32(&maker->buffer, 0);
 }
 
-static void finish_unwoken(engine *engine, record_maker *maker, engine_connection *owner, int *wakes) {
-    if (maker->buffer.bytes != NULL && maker->buffer.length >= 8) {
+/** The record a maker's bytes are, unqueued; NULL when out of memory. */
+static engine_record *made_of(record_maker *maker, engine_connection *owner) {
+    engine_record *record = NULL;
+    if (maker->buffer.bytes != NULL) {
         wire_put_u32(maker->buffer.bytes + 4, (uint32_t)maker->buffer.length);
-        *wakes |= engine_queue_record_unwoken(engine, owner, maker->buffer.bytes, maker->buffer.length);
+        record = engine_record_make(owner, maker->buffer.bytes, maker->buffer.length);
     }
     weivel_standard_wire_buffer_release(&maker->buffer);
+    return record;
 }
 
-static void finish(engine *engine, record_maker *maker, engine_connection *owner) {
-    int wakes = 0;
-    finish_unwoken(engine, maker, owner, &wakes);
-    if (wakes) {
+void engine_record_queue(engine *engine, engine_record *record) {
+    if (engine_record_link(engine, record)) {
         engine_wake(engine);
     }
 }
 
-void engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value) {
-    record_maker maker;
-    begin(&maker, kind);
-    engine_put_u64(&maker.buffer, value);
-    finish(engine, &maker, owner);
+static int finish(engine *engine, record_maker *maker, engine_connection *owner) {
+    engine_record *record = made_of(maker, owner);
+    if (record == NULL) {
+        return 0;
+    }
+    engine_record_queue(engine, record);
+    return 1;
+}
+
+engine_record *engine_record_make_u64(engine_connection *owner, uint32_t kind, uint64_t value) {
+    uint8_t bytes[16];
+    wire_put_u32(bytes, kind);
+    wire_put_u32(bytes + 4, sizeof bytes);
+    wire_put_u64(bytes + 8, value);
+    return engine_record_make(owner, bytes, sizeof bytes);
+}
+
+int engine_record_u64(engine *engine, uint32_t kind, engine_connection *owner, uint64_t value) {
+    engine_record *record = engine_record_make_u64(owner, kind, value);
+    if (record == NULL) {
+        return 0;
+    }
+    engine_record_queue(engine, record);
+    return 1;
 }
 
 #define ENDED_DETAIL_AT 24u
 
-int engine_record_reserve_ended(engine_connection *connection) {
+int engine_record_reserve_end(engine_connection *connection) {
     uint8_t room[ENDED_DETAIL_AT + sizeof connection->detail_ended] = {0};
     connection->ended_record = engine_record_make(NULL, room, sizeof room);
-    return connection->ended_record != NULL;
+    connection->cancels_ran_record =
+        engine_record_make_u64(NULL, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CANCELS_RAN, connection->id);
+    return connection->ended_record != NULL && connection->cancels_ran_record != NULL;
 }
 
 void engine_record_ended(engine_connection *connection) {
-    engine_record *record = connection->ended_record;
+    engine_record *record;
     size_t detail_length = strlen(connection->detail_ended);
+    weivel_standard_lock_acquire(connection->lock);
+    record = connection->ended_record;
     connection->ended_record = NULL;
+    weivel_standard_lock_release(connection->lock);
+    if (record == NULL) {
+        return;
+    }
     record->length = ENDED_DETAIL_AT + detail_length;
     wire_put_u32(record->bytes, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED);
     wire_put_u32(record->bytes + 4, (uint32_t)record->length);
@@ -59,12 +87,10 @@ void engine_record_ended(engine_connection *connection) {
     wire_put_u32(record->bytes + 16, connection->why_ended);
     wire_put_u32(record->bytes + 20, (uint32_t)detail_length);
     memcpy(record->bytes + ENDED_DETAIL_AT, connection->detail_ended, detail_length);
-    if (engine_record_link(connection->engine, record)) {
-        engine_wake(connection->engine);
-    }
+    engine_record_queue(connection->engine, record);
 }
 
-void engine_record_mirror(engine *engine, engine_connection *connection, const engine_mirror_group *group, int *wakes) {
+engine_record *engine_record_make_mirror(engine_connection *connection, const engine_mirror_group *group) {
     record_maker maker;
     size_t at;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR);
@@ -80,23 +106,23 @@ void engine_record_mirror(engine *engine, engine_connection *connection, const e
         engine_put_u32(&maker.buffer, entry->operation_count);
         engine_put_bytes(&maker.buffer, entry->offered, (entry->operation_count + 7u) / 8u);
     }
-    finish_unwoken(engine, &maker, connection, wakes);
+    return made_of(&maker, connection);
 }
 
-void engine_record_listed(engine *engine, engine_connection *connection, uint32_t providers, int *wakes) {
+engine_record *engine_record_make_listed(engine_connection *connection, uint32_t providers) {
     record_maker maker;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED);
     engine_put_u64(&maker.buffer, connection->id);
     engine_put_u32(&maker.buffer, providers);
-    finish_unwoken(engine, &maker, connection, wakes);
+    return made_of(&maker, connection);
 }
 
-void engine_record_deadline(engine *engine, uint32_t set, int64_t at) {
+int engine_record_deadline(engine *engine, uint32_t set, int64_t at) {
     record_maker maker;
     begin(&maker, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_DEADLINE);
     engine_put_u32(&maker.buffer, set);
     engine_put_u64(&maker.buffer, (uint64_t)at);
-    finish(engine, &maker, NULL);
+    return finish(engine, &maker, NULL);
 }
 
 void engine_record_let_go(engine *engine, uint64_t token, uint64_t reference, uint64_t generation) {

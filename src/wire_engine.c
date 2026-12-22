@@ -171,6 +171,7 @@ static void free_connection(engine_connection *connection) {
     weivel_standard_memory_release(connection->mirror_withdrawn);
     weivel_standard_memory_release(connection->descriptions);
     weivel_standard_memory_release(connection->ended_record);
+    weivel_standard_memory_release(connection->cancels_ran_record);
     weivel_standard_lock_destroy(connection->lock);
     weivel_standard_memory_release(connection);
 }
@@ -212,6 +213,7 @@ static void free_registry(engine *engine) {
     while (engine->mirror_groups != NULL) {
         engine_mirror_group *group = engine->mirror_groups;
         engine->mirror_groups = group->next;
+        weivel_standard_memory_release(group->withdrawn_record);
         weivel_standard_memory_release(group->members);
         weivel_standard_memory_release(group);
     }
@@ -220,6 +222,7 @@ static void free_registry(engine *engine) {
         engine_provider_group *group = provider->group;
         engine->providers = provider->next;
         if (provider == group->members[group->member_count - 1]) {
+            weivel_standard_memory_release(group->idle_record);
             weivel_standard_memory_release(group->members);
             weivel_standard_memory_release(group);
         }
@@ -378,32 +381,23 @@ engine_outcome engine_no_connection(engine *engine, uint64_t id) {
     return id != 0 && id <= last ? WEIVEL_STANDARD_WIRE_ENGINE_ENDED : WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
 }
 
-engine_connection **engine_snapshot_connections(engine *engine, engine_export *export, size_t *count) {
+engine_connection *engine_next_connection(engine *engine, const engine_export *export, engine_connection *previous) {
+    uint64_t after = previous == NULL ? 0 : previous->id;
     engine_connection *connection;
-    engine_connection **snapshot;
-    size_t live = 0;
-    *count = 0;
+    engine_connection *next = NULL;
     weivel_standard_lock_acquire(engine->registry);
     for (connection = engine->connections; connection != NULL; connection = connection->next) {
-        live++;
-    }
-    snapshot = weivel_standard_memory_allocate((live == 0 ? 1 : live) * sizeof *snapshot);
-    for (connection = engine->connections; snapshot != NULL && connection != NULL; connection = connection->next) {
-        if (export == NULL || connection->export == export) {
-            engine_connection_retain(connection);
-            snapshot[(*count)++] = connection;
+        if (connection->id > after && (next == NULL || connection->id < next->id) &&
+            (export == NULL || connection->export == export)) {
+            next = connection;
         }
     }
-    weivel_standard_lock_release(engine->registry);
-    return snapshot;
-}
-
-void engine_release_snapshot(engine_connection **snapshot, size_t count) {
-    size_t at;
-    for (at = 0; snapshot != NULL && at < count; at++) {
-        engine_connection_release(snapshot[at]);
+    if (next != NULL) {
+        engine_connection_retain(next);
     }
-    weivel_standard_memory_release(snapshot);
+    weivel_standard_lock_release(engine->registry);
+    engine_connection_release(previous);
+    return next;
 }
 
 /** A connection's handshake or list deadline, 0 for none. */
@@ -415,21 +409,20 @@ static int64_t deadline_of(engine_connection *connection) {
     return deadline;
 }
 
+#define DEADLINE_UNTOLD UINT32_MAX
+
 /** The earliest deadline of a connection's handshake or list, or a withdrawn provider's; 0 for none. */
 static int64_t earliest_deadline(engine *engine) {
-    size_t count = 0;
-    engine_connection **connections = engine_snapshot_connections(engine, NULL, &count);
     int64_t earliest = 0;
+    engine_connection *connection;
     engine_provider *provider;
-    size_t at;
-    for (at = 0; at < count; at++) {
-        int64_t deadline = deadline_of(connections[at]);
+    weivel_standard_lock_acquire(engine->registry);
+    for (connection = engine->connections; connection != NULL; connection = connection->next) {
+        int64_t deadline = deadline_of(connection);
         if (deadline != 0 && (earliest == 0 || deadline < earliest)) {
             earliest = deadline;
         }
     }
-    engine_release_snapshot(connections, count);
-    weivel_standard_lock_acquire(engine->registry);
     for (provider = engine->providers; provider != NULL; provider = provider->next) {
         uint64_t listing;
         int64_t deadline;
@@ -453,8 +446,10 @@ void engine_announce_deadline(engine *engine) {
     engine->deadline_announced = (uint32_t)(earliest != 0);
     engine->announced_deadline = earliest;
     weivel_standard_lock_release(engine->registry);
-    if (changed) {
-        engine_record_deadline(engine, earliest != 0, earliest);
+    if (changed && !engine_record_deadline(engine, earliest != 0, earliest)) {
+        weivel_standard_lock_acquire(engine->registry);
+        engine->deadline_announced = DEADLINE_UNTOLD;
+        weivel_standard_lock_release(engine->registry);
     }
 }
 
@@ -494,9 +489,7 @@ static int expired_at(engine_connection *connection, int64_t now) {
 
 static engine_outcome engine_advance(weivel_standard_wire_engine *handle, int64_t now, uint32_t *pending) {
     engine *engine = ENGINE_OF(handle);
-    engine_connection **connections;
-    size_t count = 0;
-    size_t at;
+    engine_connection *connection = NULL;
     if (engine == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
@@ -506,14 +499,12 @@ static engine_outcome engine_advance(weivel_standard_wire_engine *handle, int64_
     }
     weivel_standard_lock_release(engine->registry);
     engine_resubmit_releases(engine);
-    connections = engine_snapshot_connections(engine, NULL, &count);
-    for (at = 0; at < count; at++) {
-        if (expired_at(connections[at], now)) {
-            engine_end_connection(engine, connections[at], WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE,
+    while ((connection = engine_next_connection(engine, NULL, connection)) != NULL) {
+        if (expired_at(connection, now)) {
+            engine_end_connection(engine, connection, WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE,
                                   "a deadline passed");
         }
     }
-    engine_release_snapshot(connections, count);
     engine_announce_deadline(engine);
     if (pending != NULL) {
         *pending = engine_pending(engine);
@@ -551,7 +542,9 @@ static int drained_below_low_water(engine *engine, engine_connection *connection
 void engine_signal(engine *engine, engine_connection *connection, uint32_t kind) {
     int signals;
     if (connection->signal == NULL) {
-        engine_record_u64(engine, kind, NULL, connection->id);
+        if (!engine_record_u64(engine, kind, NULL, connection->id)) {
+            engine_end_for_memory(connection);
+        }
         return;
     }
     weivel_standard_lock_acquire(connection->lock);
