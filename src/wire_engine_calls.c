@@ -37,6 +37,19 @@ void engine_free_decoded_answers(const engine_shape *shape, size_t operation, vo
     }
 }
 
+/** Frees what was decoded into a C caller's answers, which it never releases once its call is not answered OK. */
+static void take_back_answers(const engine_waiting *waiting) {
+    const wire_operation *called = &waiting->shape->wire->operations[waiting->operation];
+    size_t at;
+    for (at = 0; at < called->parameter_count; at++) {
+        void *answer = NULL;
+        if (called->parameters[at].role == (uint32_t)WEIVEL_STANDARD_DESCRIBED_ANSWER) {
+            memcpy(&answer, waiting->arguments[at], sizeof answer);
+            weivel_standard_wire_free_storage_of(waiting->shape->wire, &called->parameters[at], answer);
+        }
+    }
+}
+
 /* Waiting. */
 
 static void wake(engine_waiting *waiting, uint32_t status, uint32_t broken) {
@@ -190,6 +203,7 @@ static weivel_status decode_answers(engine_connection *connection, engine_waitin
         }
         if (!keep_blocks(waiting->stand_in, storages, count - 1, length, &refused)) {
             status = refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
+            take_back_answers(waiting);
         }
     }
     for (count = 0; count + 1 < waiting->shape->description->operations[waiting->operation].parameter_count;
