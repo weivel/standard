@@ -25,54 +25,14 @@ void engine_send_release_of(engine_connection *connection, const engine_stand_in
 
 /* The storage a decoded answer keeps its block in. */
 
-static const weivel_standard_described_type *type_named(const engine_shape *shape, const char *name) {
-    size_t at;
-    for (at = 0; name != NULL && at < shape->description->type_count; at++) {
-        if (strcmp(shape->description->types[at].name, name) == 0) {
-            return &shape->description->types[at];
-        }
-    }
-    return NULL;
-}
-
-/** Frees the block a decode kept in an answer's STORAGE member, for a release of that answer. */
-static void free_storage_of(const engine_shape *shape, const weivel_standard_described_parameter *parameter,
-                            void *answer) {
-    const weivel_standard_described_type *type =
-        parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_POINTER ? type_named(shape, parameter->type) : NULL;
-    size_t at;
-    uint32_t size;
-    if (type == NULL || answer == NULL) {
-        return;
-    }
-    memcpy(&size, answer, sizeof size);
-    for (at = 0; at < type->member_count; at++) {
-        const weivel_standard_described_member *member = &type->members[at];
-        if (member->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_STORAGE && member->offset + sizeof(void *) <= size) {
-            void *storage = NULL;
-            memcpy(&storage, (char *)answer + member->offset, sizeof storage);
-            weivel_standard_wire_storage_release(storage);
-            storage = NULL;
-            memcpy((char *)answer + member->offset, &storage, sizeof storage);
-        }
-    }
-}
-
 void engine_free_decoded_answers(const engine_shape *shape, size_t operation, void **answers) {
-    const weivel_standard_described_operation *described = &shape->description->operations[operation];
+    const wire_operation *called = &shape->wire->operations[operation];
     size_t at;
-    for (at = 0; answers != NULL && at + 1 < described->parameter_count; at++) {
-        const weivel_standard_described_parameter *parameter = &described->parameters[at + 1];
-        if (answers[at] == NULL || (parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_ANSWER &&
-                                    parameter->role != (uint32_t)WEIVEL_STANDARD_DESCRIBED_REFUSAL)) {
-            continue;
-        }
-        if (parameter->kind == (uint32_t)WEIVEL_STANDARD_DESCRIBED_VALUE) {
-            weivel_standard_value_tree *tree = answers[at];
-            weivel_standard_wire_storage_release(tree->storage);
-            tree->storage = NULL;
-        } else {
-            free_storage_of(shape, parameter, answers[at]);
+    for (at = 0; answers != NULL && at < called->parameter_count; at++) {
+        const wire_field *parameter = &called->parameters[at];
+        if (answers[at] != NULL && (parameter->role == (uint32_t)WEIVEL_STANDARD_DESCRIBED_ANSWER ||
+                                    parameter->role == (uint32_t)WEIVEL_STANDARD_DESCRIBED_REFUSAL)) {
+            weivel_standard_wire_free_storage_of(shape->wire, parameter, answers[at]);
         }
     }
 }
@@ -676,7 +636,8 @@ static void release_through(engine_stand_in *stand_in, engine_connection *connec
     if (connection != NULL && weivel_standard_wire_operation_releases_a_held_answer(stand_in->shape->wire, operation)) {
         release_held(stand_in, connection, operation, released);
     }
-    free_storage_of(stand_in->shape, parameter, released);
+    weivel_standard_wire_free_storage_of(stand_in->shape->wire,
+                                         &stand_in->shape->wire->operations[operation].parameters[0], released);
 }
 
 weivel_status engine_stand_in_call(engine_stand_in *stand_in, engine_connection *connection, size_t operation,

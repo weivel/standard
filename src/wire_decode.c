@@ -754,22 +754,50 @@ static int fill_part(wire_reader *reader, const part_call *call) {
     return 1;
 }
 
+static void *storage_of_struct(const wire_type *type, void *answer) {
+    size_t covered;
+    size_t offset;
+    if (type->storage == WIRE_NO_INDEX) {
+        return NULL;
+    }
+    covered = type->sized ? weivel_standard_sized_size(answer) : type->size;
+    offset = type->fields[type->storage].offset;
+    return offset + sizeof(void *) <= covered ? (unsigned char *)answer + offset : NULL;
+}
+
+void *weivel_standard_wire_storage_of(const weivel_standard_wire_contract *contract, const wire_field *field,
+                                      void *answer) {
+    if (field->kind == WEIVEL_STANDARD_DESCRIBED_VALUE) {
+        return &((weivel_standard_value_tree *)answer)->storage;
+    }
+    if (field->kind == WEIVEL_STANDARD_DESCRIBED_POINTER && field->type != WIRE_NO_INDEX) {
+        return storage_of_struct(&contract->types[field->type], answer);
+    }
+    return NULL;
+}
+
+void weivel_standard_wire_free_storage_of(const weivel_standard_wire_contract *contract, const wire_field *field,
+                                          void *answer) {
+    void *storage = weivel_standard_wire_storage_of(contract, field, answer);
+    void *block = NULL;
+    if (storage != NULL) {
+        memcpy(&block, storage, sizeof block);
+        memset(storage, 0, sizeof block);
+        weivel_standard_wire_storage_release(block);
+    }
+}
+
 static void commit_struct(const weivel_standard_wire_contract *contract, const wire_field *field, void *target,
                           staged_parameter *staged, void **storage) {
     const wire_type *type = &contract->types[field->type];
-    const wire_field *storage_field = type->storage == WIRE_NO_INDEX ? NULL : &type->fields[type->storage];
-    size_t covered = type->size;
+    void *kept;
     if (type->sized) {
         weivel_standard_sized_write(target, staged->copy, type->size);
-        covered = weivel_standard_sized_size(target);
     } else {
         memcpy(target, staged->copy, type->size);
     }
-    if (storage_field != NULL && storage_field->offset + sizeof(void *) <= covered) {
-        memcpy((unsigned char *)target + storage_field->offset, &staged->block, sizeof(void *));
-        return;
-    }
-    *storage = staged->block;
+    kept = weivel_standard_wire_storage_of(contract, field, target);
+    memcpy(kept != NULL ? kept : (void *)storage, &staged->block, sizeof staged->block);
 }
 
 static void commit_answer(const weivel_standard_wire_contract *contract, const wire_field *field, void *target,

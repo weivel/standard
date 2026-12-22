@@ -47,19 +47,6 @@ static void *empty_answer(const weivel_standard_wire_contract *contract, const w
     return weivel_standard_memory_allocate_zeroed(1, sizeof(uint64_t));
 }
 
-/** Frees what a decode kept in an answer's STORAGE member or tree, which no consumer's release will free here. */
-static void free_answer_storage(const weivel_standard_wire_contract *contract, const wire_field *field, void *answer) {
-    void *block = NULL;
-    if (field->kind == WEIVEL_STANDARD_DESCRIBED_VALUE) {
-        block = ((weivel_standard_value_tree *)answer)->storage;
-    } else if (field->kind == WEIVEL_STANDARD_DESCRIBED_POINTER &&
-               contract->types[field->type].storage != WIRE_NO_INDEX) {
-        const wire_type *type = &contract->types[field->type];
-        memcpy(&block, (unsigned char *)answer + type->fields[type->storage].offset, sizeof block);
-    }
-    weivel_standard_wire_storage_release(block);
-}
-
 static void transcoding_free(const weivel_standard_wire_contract *contract, transcoding *call) {
     size_t at;
     for (at = 0; at < call->called->parameter_count; at++) {
@@ -67,7 +54,7 @@ static void transcoding_free(const weivel_standard_wire_contract *contract, tran
             weivel_standard_wire_storage_release(call->storages[at]);
         }
         if (call->answers != NULL && call->answers[at] != NULL) {
-            free_answer_storage(contract, &call->called->parameters[at], call->answers[at]);
+            weivel_standard_wire_free_storage_of(contract, &call->called->parameters[at], call->answers[at]);
             weivel_standard_memory_release(call->answers[at]);
         }
     }
