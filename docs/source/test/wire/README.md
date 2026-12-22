@@ -9,6 +9,7 @@ What the wire's tests share: a contract reaching every kind of bytes the wire ca
 - [export.h](../../../../test/wire/export.h) - the export macro of the shared library answering the contracts' descriptions
 - [kinds.h](../../../../test/wire/kinds.h) - contracts carrying a definition handed in, one lent for the call alone, one answered, an answer holding one, a definition described beside its description in either order, and one whose calls a drop cancels in both forms of `@cancels`
 - [probe.h](../../../../test/wire/probe.h) - a contract reaching every kind the wire carries
+- [releasing.h](../../../../test/wire/releasing.h) - a contract whose answers keep their storage in a struct without a size, beside a definition, and beside a text no release frees
 - [samples.c](../../../../test/wire/samples.c) - a sample in every member kind, outlines, deep comparisons and handles crossing as their address
 - [samples.h](../../../../test/wire/samples.h) - the shared samples' declarations and the probe's operations by name
 <!-- end generated -->

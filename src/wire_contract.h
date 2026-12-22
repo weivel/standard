@@ -105,6 +105,17 @@ int weivel_standard_wire_part_holds(const wire_operation *operation, weivel_stan
 const weivel_standard_description *weivel_standard_wire_nested_named(const weivel_standard_description *description,
                                                                      const char *name);
 
+/**
+ * Where an answer or a refusal of `field` keeps the block a decode allocated for it: a tree's storage or its struct's
+ * STORAGE member. NULL when it has neither within its size, the block then being the caller's of the decode.
+ */
+void *weivel_standard_wire_storage_of(const struct weivel_standard_wire_contract *contract, const wire_field *field,
+                                      void *answer);
+
+/** Frees the block an answer or a refusal keeps, if any, and leaves its storage NULL. */
+void weivel_standard_wire_free_storage_of(const struct weivel_standard_wire_contract *contract,
+                                          const wire_field *field, void *answer);
+
 /** 1 for a kind that crosses as a definition: a DEFINITION or a DESCRIBED_DEFINITION. */
 int weivel_standard_wire_is_definition_kind(uint32_t kind);
 

@@ -1080,7 +1080,12 @@ static void count_crossings(engine_run *run, uint32_t answered, uint32_t encoded
     }
 }
 
-/** Encodes and sends what a served call answered, then releases it as its provider is served. */
+/**
+ * Encodes and sends what a served call answered, then releases it as its provider is served.
+ *
+ * @implNote What a binding's staged answers were decoded into is freed before the answer leaves: the peer may release
+ * a held answer at once, which frees the struct naming the block.
+ */
 static void send_served_answer(engine_run *run, uint32_t answered) {
     engine_connection *connection = run->connection;
     engine_crossing crossing;
@@ -1103,15 +1108,15 @@ static void send_served_answer(engine_run *run, uint32_t answered) {
     }
     settle_received(run, &crossing, sent);
     count_crossings(run, answered, encoded);
+    if (is_host_run(run) && !is_native(run)) {
+        engine_free_decoded_answers(run->shape, run->operation, run->answers);
+    }
     engine_send_answer(connection, &frame, run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
     if (crossing.held_answer != NULL && engine_pause_at != NULL) {
         engine_pause_at(connection->engine, ENGINE_PAUSE_ANSWER_SENT);
     }
     if (is_host_run(run)) {
         release_host_answers(run, &crossing, answered, encoded);
-        if (!is_native(run)) {
-            engine_free_decoded_answers(run->shape, run->operation, run->answers);
-        }
     } else {
         release_answers(run, &crossing, answered, encoded);
     }
