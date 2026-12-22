@@ -832,6 +832,17 @@ static void counts_and_runs_out_calling(pair *made, const void *definition) {
     is_answered(status);
 }
 
+/** The records the side's drain did not take yet, once it had time to take them. */
+static uint32_t records_waiting(pair_side *side) {
+    uint32_t pending = 1;
+    unsigned tries;
+    for (tries = 0; tries < 1000 && pending > 0; tries++) {
+        sleep_milliseconds(1);
+        pending = engine_pending(ENGINE_OF(side->engine));
+    }
+    return pending;
+}
+
 static void run_out_while_fed(pair_side *side, int fed) {
     (void)side;
     if (fed) {
@@ -853,7 +864,7 @@ static void is_answered_while_the_caller_reads(pair *made, const void *definitio
     pair_end(made);
 }
 
-/** A binding's call answers an ANSWERED record unless it was refused at once. */
+/** A binding's call answers an ANSWERED record, or was refused at once and none follows, not even after the end. */
 static void is_answered_staged(pair_side *side, const void *definition, uint32_t operation, int runs_out_calling) {
     uint64_t amount = 1;
     void *arguments[3] = {NULL, NULL, NULL};
@@ -878,6 +889,8 @@ static void is_answered_staged(pair_side *side, const void *definition, uint32_t
     weivel_standard_wire_buffer_release(&staged);
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY) {
         is_answered(WEIVEL_STATUS_OUT_OF_MEMORY);
+        CHECK(records_waiting(side) == 0);
+        CHECK(pair_records(side, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED) == before);
         return;
     }
     CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE);

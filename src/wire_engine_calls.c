@@ -942,7 +942,9 @@ engine_outcome engine_staged_call(engine *engine, weivel_standard_wire_engine_ar
     status = send_across(stand_in, connection, operation, container->arguments, container,
                          cause_of_staged_call(engine, within), &waiting);
     if (waiting == NULL) {
-        engine_record_answered(engine, NULL, container, NULL, status);
+        if (status != WEIVEL_STATUS_OUT_OF_MEMORY) {
+            engine_record_answered(engine, NULL, container, NULL, status);
+        }
         engine_run_free(container);
     }
     engine_connection_release(connection);

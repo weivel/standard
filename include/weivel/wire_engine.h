@@ -489,7 +489,8 @@ typedef struct weivel_standard_wire_engine_functions {
     /**
      * Calls `operation` of a mirror or a received definition with inputs staged in the area. `within` is the call of
      * the SERVE whose handler makes this call, so it carries that SERVE's cause (spec 10.7); 0 for a call the binding
-     * starts on its own, or a SERVE already answered, which carry the calling thread's cause or a fresh one.
+     * starts on its own, or a SERVE already answered, which carry the calling thread's cause or a fresh one. DONE
+     * alone is followed by the call's ANSWERED record; any other outcome is the whole answer.
      */
     weivel_standard_wire_engine_outcome (*call)(weivel_standard_wire_engine *engine,
                                                 weivel_standard_wire_engine_area *area, uint64_t target,
