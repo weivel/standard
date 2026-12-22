@@ -608,6 +608,28 @@ static void a_pointer_at_the_definition_reaches_its_context(void) {
     refused_at(&pointing, path, "probe.context, which reflect reaches, is a CONTEXT");
 }
 
+/** The probe with `tree` answering a value tree that `release_reflection` frees as a struct. */
+static void a_release_freeing_another_kind_makes_no_contract(void) {
+    const weivel_standard_description *original = wire_probe_description();
+    weivel_standard_description lying = *original;
+    weivel_standard_wire_contract *contract = NULL;
+    weivel_standard_refusal refusal = empty_refusal();
+    weivel_standard_described_operation operations[PROBE_PARAMETERS];
+    weivel_standard_described_parameter parameters[4];
+    char path[64];
+    memcpy(operations, original->operations, original->operation_count * sizeof *operations);
+    memcpy(parameters, operations[PROBE_TREE].parameters, operations[PROBE_TREE].parameter_count * sizeof *parameters);
+    parameters[2].release = "release_reflection";
+    operations[PROBE_TREE].parameters = parameters;
+    lying.operations = operations;
+    snprintf(path, sizeof path, "operations[%d].parameters[2].release", (int)PROBE_TREE);
+    CHECK(weivel_standard_wire_contract_make(&lying, &contract, &refusal) == WEIVEL_STATUS_MALFORMED);
+    CHECK(contract == NULL);
+    check_text(refusal.path, path, "a release freeing another kind: path");
+    weivel_standard_refusal_release(&refusal);
+    weivel_standard_wire_contract_release(contract);
+}
+
 static void made_ready(const weivel_standard_description *description) {
     weivel_standard_wire_contract *contract = NULL;
     CHECK(weivel_standard_wire_contract_make(description, &contract, NULL) == WEIVEL_STATUS_OK);
@@ -622,6 +644,7 @@ static void every_kind_but_the_context_crosses(void) {
     made_ready(wire_carries_description_description());
     CHECK(!weivel_standard_wire_contract_reaches_definitions(probe_contract));
     a_pointer_at_the_definition_reaches_its_context();
+    a_release_freeing_another_kind_makes_no_contract();
 }
 
 static void a_malformed_description_or_call_is_refused(void) {

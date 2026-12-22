@@ -1015,6 +1015,77 @@ static int operation_follows_convention(checking *state, const described_operati
     return 1;
 }
 
+static int same_name(const char *first, const char *second) {
+    return first == second || (first != NULL && second != NULL && strcmp(first, second) == 0);
+}
+
+/**
+ * The one thing a release frees is what names it: a stand-in empties and frees it by the release's own parameter, so
+ * another kind, element or type would reach past what its consumer holds.
+ */
+static int releases_what_names_it(checking *state, const reference *slot, const field_path *parent) {
+    field_path path = {parent, "release", 0};
+    const described_parameter *freed;
+    if (slot->release == NULL) {
+        return 1;
+    }
+    freed = &operation_named(state->description, slot->release)->parameters[1];
+    return (freed->kind == slot->kind && freed->element == slot->element && same_name(freed->type, slot->type)) ||
+           refuse_invalid(state, &path,
+                          "%s names a release that frees another kind, element or type than what names it",
+                          "name in %s the release whose one freed parameter is described as this is");
+}
+
+static int members_are_released_as_they_are(checking *state, const described_type *type, const field_path *parent) {
+    field_path members = {parent, "members", 0};
+    size_t at;
+    for (at = 0; at < type->member_count; at++) {
+        const described_member *member = &type->members[at];
+        field_path item = {&members, NULL, at};
+        reference slot = {member->kind, member->element, member->type, member->count, member->release, NULL, NULL};
+        if (!releases_what_names_it(state, &slot, &item)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int parameters_are_released_as_they_are(checking *state, const described_operation *operation,
+                                               const field_path *parent) {
+    field_path parameters = {parent, "parameters", 0};
+    size_t at;
+    for (at = 0; at < operation->parameter_count; at++) {
+        const described_parameter *parameter = &operation->parameters[at];
+        field_path item = {&parameters, NULL, at};
+        reference slot = {parameter->kind, parameter->element, parameter->type, parameter->count, parameter->release,
+                          NULL, NULL};
+        if (!releases_what_names_it(state, &slot, &item)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** Read once operation_follows_convention passed every operation, so a release named has the parameter it frees. */
+static int releases_free_what_names_them(checking *state, const weivel_standard_description *description) {
+    field_path types = {state->root, "types", 0};
+    field_path operations = {state->root, "operations", 0};
+    size_t at;
+    for (at = 0; at < description->type_count; at++) {
+        field_path item = {&types, NULL, at};
+        if (!members_are_released_as_they_are(state, &description->types[at], &item)) {
+            return 0;
+        }
+    }
+    for (at = 0; at < description->operation_count; at++) {
+        field_path item = {&operations, NULL, at};
+        if (!parameters_are_released_as_they_are(state, &description->operations[at], &item)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /**
  * The standard's convention for a definition, which every binding builds on, checked once a description has passed
  * every rule of its form, so each fault here is a sound description shaped against the convention.
@@ -1040,7 +1111,7 @@ static int follows_the_convention(checking *state, const weivel_standard_descrip
             return 0;
         }
     }
-    return 1;
+    return releases_free_what_names_them(state, description);
 }
 
 /** A blocking name is one of the description's operations, never a release, which answers nothing and never waits. */

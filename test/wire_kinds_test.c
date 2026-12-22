@@ -1038,6 +1038,74 @@ static void a_received_cancel_reaching_one_struct_twice_is_refused_at_once(void)
     CHECK(clock() - began < 5 * CLOCKS_PER_SEC);
 }
 
+static void put_answer(handmade *made, uint32_t kind, uint32_t element, const char *type, const char *release) {
+    put_text(made, "answer");
+    put_u32(made, kind);
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_ANSWER);
+    put_u32(made, element);
+    put_text(made, type);
+    put_text(made, NULL);
+    put_text(made, release);
+}
+
+/** `ask` answers a `small`, which `free_it` frees as an answer of `kind`, `element` and `type`. */
+static void put_asking_definition(handmade *made, uint32_t kind, uint32_t element, const char *type) {
+    put_text(made, "asked");
+    put_u32(made, 3);
+    put_text(made, "asked");
+    put_u32(made, 2);
+    put_described_member(made, "size", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+    put_described_member(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_text(made, "small");
+    put_u32(made, 1);
+    put_described_member(made, "count", WEIVEL_STANDARD_DESCRIBED_U32, 0, NULL);
+    put_text(made, "large");
+    put_u32(made, 2);
+    put_described_member(made, "count", WEIVEL_STANDARD_DESCRIBED_U64, 0, NULL);
+    put_described_member(made, "storage", WEIVEL_STANDARD_DESCRIBED_STORAGE, 0, NULL);
+    put_u32(made, 0);
+    put_u32(made, 2);
+    put_text(made, "ask");
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_STATUS);
+    put_u32(made, 2);
+    put_input(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_answer(made, WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, "small", "free_it");
+    put_text(made, "free_it");
+    put_u32(made, WEIVEL_STANDARD_DESCRIBED_NOTHING);
+    put_u32(made, 2);
+    put_input(made, "context", WEIVEL_STANDARD_DESCRIBED_CONTEXT, 0, NULL);
+    put_answer(made, kind, element, type, NULL);
+    put_u32(made, 0);
+    put_u32(made, 0);
+    put_u32(made, 0);
+    put_u32(made, 0);
+}
+
+/** As begin_offer, of a definition offering its two operations. */
+static void begin_offer_of_two(handmade *made) {
+    made->length = 0;
+    put_u64(made, 1);
+    put_u8(made, 1);
+    put_u64(made, 5);
+    put_u32(made, 2);
+    put_u8(made, 3);
+    put_u8(made, 1);
+}
+
+/** Its stand-in would write and free the release's struct or tree over the smaller answer the consumer holds. */
+static void a_received_release_freeing_another_thing_than_its_answer_is_refused(void) {
+    static handmade made;
+    begin_offer_of_two(&made);
+    put_asking_definition(&made, WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, "small");
+    an_offer_arrives(&made);
+    begin_offer_of_two(&made);
+    put_asking_definition(&made, WEIVEL_STANDARD_DESCRIBED_POINTER, WEIVEL_STANDARD_DESCRIBED_STRUCT, "large");
+    an_offer_is_refused(&made, "fails its check");
+    begin_offer_of_two(&made);
+    put_asking_definition(&made, WEIVEL_STANDARD_DESCRIBED_VALUE, WEIVEL_STANDARD_DESCRIBED_NONE, NULL);
+    an_offer_is_refused(&made, "fails its check");
+}
+
 static uint64_t fuzz_state = 0xC2B2AE3D27D4EB4Full;
 
 static uint64_t next_random(void) {
@@ -1384,6 +1452,7 @@ int main(void) {
     a_fingerprint_reads_nested_definitions_and_borrowing_but_not_blocking();
     a_description_crosses_its_cancels_which_the_fingerprint_leaves_out();
     a_received_cancel_reaching_one_struct_twice_is_refused_at_once();
+    a_received_release_freeing_another_thing_than_its_answer_is_refused();
     mutated_kinds_never_reach_past_the_payload();
     an_operation_count_past_the_bytes_is_refused_on_any_width();
     the_handles_must_record_the_description_of_each_id();

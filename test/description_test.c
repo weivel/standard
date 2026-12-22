@@ -384,6 +384,45 @@ static void releases_an_answer_through_an_operation(probe_description *probe) {
     probe->run[2].release = "get";
 }
 
+static void releases_a_struct_as_another_struct(probe_description *probe) {
+    probe->release_answer[1].type = "probe_loan";
+}
+
+static void releases_a_struct_as_a_tree(probe_description *probe) {
+    probe->run[2].release = "release_tree";
+}
+
+static void releases_a_tree_as_a_struct(probe_description *probe) {
+    probe->read[2].release = "release_answer";
+}
+
+static void releases_a_struct_as_a_value(probe_description *probe) {
+    probe->release_answer[1].role = WEIVEL_STANDARD_DESCRIBED_INPUT;
+    probe->release_answer[1].element = WEIVEL_STANDARD_DESCRIBED_VALUE;
+    probe->release_answer[1].type = NULL;
+}
+
+static void releases_a_refusal_as_an_answer(probe_description *probe) {
+    probe->get[5].release = "release_answer";
+}
+
+static void releases_a_held_handle_as_a_tree(probe_description *probe) {
+    probe->answer[1].release = "release_tree";
+}
+
+static void releases_a_handle_of_another_type(probe_description *probe) {
+    probe->answer[1].type = "probe_other_handle";
+}
+
+static void releases_a_handle_input_as_a_struct(probe_description *probe) {
+    probe->release_walk[1].release = "release_answer";
+}
+
+static void releases_through_a_release_of_no_shape(probe_description *probe) {
+    probe->run[2].release = "release_tree";
+    probe->operations[PROBE_RELEASE_TREE].parameter_count = 0;
+}
+
 static void holds_a_context_outside_the_definition(probe_description *probe) {
     probe->answer[2].kind = WEIVEL_STANDARD_DESCRIBED_CONTEXT;
 }
@@ -850,6 +889,24 @@ static const refused_case REFUSED[] = {
      "types[2].members[1].release", "names an operation answering a status"},
     {"an answer released by a status operation", releases_an_answer_through_an_operation, INVALID,
      "operations[0].parameters[2].release", "names an operation answering a status"},
+    {"a struct answer released as another struct", releases_a_struct_as_another_struct, INVALID,
+     "operations[0].parameters[2].release", "names a release that frees another kind, element or type"},
+    {"a struct answer released as a tree", releases_a_struct_as_a_tree, INVALID,
+     "operations[0].parameters[2].release", "names a release that frees another kind, element or type"},
+    {"a tree answer released as a struct", releases_a_tree_as_a_struct, INVALID,
+     "operations[2].parameters[2].release", "names a release that frees another kind, element or type"},
+    {"a struct answer released as a value", releases_a_struct_as_a_value, INVALID,
+     "operations[0].parameters[2].release", "names a release that frees another kind, element or type"},
+    {"a refusal released as an answer", releases_a_refusal_as_an_answer, INVALID,
+     "operations[1].parameters[5].release", "names a release that frees another kind, element or type"},
+    {"a held handle released as a tree", releases_a_held_handle_as_a_tree, INVALID, "types[2].members[1].release",
+     "names a release that frees another kind, element or type"},
+    {"a handle released as one of another type", releases_a_handle_of_another_type, INVALID,
+     "types[2].members[1].release", "names a release that frees another kind, element or type"},
+    {"a handle input released as a struct", releases_a_handle_input_as_a_struct, INVALID,
+     "operations[5].parameters[1].release", "names a release that frees another kind, element or type"},
+    {"a release of no parameters", releases_through_a_release_of_no_shape, INVALID, "operations[4].parameters",
+     "where every operation takes the context first"},
     {"a context outside the definition", holds_a_context_outside_the_definition, INVALID,
      "types[2].members[2].kind", "CONTEXT outside the definition's struct"},
     {"two contexts in the definition", holds_two_contexts, INVALID, "types[3].members[2].kind",

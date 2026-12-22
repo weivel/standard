@@ -217,8 +217,8 @@ typedef struct weivel_standard_described_enum {
 /**
  * One parameter of an operation, in the order the C prototype takes them, the context first. `type` and `count` are
  * as a member's, `count` naming a SIZE parameter of the same operation. `release` names, for an ANSWER, a REFUSAL or
- * a HANDLE, the release that frees it; it is NULL for an answer nothing frees, as a scalar or a text the provider
- * keeps, and for an input that is no handle.
+ * a HANDLE, the release that frees it, whose one freed parameter has its `kind`, `element` and `type`; it is NULL for
+ * an answer nothing frees, as a scalar or a text the provider keeps, and for an input that is no handle.
  *
  * An input takes the context, a scalar, a text, texts, bytes, a POINTER, an ARRAY, a HANDLE or a DEFINITION; an
  * answer a scalar, a text, a POINTER of STRUCT, a VALUE, a HANDLE or a DEFINITION; a refusal a POINTER of STRUCT
@@ -350,7 +350,8 @@ typedef struct weivel_standard_description {
  *
  * It then checks the description against the convention every binding builds on: an `element`, `type`, `count` or
  * `release` its kind or role leaves unused is NONE or NULL, as the member and parameter docs above say; every release
- * named is an operation answering NOTHING; a scalar or a text answer names no release; the definition's struct lists
+ * named is an operation answering NOTHING, whose one freed parameter has the `kind`, `element` and `type` of the
+ * answer, refusal or handle naming it; a scalar or a text answer names no release; the definition's struct lists
  * as its first member its `size`, a U32 named `size` at offset 0; only the definition's struct holds a CONTEXT, at most
  * one, inside its first shape; no operation shares a name with a member of the definition's
  * struct, or a byte with one of its members or another operation; every operation takes the CONTEXT first and nowhere
