@@ -1,0 +1,675 @@
+#include "check.h"
+#include "test_threads.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "allocation.h"
+#include "lock.h"
+#include "weivel/wire_engine.h"
+#include "weivel/wire_staged.h"
+#include "wire_bytes.h"
+#include "wire_engine_internal.h"
+#include "wire/engine_pair.h"
+#include "wire/kinds.h"
+#include "wire/probe.h"
+#include "wire/releasing.h"
+#include "wire/samples.h"
+
+/**
+ * @file
+ * Every kind of answer a release can carry, answered across an engine pair and released, leaves no block of the
+ * standard's allocator once both engines are gone: a C caller's through its stand-in, a binding's through the staged
+ * form, and the serving side's of each kind of provider.
+ */
+
+enum { RELEASING_COUNT = 0, RELEASING_LEND = 1, RELEASING_WEIGH = 2 };
+
+#define HOST_TOKEN 77u
+#define LISTENER_TOKEN 78u
+#define SERVE_INPUTS 44u
+
+/* The providers in C, which own nothing of what they answer. */
+
+static weivel_status reflects(void *context, const probe_sample *sample, probe_reflection *reflection,
+                              weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)refusal;
+    reflection->sample = *sample;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status answers_a_tree(void *context, const weivel_standard_value *value,
+                                    weivel_standard_value_tree *tree, weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)refusal;
+    tree->root = *value;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status outlines(void *context, const probe_node *node, probe_outline *copy,
+                              weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)refusal;
+    copy->root = *node;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status finds(void *context, const char *key, const char *const *keys, size_t key_count,
+                           const uint8_t *bytes, size_t length, const char **found,
+                           weivel_standard_service_refusal *refusal) {
+    (void)context;
+    (void)bytes;
+    (void)length;
+    if (key_count == 0) {
+        if (refusal != NULL) {
+            refusal->detail = key;
+            refusal->fix = "hold a key";
+        }
+        return WEIVEL_STATUS_REFUSED;
+    }
+    *found = keys[0];
+    return WEIVEL_STATUS_OK;
+}
+
+static void releases_nothing(void *context, void *answer) {
+    (void)context;
+    (void)answer;
+}
+
+static probe a_probe(void) {
+    probe made;
+    memset(&made, 0, sizeof made);
+    made.size = (uint32_t)sizeof made;
+    made.reflect = reflects;
+    made.tree = answers_a_tree;
+    made.outline = outlines;
+    made.find = finds;
+    made.release_reflection = (void (*)(void *, probe_reflection *))releases_nothing;
+    made.release_tree = (void (*)(void *, weivel_standard_value_tree *))releases_nothing;
+    made.release_outline = (void (*)(void *, probe_outline *))releases_nothing;
+    made.release_cursor = (void (*)(void *, probe_cursor *))releases_nothing;
+    made.release_refusal = (void (*)(void *, weivel_standard_service_refusal *))releases_nothing;
+    return made;
+}
+
+static weivel_status hears(void *context, uint64_t value) {
+    (void)context;
+    (void)value;
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status wakes(void *context) {
+    (void)context;
+    return WEIVEL_STATUS_OK;
+}
+
+static const listener LENT = {(uint32_t)sizeof(listener), NULL, hears, wakes};
+
+static weivel_status counts(void *context, uint64_t amount, tally *answer) {
+    (void)context;
+    answer->count = (uint32_t)amount;
+    answer->label = "counted";
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status lends(void *context, uint64_t amount, lease *answer) {
+    (void)context;
+    (void)amount;
+    answer->lent = &LENT;
+    answer->label = "lent";
+    return WEIVEL_STATUS_OK;
+}
+
+static weivel_status weighs(void *context, uint64_t amount, weivel_standard_value_tree *tree, const char **name) {
+    (void)context;
+    (void)amount;
+    tree->root = *sample_tree();
+    *name = "weighed";
+    return WEIVEL_STATUS_OK;
+}
+
+static releasing a_releasing(void) {
+    releasing made;
+    memset(&made, 0, sizeof made);
+    made.size = (uint32_t)sizeof made;
+    made.count = counts;
+    made.lend = lends;
+    made.weigh = weighs;
+    made.release_tally = (void (*)(void *, tally *))releases_nothing;
+    made.release_lease = (void (*)(void *, lease *))releases_nothing;
+    made.release_tree = (void (*)(void *, weivel_standard_value_tree *))releases_nothing;
+    return made;
+}
+
+/* The provider a binding serves. */
+
+typedef struct staged_answer {
+    uint8_t bytes[64];
+    size_t length;
+} staged_answer;
+
+static void put_u32(staged_answer *staged, uint32_t value) {
+    wire_put_u32(staged->bytes + staged->length, value);
+    staged->length += 4;
+}
+
+static void put_text(staged_answer *staged, const char *text) {
+    put_u32(staged, (uint32_t)strlen(text));
+    memcpy(staged->bytes + staged->length, text, strlen(text));
+    staged->length += strlen(text);
+}
+
+static void answer_staged(pair_side *side, uint64_t call, uint32_t status, const uint8_t *bytes, size_t length) {
+    weivel_standard_wire_engine_area area;
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = bytes;
+    area.in_capacity = length;
+    CHECK(side->api->answer(side->engine, &area, call, status) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+/** Answers what the call was handed: a staged POINTER less its presence byte is the staged answer copying it. */
+static void answer_the_input(pair_side *side, const uint8_t *record) {
+    CHECK(record[SERVE_INPUTS] == 1);
+    answer_staged(side, wire_get_u64(record + 8), WEIVEL_STATUS_OK, record + SERVE_INPUTS + 1,
+                  wire_get_u32(record + 4) - (SERVE_INPUTS + 1));
+}
+
+static void refuse_staged(pair_side *side, uint64_t call) {
+    staged_answer staged = {{0}, 0};
+    put_text(&staged, "nothing found");
+    put_text(&staged, "hold a key");
+    answer_staged(side, call, WEIVEL_STATUS_REFUSED, staged.bytes, staged.length);
+}
+
+static uint64_t adopt_a_listener(pair_side *side) {
+    weivel_standard_wire_engine_adoption adoption;
+    uint64_t reference = 0;
+    uint64_t generation = 0;
+    memset(&adoption, 0, sizeof adoption);
+    adoption.size = (uint32_t)sizeof adoption;
+    adoption.kind = WEIVEL_STANDARD_WIRE_ENGINE_ADOPT_DEFINITION;
+    adoption.token = LISTENER_TOKEN;
+    adoption.description = releasing_description()->definitions[0];
+    CHECK(side->api->adopt(side->engine, &adoption, &reference, &generation) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    return reference;
+}
+
+static void lend_staged(pair_side *side, uint64_t call) {
+    staged_answer staged = {{0}, 0};
+    wire_put_u64(staged.bytes, adopt_a_listener(side));
+    staged.length = 8;
+    put_u32(&staged, 2);
+    staged.bytes[staged.length++] = 3;
+    put_text(&staged, "lent");
+    answer_staged(side, call, WEIVEL_STATUS_OK, staged.bytes, staged.length);
+}
+
+static void serve_the_probe(pair_side *side, const uint8_t *record) {
+    if (wire_get_u32(record) != WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        return;
+    }
+    if (wire_get_u32(record + 28) == PROBE_FIND) {
+        refuse_staged(side, wire_get_u64(record + 8));
+    } else {
+        answer_the_input(side, record);
+    }
+}
+
+static void serve_the_lease(pair_side *side, const uint8_t *record) {
+    if (wire_get_u32(record) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        CHECK(wire_get_u32(record + 28) == RELEASING_LEND);
+        lend_staged(side, wire_get_u64(record + 8));
+    }
+}
+
+/** Answers `tree` in the engine's memory, handed the call's native arguments. */
+static void serve_a_tree_natively(pair_side *side, const uint8_t *record) {
+    void **arguments;
+    const weivel_standard_value *value;
+    weivel_standard_value_tree *tree;
+    if (wire_get_u32(record) != WEIVEL_STANDARD_WIRE_ENGINE_RECORD_SERVE) {
+        return;
+    }
+    arguments = (void **)(uintptr_t)wire_get_u64(record + 36);
+    memcpy(&value, arguments[0], sizeof value);
+    memcpy(&tree, arguments[1], sizeof tree);
+    tree->root = *value;
+    CHECK(side->api->answer(side->engine, NULL, wire_get_u64(record + 8), WEIVEL_STATUS_OK) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+/* A pair serving one provider, and what it leaves. */
+
+/** What the importer's binding was last answered, written by its drain under the side's lock. */
+typedef struct answered {
+    uint32_t status;
+    uint64_t first_reference;
+} answered;
+
+static void keep_answered(pair_side *side, const uint8_t *record) {
+    answered *last = side->user;
+    if (wire_get_u32(record) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED) {
+        weivel_standard_lock_acquire(side->lock);
+        last->status = wire_get_u32(record + 16);
+        last->first_reference = wire_get_u32(record + 4) >= 28 ? wire_get_u64(record + 20) : 0;
+        weivel_standard_lock_release(side->lock);
+    }
+}
+
+typedef struct served {
+    const weivel_standard_description *description;
+    const void *definition;
+    uint32_t serving;
+    void (*serve)(pair_side *side, const uint8_t *record);
+    /** The importer's bound; 0 for C's default. */
+    uint64_t kept_answer_bytes;
+} served;
+
+static void provide(pair_side *exporter, const char *const *capability, const served *provided) {
+    weivel_standard_host_export planned;
+    weivel_standard_wire_engine_provider provider;
+    uint64_t id = 0;
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capability;
+    planned.capability_count = 1;
+    CHECK(exporter->api->export_capabilities(exporter->engine, &planned, &exporter->export_id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    memset(&provider, 0, sizeof provider);
+    provider.size = (uint32_t)sizeof provider;
+    provider.import_name = "fixture";
+    provider.identity = "fixture.identity";
+    provider.serving = provided->serving;
+    provider.token = HOST_TOKEN;
+    provider.capabilities = capability;
+    provider.definitions = &provided->definition;
+    provider.capability_count = 1;
+    CHECK(exporter->api->provide(exporter->engine, exporter->export_id, &provider, &id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static int stand(pair *made, const served *provided, answered *last) {
+    static const char *const capability = "fixture";
+    weivel_standard_wire_engine_bounds bounds;
+    memset(&bounds, 0, sizeof bounds);
+    bounds.size = (uint32_t)sizeof bounds;
+    bounds.kept_answer_bytes = provided->kept_answer_bytes;
+    if (!pair_make_bounded(made, NULL, &bounds)) {
+        return 0;
+    }
+    made->importer.forgets = 1;
+    made->importer.user = last;
+    made->importer.on_record = keep_answered;
+    made->exporter.on_record = provided->serve;
+    CHECK(made->exporter.api->contract(made->exporter.engine, capability, provided->description, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(made->importer.api->contract(made->importer.engine, capability, provided->description, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    provide(&made->exporter, &capability, provided);
+    return pair_open(made, PAIR_SECRET, PAIR_SECRET) &&
+           pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 1);
+}
+
+/** Stands the provider, runs `use` on the caller's side and frees both engines, which must leave no block behind. */
+static void leaves_no_block(const char *what, const served *provided, void (*use)(pair *made, const void *mirror)) {
+    int64_t before = weivel_standard_memory_live_blocks();
+    int64_t left;
+    pair made;
+    answered last = {0, 0};
+    const void *mirror = NULL;
+    CHECK(stand(&made, provided, &last));
+    made.importer.api->stand_in(made.importer.engine, made.importer.mirrors[0], &mirror);
+    CHECK(mirror != NULL);
+    if (mirror != NULL) {
+        use(&made, mirror);
+    }
+    pair_free(&made);
+    left = weivel_standard_memory_live_blocks() - before;
+    if (left != 0) {
+        fprintf(stderr, "%s: %lld blocks left\n", what, (long long)left);
+    }
+    CHECK(left == 0);
+}
+
+/* A C caller. */
+
+static weivel_standard_value_tree call_tree(const probe *mirror, const weivel_standard_value *value) {
+    weivel_standard_value_tree tree;
+    memset(&tree, 0, sizeof tree);
+    tree.size = (uint32_t)sizeof tree;
+    CHECK(mirror->tree(mirror->context, value, &tree, NULL) == WEIVEL_STATUS_OK);
+    CHECK(values_equal(value, &tree.root));
+    return tree;
+}
+
+static probe_reflection call_reflect(const probe *mirror, const probe_sample *sample) {
+    probe_reflection reflection;
+    memset(&reflection, 0, sizeof reflection);
+    reflection.size = (uint32_t)sizeof reflection;
+    CHECK(mirror->reflect(mirror->context, sample, &reflection, NULL) == WEIVEL_STATUS_OK);
+    CHECK(samples_equal(sample, &reflection.sample));
+    return reflection;
+}
+
+static weivel_standard_service_refusal call_refused(const probe *mirror) {
+    weivel_standard_service_refusal refusal;
+    const char *found = NULL;
+    memset(&refusal, 0, sizeof refusal);
+    refusal.size = (uint32_t)sizeof refusal;
+    CHECK(mirror->find(mirror->context, "nothing found", NULL, 0, NULL, 0, &found, &refusal) ==
+          WEIVEL_STATUS_REFUSED);
+    CHECK(refusal.detail != NULL && strcmp(refusal.detail, "nothing found") == 0);
+    return refusal;
+}
+
+static tally call_count(const releasing *mirror, uint64_t amount) {
+    tally answer;
+    memset(&answer, 0, sizeof answer);
+    CHECK(mirror->count(mirror->context, amount, &answer) == WEIVEL_STATUS_OK);
+    CHECK(answer.count == amount && answer.label != NULL && strcmp(answer.label, "counted") == 0);
+    return answer;
+}
+
+static lease call_lend(const releasing *mirror) {
+    lease answer;
+    memset(&answer, 0, sizeof answer);
+    answer.size = (uint32_t)sizeof answer;
+    CHECK(mirror->lend(mirror->context, 1, &answer) == WEIVEL_STATUS_OK);
+    CHECK(answer.lent != NULL && answer.label != NULL && strcmp(answer.label, "lent") == 0);
+    return answer;
+}
+
+static void releases_trees(pair *made, const void *definition) {
+    static const weivel_standard_value nothing = {WEIVEL_STANDARD_VALUE_NULL, 0, 0, NULL, 0, NULL, NULL, 0};
+    static const weivel_standard_value text = {WEIVEL_STANDARD_VALUE_TEXT, 0, 0, "text", 4, NULL, NULL, 0};
+    const weivel_standard_value *values[3] = {sample_tree(), &text, &nothing};
+    const probe *mirror = definition;
+    size_t at;
+    (void)made;
+    for (at = 0; at < 3; at++) {
+        weivel_standard_value_tree tree = call_tree(mirror, values[at]);
+        mirror->release_tree(mirror->context, &tree);
+        CHECK(tree.storage == NULL);
+    }
+}
+
+static void releases_structs(pair *made, const void *definition) {
+    const probe *mirror = definition;
+    probe_sample samples[2] = {full_sample(), empty_sample()};
+    probe_node *chain = outline_chain(3);
+    probe_outline copy;
+    size_t at;
+    (void)made;
+    for (at = 0; at < 2; at++) {
+        probe_reflection reflection = call_reflect(mirror, &samples[at]);
+        mirror->release_reflection(mirror->context, &reflection);
+    }
+    memset(&copy, 0, sizeof copy);
+    copy.size = (uint32_t)sizeof copy;
+    CHECK(mirror->outline(mirror->context, chain, &copy, NULL) == WEIVEL_STATUS_OK);
+    CHECK(outlines_equal(chain, &copy.root));
+    mirror->release_outline(mirror->context, &copy);
+    outline_free(chain);
+}
+
+static void releases_refusals_and_keeps_texts(pair *made, const void *definition) {
+    const probe *mirror = definition;
+    const char *keys[1] = {"kept"};
+    const char *found = NULL;
+    weivel_standard_service_refusal refusal = call_refused(mirror);
+    (void)made;
+    mirror->release_refusal(mirror->context, &refusal);
+    CHECK(mirror->find(mirror->context, "nothing found", NULL, 0, NULL, 0, &found, NULL) == WEIVEL_STATUS_REFUSED);
+    CHECK(mirror->find(mirror->context, "key", keys, 1, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
+    CHECK(found != NULL && strcmp(found, "kept") == 0);
+}
+
+static void releases_twice(pair *made, const void *definition) {
+    const probe *mirror = definition;
+    probe_sample sample = full_sample();
+    weivel_standard_value_tree tree = call_tree(mirror, sample_tree());
+    probe_reflection reflection = call_reflect(mirror, &sample);
+    weivel_standard_service_refusal refusal = call_refused(mirror);
+    size_t times;
+    (void)made;
+    for (times = 0; times < 2; times++) {
+        mirror->release_tree(mirror->context, &tree);
+        mirror->release_reflection(mirror->context, &reflection);
+        mirror->release_refusal(mirror->context, &refusal);
+    }
+}
+
+static void releases_after_the_end(pair *made, const void *definition) {
+    const probe *mirror = definition;
+    probe_sample sample = full_sample();
+    weivel_standard_value_tree tree = call_tree(mirror, sample_tree());
+    probe_reflection reflection = call_reflect(mirror, &sample);
+    weivel_standard_service_refusal refusal = call_refused(mirror);
+    pair_end(made);
+    mirror->release_tree(mirror->context, &tree);
+    mirror->release_reflection(mirror->context, &reflection);
+    mirror->release_refusal(mirror->context, &refusal);
+}
+
+/** A count below the storage's offset and one above it: neither is the struct's size. */
+static void releases_structs_without_a_size(pair *made, const void *definition) {
+    static const uint64_t amounts[3] = {0, 1, 4096};
+    const releasing *mirror = definition;
+    size_t at;
+    (void)made;
+    for (at = 0; at < 3; at++) {
+        tally answer = call_count(mirror, amounts[at]);
+        mirror->release_tally(mirror->context, &answer);
+        CHECK(answer.storage == NULL);
+        mirror->release_tally(mirror->context, &answer);
+    }
+}
+
+static void releases_structs_holding_a_definition(pair *made, const void *definition) {
+    const releasing *mirror = definition;
+    lease first = call_lend(mirror);
+    lease second = call_lend(mirror);
+    mirror->release_lease(mirror->context, &first);
+    mirror->release_lease(mirror->context, &first);
+    pair_end(made);
+    mirror->release_lease(mirror->context, &second);
+}
+
+/** An answer never released is its consumer's one block; whatever else the engine kept of it goes with the engine. */
+static void never_releases(pair *made, const void *definition) {
+    const releasing *mirror = definition;
+    lease lent = call_lend(mirror);
+    tally counted = call_count(mirror, 1);
+    pair_end(made);
+    CHECK(lent.storage != NULL && counted.storage != NULL);
+    weivel_standard_wire_storage_release(lent.storage);
+    weivel_standard_wire_storage_release(counted.storage);
+}
+
+/** A caller answered REFUSED releases nothing, so the engine frees the tree it had already handed over. */
+static void is_refused_past_what_a_stand_in_keeps(pair *made, const void *definition) {
+    const releasing *mirror = definition;
+    weivel_standard_value_tree tree;
+    const char *name = NULL;
+    (void)made;
+    memset(&tree, 0, sizeof tree);
+    tree.size = (uint32_t)sizeof tree;
+    CHECK(mirror->weigh(mirror->context, 1, &tree, &name) == WEIVEL_STATUS_REFUSED);
+    CHECK(tree.storage == NULL);
+}
+
+static void check_a_c_callers_answers_leave_no_block(void) {
+    probe provider = a_probe();
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, NULL, 0};
+    provided.description = wire_probe_description();
+    provided.definition = &provider;
+    leaves_no_block("trees released", &provided, releases_trees);
+    leaves_no_block("structs released", &provided, releases_structs);
+    leaves_no_block("refusals released", &provided, releases_refusals_and_keeps_texts);
+    leaves_no_block("answers released twice", &provided, releases_twice);
+    leaves_no_block("answers released after the end", &provided, releases_after_the_end);
+}
+
+static void check_a_c_callers_stored_structs_leave_no_block(void) {
+    releasing provider = a_releasing();
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, NULL, 0};
+    provided.description = releasing_description();
+    provided.definition = &provider;
+    leaves_no_block("structs without a size released", &provided, releases_structs_without_a_size);
+    leaves_no_block("structs holding a definition released", &provided, releases_structs_holding_a_definition);
+    leaves_no_block("answers never released", &provided, never_releases);
+    provided.kept_answer_bytes = 1;
+    leaves_no_block("a call refused past the kept bytes", &provided, is_refused_past_what_a_stand_in_keeps);
+}
+
+/* A binding's calls. */
+
+typedef weivel_standard_wire_engine_outcome (*staged_caller)(pair_side *side, weivel_standard_wire_engine_area *area,
+                                                             uint32_t operation, uint64_t *call);
+
+static weivel_standard_wire_engine_outcome calls_the_mirror(pair_side *side, weivel_standard_wire_engine_area *area,
+                                                            uint32_t operation, uint64_t *call) {
+    return side->api->call(side->engine, area, side->mirrors[0], operation, 0, call);
+}
+
+/** Invokes the stand-in as the C definition it is, so the engine releases through it what it answered. */
+static weivel_standard_wire_engine_outcome invokes_the_stand_in(pair_side *side, weivel_standard_wire_engine_area *area,
+                                                                uint32_t operation, uint64_t *call) {
+    const void *definition = NULL;
+    side->api->stand_in(side->engine, side->mirrors[0], &definition);
+    return side->api->invoke(side->engine, area, definition, wire_probe_description(), operation, call);
+}
+
+static weivel_standard_wire_buffer stage_inputs(pair_side *side, const weivel_standard_description *description,
+                                                uint32_t operation, void *const *arguments) {
+    weivel_standard_wire_contract *contract = contract_of(description);
+    weivel_standard_wire_buffer staged;
+    engine_staging staging;
+    memset(&staged, 0, sizeof staged);
+    staged.size = (uint32_t)sizeof staged;
+    engine_staging_begin(&staging, ENGINE_OF(side->engine), NULL);
+    CHECK(wire_staged_encode(contract, operation, WEIVEL_STANDARD_WIRE_INPUTS, arguments, &staging.handles,
+                             &staging.staged, NULL, &staged, NULL) == WEIVEL_STATUS_OK);
+    engine_staging_end(&staging);
+    weivel_standard_wire_contract_release(contract);
+    return staged;
+}
+
+/** Calls with staged inputs and waits for the ANSWERED record. */
+static answered call_staged(pair_side *side, const weivel_standard_description *description, staged_caller caller,
+                            uint32_t operation, void *const *arguments) {
+    weivel_standard_wire_buffer staged = stage_inputs(side, description, operation, arguments);
+    weivel_standard_wire_engine_area area;
+    answered last;
+    uint32_t before = pair_records(side, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED);
+    uint64_t call = 0;
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = staged.bytes;
+    area.in_capacity = staged.length;
+    CHECK(caller(side, &area, operation, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(pair_await_records(side, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED, before + 1));
+    weivel_standard_lock_acquire(side->lock);
+    last = *(answered *)side->user;
+    weivel_standard_lock_release(side->lock);
+    weivel_standard_wire_buffer_release(&staged);
+    return last;
+}
+
+static void answers_the_probe_staged(pair_side *side, staged_caller caller) {
+    const weivel_standard_description *description = wire_probe_description();
+    const weivel_standard_value *value = sample_tree();
+    probe_sample sample = full_sample();
+    const probe_sample *sample_pointer = &sample;
+    const char *key = "nothing found";
+    const char *const *keys = NULL;
+    const uint8_t *bytes = NULL;
+    size_t none = 0;
+    void *tree_arguments[3] = {NULL, NULL, NULL};
+    void *reflect_arguments[3] = {NULL, NULL, NULL};
+    void *find_arguments[7] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+    tree_arguments[0] = &value;
+    reflect_arguments[0] = &sample_pointer;
+    find_arguments[0] = &key;
+    find_arguments[1] = &keys;
+    find_arguments[2] = &none;
+    find_arguments[3] = &bytes;
+    find_arguments[4] = &none;
+    CHECK(call_staged(side, description, caller, PROBE_TREE, tree_arguments).status == WEIVEL_STATUS_OK);
+    CHECK(call_staged(side, description, caller, PROBE_REFLECT, reflect_arguments).status == WEIVEL_STATUS_OK);
+    CHECK(call_staged(side, description, caller, PROBE_FIND, find_arguments).status == WEIVEL_STATUS_REFUSED);
+}
+
+static void calls_the_probe_staged(pair *made, const void *definition) {
+    (void)definition;
+    answers_the_probe_staged(&made->importer, calls_the_mirror);
+}
+
+static void invokes_the_probe_staged(pair *made, const void *definition) {
+    (void)definition;
+    answers_the_probe_staged(&made->importer, invokes_the_stand_in);
+}
+
+static answered call_releasing_staged(pair_side *side, uint32_t operation) {
+    uint64_t amount = 1;
+    void *arguments[3] = {NULL, NULL, NULL};
+    arguments[0] = &amount;
+    return call_staged(side, releasing_description(), calls_the_mirror, operation, arguments);
+}
+
+static void calls_the_releasing_staged(pair *made, const void *definition) {
+    pair_side *side = &made->importer;
+    answered lent;
+    (void)definition;
+    CHECK(call_releasing_staged(side, RELEASING_COUNT).status == WEIVEL_STATUS_OK);
+    CHECK(call_releasing_staged(side, RELEASING_WEIGH).status == WEIVEL_STATUS_OK);
+    lent = call_releasing_staged(side, RELEASING_LEND);
+    CHECK(lent.status == WEIVEL_STATUS_OK && lent.first_reference != 0);
+    CHECK(side->api->release(side->engine, lent.first_reference, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(side->api->release(side->engine, lent.first_reference, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(call_releasing_staged(side, RELEASING_LEND).status == WEIVEL_STATUS_OK);
+}
+
+static void check_a_bindings_answers_leave_no_block(void) {
+    probe provider = a_probe();
+    releasing stored = a_releasing();
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE, NULL, 0};
+    provided.description = wire_probe_description();
+    provided.definition = &provider;
+    leaves_no_block("staged answers", &provided, calls_the_probe_staged);
+    leaves_no_block("staged answers of a stand-in invoked", &provided, invokes_the_probe_staged);
+    provided.description = releasing_description();
+    provided.definition = &stored;
+    leaves_no_block("staged stored structs", &provided, calls_the_releasing_staged);
+}
+
+/* A binding's providers. */
+
+static void releases_a_tree(pair *made, const void *definition) {
+    const probe *mirror = definition;
+    weivel_standard_value_tree tree = call_tree(mirror, sample_tree());
+    (void)made;
+    mirror->release_tree(mirror->context, &tree);
+}
+
+static void check_a_binding_served_answers_leave_no_block(void) {
+    served provided = {NULL, NULL, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, serve_the_probe, 0};
+    provided.description = wire_probe_description();
+    leaves_no_block("answers served staged", &provided, releases_twice);
+    provided.description = releasing_description();
+    provided.serve = serve_the_lease;
+    leaves_no_block("structs holding a definition served staged", &provided, releases_structs_holding_a_definition);
+    provided.description = wire_probe_description();
+    provided.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST_NATIVE;
+    provided.serve = serve_a_tree_natively;
+    leaves_no_block("trees served natively", &provided, releases_a_tree);
+}
+
+int main(void) {
+    check_a_c_callers_answers_leave_no_block();
+    check_a_c_callers_stored_structs_leave_no_block();
+    check_a_bindings_answers_leave_no_block();
+    check_a_binding_served_answers_leave_no_block();
+    return check_summary("wire_release_test");
+}
