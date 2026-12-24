@@ -443,7 +443,7 @@ static void passes_the_well_known_services_on(void) {
     options.well_known_services = &well_known;
     scenario(directory, "options");
     write_file(directory, "bare.json",
-               "{\"importName\": \"bare\", \"contracts\": {\"weivel.c\": 2}, \"language\": \"c\", \"services\":"
+               "{\"importName\": \"bare\", \"contracts\": {\"calendar\": 1, \"weivel.c\": 2}, \"language\": \"c\", \"services\":"
                " {\"provides\": "
                "[\"calendar\"]}}");
     CHECK(weivel_standard_discover(directory, &options, &discovery) == WEIVEL_STATUS_OK);

@@ -10,7 +10,7 @@ static const char *const MANY_FAULTS =
     " \"permissions\": [\"net\", \"net\"], \"dependencies\": [{\"importName\": \"r\"}, {\"id\": 5}]}";
 
 static const char *const VALID =
-    "{\"importName\": \"a\", \"contracts\": {\"weivel.c\": 2}, \"language\": \"c\", \"entry\": \"lib/a.so\","
+    "{\"importName\": \"a\", \"contracts\": {\"screens\": 1, \"a:x\": 1, \"accounts\": 1, \"clock\": 1, \"weivel.c\": 2}, \"language\": \"c\", \"entry\": \"lib/a.so\","
     " \"capabilities\": "
     "{\"provides\": [\"screens\"]},"
     " \"services\": {\"provides\": [\"a:x\", \"accounts\"], \"consumes\": [{\"id\": \"clock\"}]}}";

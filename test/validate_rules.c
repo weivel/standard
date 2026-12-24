@@ -112,6 +112,7 @@ const schema_rule SCHEMA_RULES[] = {
     {"V1 services.provides", NULL},
     {"V1 services.consumes", NULL},
     {"V2", NULL},
+    {"V3", NULL},
     {"unknown fields", NULL},
     {"malformed json", NULL},
     {"every wrong field once", NULL},
@@ -119,7 +120,12 @@ const schema_rule SCHEMA_RULES[] = {
 
 const size_t SCHEMA_RULE_COUNT = sizeof SCHEMA_RULES / sizeof SCHEMA_RULES[0];
 
-#define BASE "'importName': 'a', 'contracts': {'weivel.c': 2}, 'language': 'c'"
+/** Every id a case below provides or consumes, so that V3 finds nothing where another rule is judged. */
+#define NAMED_CONTRACTS \
+    "'screens': 1, 'echo.provider': 1, 'store-2.cache': 1, 'menus': 1, 'provider': 1, " \
+    "'a.b-c': 1, 'a:x': 1, 'clock': 1, 'b:x': 1, 'x': 1, 'a:y': 1, 'routing': 1, 'b:routing': 1, " \
+    "'a:': 1, ':x': 1, 'a:x:y': 1, 'accounts': 1, 'a:routing': 1"
+#define BASE "'importName': 'a', 'contracts': {'weivel.c': 2, " NAMED_CONTRACTS "}, 'language': 'c'"
 #define WITH_CAPABILITY BASE ", 'entry': 'lib/a.so', 'capabilities': {'provides': ['screens']}"
 
 const rule_case RULE_CASES[] = {
@@ -150,15 +156,15 @@ const rule_case RULE_CASES[] = {
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"/properties/contracts/type", "{'importName': 'a', 'contracts': ['weivel.c'], 'language': 'c'}", NULL,
      "['contracts']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
-    {REVISION "/type", "{'importName': 'a', 'contracts': {'log': 'one'}, 'language': 'c'}", NULL, "['contracts.log']",
+    {REVISION "/type", "{'importName': 'a', 'contracts': {'weivel.c': 1, 'log': 'one'}, 'language': 'c'}", NULL, "['contracts.log']",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
-    {REVISION "/type", "{'importName': 'a', 'contracts': {'log': 1.5}, 'language': 'c'}", NULL, "['contracts.log']",
+    {REVISION "/type", "{'importName': 'a', 'contracts': {'weivel.c': 1, 'log': 1.5}, 'language': 'c'}", NULL, "['contracts.log']",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
-    {REVISION "/type", "{'importName': 'a', 'contracts': {'log': 2.0}, 'language': 'c'}", NULL, "[]",
+    {REVISION "/type", "{'importName': 'a', 'contracts': {'weivel.c': 1, 'log': 2.0}, 'language': 'c'}", NULL, "[]",
      WEIVEL_STANDARD_REFUSAL_NONE},
-    {REVISION "/minimum", "{'importName': 'a', 'contracts': {'log': 0, 'clock': 3}, 'language': 'c'}", NULL,
+    {REVISION "/minimum", "{'importName': 'a', 'contracts': {'weivel.c': 1, 'log': 0, 'clock': 3}, 'language': 'c'}", NULL,
      "['contracts.log']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
-    {REVISION "/minimum", "{'importName': 'a', 'contracts': {'log': 1}, 'language': 'c'}", NULL, "[]",
+    {REVISION "/minimum", "{'importName': 'a', 'contracts': {'weivel.c': 1, 'log': 1}, 'language': 'c'}", NULL, "[]",
      WEIVEL_STANDARD_REFUSAL_NONE},
 
     {"/properties/language/type", "{'importName': 'a', 'contracts': {'weivel.c': 2}, 'language':"
@@ -176,10 +182,10 @@ const rule_case RULE_CASES[] = {
     {"/properties/language/pattern", "{'importName': 'a', 'contracts': {'weivel.c': 2}, 'language':"
      " 'c\\n'}", NULL, "['language']",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
-    {"/properties/language/pattern", "{'importName': 'a', 'contracts': {'weivel.c': 2}, 'language':"
+    {"/properties/language/pattern", "{'importName': 'a', 'contracts': {'weivel.typescript': 1, 'weivel.c': 2}, 'language':"
      " 'typescript'}", NULL, "[]",
      WEIVEL_STANDARD_REFUSAL_NONE},
-    {"/properties/language/pattern", "{'importName': 'a', 'contracts': {'weivel.c': 2}, 'language':"
+    {"/properties/language/pattern", "{'importName': 'a', 'contracts': {'weivel.objective-c': 1, 'weivel.c': 2}, 'language':"
      " 'objective-c'}", NULL, "[]",
      WEIVEL_STANDARD_REFUSAL_NONE},
 
@@ -444,12 +450,27 @@ const rule_case RULE_CASES[] = {
      "['services.provides[0]', 'services.provides[1]']", WEIVEL_STANDARD_REFUSAL_NOT_WELL_KNOWN},
     {"V2", "{" BASE ", 'services': {'provides': ['routing\\u0000']}}", NULL, "[]", WEIVEL_STANDARD_REFUSAL_NONE},
     {"V2", "{" BASE ", 'services': {'consumes': ['routing']}}", "[]", "[]", WEIVEL_STANDARD_REFUSAL_NONE},
-    {"V2", "{'importName': 5, 'contracts': {'weivel.c': 2}, 'language': 'c', 'services': {'provides':"
+    {"V2", "{'importName': 5, 'contracts': {'5:x': 1, 'weivel.c': 2}, 'language': 'c', 'services': {'provides':"
      " ['5:x']}}", "[]",
      "['importName', 'services.provides[0]']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"V2", "{" BASE ", 'services': {'provides': ['x', 'x']}}", "[]", "['services.provides[0]',"
      " 'services.provides[1]']",
      WEIVEL_STANDARD_REFUSAL_NOT_WELL_KNOWN},
+
+    {"V3", "{'importName': 'a', 'contracts': {'weivel.other': 1}, 'language': 'c'}", NULL,
+     "['contracts[\\'weivel.c\\']']", WEIVEL_STANDARD_REFUSAL_MISSING_FIELD},
+    {"V3", "{'importName': 'a', 'contracts': {'weivel.c': 1}, 'language': 'c',"
+     " 'services': {'consumes': ['clock', {'id': 'clock'}, {'id': 7}, '']}}", NULL,
+     "['services.consumes[1]', 'services.consumes[2].id', 'contracts.clock']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
+    {"V3", "{'importName': 'a', 'contracts': {'weivel.c': 1, 'a:x': 1}, 'language': 'c', 'entry': 'a',"
+     " 'services': {'provides': ['a:x', 'a:y']},"
+     " 'capabilities': {'provides': ['screens'], 'consumes': ['page.style', 'Bad']}}", NULL,
+     "['capabilities.consumes[1]', 'contracts.screens',"
+     " 'contracts[\\'page.style\\']', 'contracts[\\'a:y\\']']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
+    {"V3", "{'importName': 'a', 'contracts': [], 'language': 'c', 'services': {'consumes': ['clock']}}", NULL,
+     "['contracts']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
+    {"V3", "{'importName': 'a', 'contracts': {}, 'language': 'C'}", NULL,
+     "['language']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
 
     {"unknown fields",
      "{" WITH_CAPABILITY ", 'kind': 5, 'services': {'later': 1, 'provides': [{'id': 'a:x', 'colour': 'red'}], "

@@ -15,7 +15,7 @@ standard's discovery (see [layout.md](layout.md)) reads it for the host. What a 
 because it is supplied by whatever loaded the plugin, never written in the manifest, so a host that supplies one copies
 the view and sets `identity` on its copy. The manifest's `language` has no place in the core's manifest, since the core
 never loads a plugin itself, so it is kept beside the view and `weivel_standard_manifest_language` answers it, alive as
-long as the view. `weivel_standard_validate` judges a document against the schema and the two rules
+long as the view. `weivel_standard_validate` judges a document against the schema and the three rules
 [validation.md](validation.md) states, and answers with the wrong fields as that doc says.
 `weivel_standard_load_manifest` does both, validating first, so a host taking the standard's defaults cannot hand the
 core a manifest that skipped validation. The two steps stay separate functions because a host that validates elsewhere

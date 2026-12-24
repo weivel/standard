@@ -1,6 +1,6 @@
 # The rules the validator applies beside the schema
 
-`schema/plugin.schema.json` carries every rule draft-07 can express. The two rules here cannot be
+`schema/plugin.schema.json` carries every rule draft-07 can express. The three rules here cannot be
 expressed there, so `weivel_standard_validate` applies them alongside the schema's rules, in the same
 walk: a manifest is not first checked by the schema and only then by these. Every wrong field is
 listed, whichever rule found it, each once, in the order the validator reached it; the first of them is
@@ -36,3 +36,16 @@ which names the providing repository's identity.
   list, and refuses every bare id.
 - **Refusal:** `NOT_WELL_KNOWN` at the path of the offending entry, for example `services.provides[0]`,
   with a fix that names the namespaced form, `<importName>:<name>`, and the host's well-known ids.
+
+## V3. The contracts name everything the plugin was built with
+
+`contracts` names every id in `capabilities.provides`, `capabilities.consumes`, `services.provides` and
+`services.consumes`, and `weivel.<language>` for the manifest's `language`, how that language loads the plugin.
+
+- **Why:** the core compares only what a manifest names. A consumed service left out would be compared with nothing, so
+  the plugin would run against any revision of it, unwarned.
+- **Why it is not in the schema:** draft-07 cannot require a key that another member's value names.
+- **When it is skipped:** for a `contracts` that is missing or no object, and for an entry that is no id, each of which
+  is refused where it stands.
+- **Refusal:** `MISSING_FIELD` at the path the entry would have, for example `contracts["weivel.log"]`, once per id, with a
+  fix that names it.
