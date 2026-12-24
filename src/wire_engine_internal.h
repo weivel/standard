@@ -493,8 +493,10 @@ struct engine_connection {
     /** Per index: 1 once the export withdrew it. A slot of `mirrors` is NULL once nothing stands for its index. */
     uint8_t *mirror_withdrawn;
     size_t mirror_count;
-    /** 1 once the export side began listing, after which a provider added is sent as a LIST_UPDATE. */
+    /** 1 once the export side queued its list, after which a provider added is sent as a LIST_UPDATE. */
     uint32_t list_sent;
+    /** 1 when a provider was added since the list was last gathered, so it is gathered again before it is sent. */
+    uint32_t list_stale;
     /** The distinct received descriptions its stand-ins use. */
     engine_description_use *descriptions;
     size_t description_count;
@@ -615,6 +617,8 @@ typedef struct engine_loop_wait {
 #define ENGINE_PAUSE_CALL_TARGETED 2
 /** A served call's answer that holds an answer sent, what it answered not yet released. */
 #define ENGINE_PAUSE_ANSWER_SENT 3
+/** A connection's first list is gathered and not yet sent. */
+#define ENGINE_PAUSE_LIST_GATHERED 4
 
 /**
  * NULL unless a test sets it: called at each pause point, so a test can act inside a window no frame or record

@@ -305,11 +305,7 @@ static size_t snapshot_providers(engine *engine, engine_export *export, engine_p
     size_t count = 0;
     weivel_standard_lock_acquire(engine->registry);
     for (provider = engine->providers; provider != NULL && count < capacity; provider = provider->next) {
-        int withdrawn;
-        weivel_standard_lock_acquire(engine->counts);
-        withdrawn = provider->withdrawn != 0;
-        weivel_standard_lock_release(engine->counts);
-        if (provider->export == export && !withdrawn) {
+        if (provider->export == export) {
             providers[count++] = provider;
         }
     }
@@ -317,24 +313,25 @@ static size_t snapshot_providers(engine *engine, engine_export *export, engine_p
     return count;
 }
 
-#define LIST_MOST_PROVIDERS 1024u
-
-void engine_send_list(engine_connection *connection) {
-    engine *engine = connection->engine;
-    engine_provider **providers = weivel_standard_memory_allocate(LIST_MOST_PROVIDERS * sizeof *providers);
-    weivel_standard_wire_buffer frame;
-    size_t count;
+/** Keeps the providers not withdrawn, all judged at one moment so a provider is kept whole; answers how many. */
+static size_t keep_live(engine *engine, engine_provider **providers, size_t count) {
+    size_t kept = 0;
     size_t at;
-    int writes;
-    if (providers == NULL) {
-        return;
+    weivel_standard_lock_acquire(engine->counts);
+    for (at = 0; at < count; at++) {
+        if (providers[at]->withdrawn == 0) {
+            providers[kept++] = providers[at];
+        }
     }
-    weivel_standard_lock_acquire(connection->lock);
-    connection->list_sent = 1;
-    weivel_standard_lock_release(connection->lock);
-    count = snapshot_providers(engine, connection->export, providers, LIST_MOST_PROVIDERS);
+    weivel_standard_lock_release(engine->counts);
+    return kept;
+}
+
+/** Queues the list of `providers`; the caller holds the connection's lock. Answers whether the caller writes it. */
+static int queue_list(engine_connection *connection, engine_provider **providers, size_t count) {
+    weivel_standard_wire_buffer frame;
+    size_t at;
     engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST, 0, 0, WEIVEL_STATUS_OK);
-    weivel_standard_lock_acquire(connection->lock);
     for (at = 0; at < count; at++) {
         list_provider(connection, providers[at]);
     }
@@ -343,8 +340,41 @@ void engine_send_list(engine_connection *connection) {
     for (at = 0; at < connection->listed_count; at++) {
         put_entry(&frame, connection->listed[at]);
     }
-    writes = engine_send_locked(connection, &frame, 0);
-    weivel_standard_lock_release(connection->lock);
+    connection->list_sent = 1;
+    return engine_send_locked(connection, &frame, 0);
+}
+
+#define LIST_MOST_PROVIDERS 1024u
+
+/**
+ * The registry is read without the connection's lock, so a provider may come or go between the two. One added marks the
+ * list stale, and it is gathered again; one withdrawn is judged under the connection's lock, where its withdrawal looks
+ * for it next. So each is either in the list as it stands or in an update after it.
+ */
+void engine_send_list(engine_connection *connection) {
+    engine *engine = connection->engine;
+    engine_provider **providers = weivel_standard_memory_allocate(LIST_MOST_PROVIDERS * sizeof *providers);
+    size_t count;
+    int stale = 1;
+    int writes = 0;
+    if (providers == NULL) {
+        return;
+    }
+    while (stale) {
+        weivel_standard_lock_acquire(connection->lock);
+        connection->list_stale = 0;
+        weivel_standard_lock_release(connection->lock);
+        count = snapshot_providers(engine, connection->export, providers, LIST_MOST_PROVIDERS);
+        if (engine_pause_at != NULL) {
+            engine_pause_at(engine, ENGINE_PAUSE_LIST_GATHERED);
+        }
+        weivel_standard_lock_acquire(connection->lock);
+        stale = connection->list_stale != 0;
+        if (!stale) {
+            writes = queue_list(connection, providers, keep_live(engine, providers, count));
+        }
+        weivel_standard_lock_release(connection->lock);
+    }
     weivel_standard_memory_release(providers);
     if (writes) {
         engine_write_queued(connection);
@@ -360,6 +390,7 @@ static void add_to_connection(engine_connection *connection, const engine_provid
     size_t before;
     weivel_standard_lock_acquire(connection->lock);
     before = connection->listed_count;
+    connection->list_stale = 1;
     if (connection->list_sent && connection->state != STATE_ENDED) {
         engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST_UPDATE, 0, 0, WEIVEL_STATUS_OK);
         engine_put_u32(&frame, 0);

@@ -241,7 +241,7 @@ typedef struct provided {
     uint64_t id;
 } provided;
 
-static int stand_providers(pair *made, provided *providers, size_t count) {
+static void add_providers(pair *made, provided *providers, size_t count) {
     const char *capabilities[4];
     weivel_standard_host_export planned;
     size_t at;
@@ -280,6 +280,10 @@ static int stand_providers(pair *made, provided *providers, size_t count) {
             providers[at].id = id;
         }
     }
+}
+
+static int stand_providers(pair *made, provided *providers, size_t count) {
+    add_providers(made, providers, count);
     return pair_open(made, PAIR_SECRET, PAIR_SECRET);
 }
 
@@ -829,6 +833,81 @@ static void check_a_provider_added_while_connected_is_mirrored(void) {
     CHECK(made.exporter.api->provide(made.exporter.engine, made.exporter.export_id, &second, &added) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 2));
+    pair_free(&made);
+}
+
+/** What changes at the exporter while a new connection's first list is gathered and not yet sent. */
+static struct {
+    pair *made;
+    weivel_standard_wire_engine_provider added;
+    uint64_t withdrawn;
+    int changes;
+} at_the_first_list;
+
+static void change_once_at_the_first_list(struct engine *engine, int point) {
+    const weivel_standard_wire_engine_functions *api = at_the_first_list.made->exporter.api;
+    weivel_standard_wire_engine *exporter = at_the_first_list.made->exporter.engine;
+    uint64_t id = 0;
+    (void)engine;
+    if (point != ENGINE_PAUSE_LIST_GATHERED || at_the_first_list.changes == 0) {
+        return;
+    }
+    at_the_first_list.changes = 0;
+    if (at_the_first_list.withdrawn != 0) {
+        CHECK(api->withdraw(exporter, at_the_first_list.withdrawn) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        return;
+    }
+    CHECK(api->provide(exporter, at_the_first_list.made->exporter.export_id, &at_the_first_list.added, &id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+/** Stands a pair of one provider with the change made while its connection's first list is on its way. */
+static void change_at_the_first_list(pair *made, const probe *provider, uint64_t *provider_id, int withdraws) {
+    provided one;
+    memset(&at_the_first_list, 0, sizeof at_the_first_list);
+    at_the_first_list.made = made;
+    at_the_first_list.changes = 1;
+    at_the_first_list.added.size = (uint32_t)sizeof at_the_first_list.added;
+    at_the_first_list.added.capability = "probe";
+    at_the_first_list.added.import_name = "second";
+    at_the_first_list.added.identity = "second.identity";
+    at_the_first_list.added.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    at_the_first_list.added.definition = provider;
+    one.capability = "probe";
+    one.description = wire_probe_description();
+    one.definition = provider;
+    one.id = 0;
+    CHECK(pair_make(made, NULL));
+    add_providers(made, &one, 1);
+    *provider_id = one.id;
+    at_the_first_list.withdrawn = withdraws ? one.id : 0;
+    engine_pause_at = change_once_at_the_first_list;
+    CHECK(pair_open(made, PAIR_SECRET, PAIR_SECRET));
+    CHECK(pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED, 1));
+    engine_pause_at = NULL;
+}
+
+/** Its update never overtakes the list, which would end the connection, and it is never left out of both. */
+static void check_a_provider_added_before_the_first_list_is_sent_is_mirrored(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    change_at_the_first_list(&made, &provider, &provider_id, 0);
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR, 2));
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 0);
+    pair_free(&made);
+}
+
+/** Listed all the same, it would stand at the importer for good: its withdrawal was told before it was listed. */
+static void check_a_provider_withdrawn_before_the_first_list_is_sent_is_not_listed(void) {
+    pair made;
+    probe provider = probe_provider();
+    uint64_t provider_id = 0;
+    change_at_the_first_list(&made, &provider, &provider_id, 1);
+    CHECK(made.importer.listed_providers == 0);
+    CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) == 0);
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE, 1));
+    CHECK(made.exporter.idle_provider == provider_id);
     pair_free(&made);
 }
 
@@ -2326,6 +2405,8 @@ int main(void) {
     RUN(check_a_drop_fails_the_call_waiting_on_it);
     RUN(check_a_call_past_the_served_cap_is_refused);
     RUN(check_a_provider_added_while_connected_is_mirrored);
+    RUN(check_a_provider_added_before_the_first_list_is_sent_is_mirrored);
+    RUN(check_a_provider_withdrawn_before_the_first_list_is_sent_is_not_listed);
     RUN(check_a_withdrawal_past_its_deadline_ends_the_holder);
     RUN(check_records_past_their_high_water_pause_and_resume);
     RUN(check_a_signal_never_follows_the_ended_record);
