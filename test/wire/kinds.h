@@ -23,7 +23,11 @@ typedef struct listener {
     weivel_status (*wake)(void *context);
 } listener;
 
-/** Takes a definition. First shape ends at `visit`. */
+/**
+ * Takes a definition. First shape ends at `visit`.
+ *
+ * @revision 1
+ */
 typedef struct takes_definition {
     uint32_t size;
     void *context;
@@ -33,7 +37,11 @@ typedef struct takes_definition {
     weivel_status (*visit)(void *context, uint64_t values, const listener *visitor);
 } takes_definition;
 
-/** Answers a definition. First shape ends at `lend`. */
+/**
+ * Answers a definition. First shape ends at `lend`.
+ *
+ * @revision 1
+ */
 typedef struct answers_definition {
     uint32_t size;
     void *context;
@@ -47,7 +55,11 @@ typedef struct loan {
     uint64_t amount;
 } loan;
 
-/** Answers a struct carrying a definition, which its release frees. First shape ends at `release_loan`. */
+/**
+ * Answers a struct carrying a definition, which its release frees. First shape ends at `release_loan`.
+ *
+ * @revision 1
+ */
 typedef struct carries_definition {
     uint32_t size;
     void *context;
@@ -82,7 +94,11 @@ typedef struct offer_list {
     size_t offer_count;
 } offer_list;
 
-/** Answers a struct carrying a described definition. First shape ends at `release_offer_list`. */
+/**
+ * Answers a struct carrying a described definition. First shape ends at `release_offer_list`.
+ *
+ * @revision 1
+ */
 typedef struct carries_description {
     uint32_t size;
     void *context;
@@ -97,6 +113,8 @@ typedef struct carries_description {
 /**
  * Takes a struct carrying a described definition, so a call into it hands the serving binding a description reference.
  * First shape ends at `accept`.
+ *
+ * @revision 1
  */
 typedef struct takes_offer {
     uint32_t size;
@@ -107,7 +125,11 @@ typedef struct takes_offer {
 /** A subscription a provider answers for a listener it was handed, which it may call until the handle's release. */
 typedef struct subscription subscription;
 
-/** Takes a listener and answers a handle, so the listener is held until that handle is released. First shape ends at `release_subscription`. */
+/**
+ * Takes a listener and answers a handle, so the listener is held until that handle is released. First shape ends at `release_subscription`.
+ *
+ * @revision 1
+ */
 typedef struct subscriptions {
     uint32_t size;
     void *context;
@@ -120,7 +142,11 @@ typedef struct subscriptions {
     void (*release_subscription)(void *context, subscription *answered);
 } subscriptions;
 
-/** A definition of nine operations, so what it offers spans two bytes. First shape ends at `ninth`. */
+/**
+ * A definition of nine operations, so what it offers spans two bytes. First shape ends at `ninth`.
+ *
+ * @revision 1
+ */
 typedef struct ninefold {
     uint32_t size;
     void *context;
@@ -145,6 +171,8 @@ typedef struct handling_request {
  * Waits and handles until cancelled, each running call cancelled by its own operation when the connection serving it
  * drops: `cancel` copies `wait`'s ticket, `cancel_handling` the token of the request `handle` points at. First shape
  * ends at `cancel_handling`.
+ *
+ * @revision 1
  */
 typedef struct cancellable {
     uint32_t size;
@@ -161,7 +189,11 @@ typedef struct cancellable {
 
 typedef struct cancel_receipt cancel_receipt;
 
-/** A wait whose cancel answers a handle, which a drop's cancel must release. First shape ends at `release_receipt`. */
+/**
+ * A wait whose cancel answers a handle, which a drop's cancel must release. First shape ends at `release_receipt`.
+ *
+ * @revision 1
+ */
 typedef struct receipt_cancellable {
     uint32_t size;
     void *context;
@@ -186,7 +218,11 @@ typedef struct stoppable_listener {
     weivel_status (*stop)(void *context, uint64_t value);
 } stoppable_listener;
 
-/** Takes a stoppable listener and answers a handle. First shape ends at `release_subscription`. */
+/**
+ * Takes a stoppable listener and answers a handle. First shape ends at `release_subscription`.
+ *
+ * @revision 1
+ */
 typedef struct stoppable_subscriptions {
     uint32_t size;
     void *context;
