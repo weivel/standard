@@ -299,13 +299,22 @@ static uint32_t list_provider(engine_connection *connection, engine_provider *pr
     return (uint32_t)connection->listed_count++;
 }
 
+static int is_withdrawn(engine *engine, const engine_provider *provider) {
+    int withdrawn;
+    weivel_standard_lock_acquire(engine->counts);
+    withdrawn = provider->withdrawn != 0;
+    weivel_standard_lock_release(engine->counts);
+    return withdrawn;
+}
+
+/** The withdrawn are left out before they are counted, since the engine keeps them and they would fill the room. */
 static size_t snapshot_providers(engine *engine, engine_export *export, engine_provider **providers,
                                  size_t capacity) {
     engine_provider *provider;
     size_t count = 0;
     weivel_standard_lock_acquire(engine->registry);
     for (provider = engine->providers; provider != NULL && count < capacity; provider = provider->next) {
-        if (provider->export == export) {
+        if (provider->export == export && !is_withdrawn(engine, provider)) {
             providers[count++] = provider;
         }
     }

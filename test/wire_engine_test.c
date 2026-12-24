@@ -911,6 +911,42 @@ static void check_a_provider_withdrawn_before_the_first_list_is_sent_is_not_list
     pair_free(&made);
 }
 
+/** The engine keeps every withdrawn provider until it is destroyed, so they must take no room in a list. */
+static void check_withdrawn_providers_take_no_room_in_the_first_list(void) {
+    enum { MORE_THAN_A_LIST_HOLDS = 1025 };
+    const weivel_standard_wire_engine_functions *api;
+    pair made;
+    probe provider = probe_provider();
+    weivel_standard_wire_engine_provider brief = {0};
+    provided one = {0};
+    int at;
+    one.capability = "probe";
+    one.description = wire_probe_description();
+    one.definition = &provider;
+    CHECK(pair_make(&made, NULL));
+    api = made.exporter.api;
+    add_providers(&made, &one, 1);
+    CHECK(api->withdraw(made.exporter.engine, one.id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    brief.size = (uint32_t)sizeof brief;
+    brief.capability = "probe";
+    brief.import_name = "second";
+    brief.identity = "second.identity";
+    brief.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    brief.definition = &provider;
+    for (at = 0; at < MORE_THAN_A_LIST_HOLDS; at++) {
+        uint64_t id = 0;
+        CHECK(api->provide(made.exporter.engine, made.exporter.export_id, &brief, &id) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        if (at + 1 < MORE_THAN_A_LIST_HOLDS) {
+            CHECK(api->withdraw(made.exporter.engine, id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+        }
+    }
+    CHECK(pair_open(&made, PAIR_SECRET, PAIR_SECRET));
+    CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LISTED, 1));
+    CHECK(made.importer.listed_providers == 1);
+    pair_free(&made);
+}
+
 static void check_a_withdrawal_past_its_deadline_ends_the_holder(void) {
     pair made;
     probe provider = probe_provider();
@@ -2407,6 +2443,7 @@ int main(void) {
     RUN(check_a_provider_added_while_connected_is_mirrored);
     RUN(check_a_provider_added_before_the_first_list_is_sent_is_mirrored);
     RUN(check_a_provider_withdrawn_before_the_first_list_is_sent_is_not_listed);
+    RUN(check_withdrawn_providers_take_no_room_in_the_first_list);
     RUN(check_a_withdrawal_past_its_deadline_ends_the_holder);
     RUN(check_records_past_their_high_water_pause_and_resume);
     RUN(check_a_signal_never_follows_the_ended_record);
