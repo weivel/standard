@@ -156,7 +156,7 @@ typedef struct vector_case {
  */
 static const vector_case VECTOR_CASES[] = {
     {"accepts-a-correct-manifest",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 1}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 1}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'provides': ['provider']}}",
      NULL, "[]", WEIVEL_STANDARD_REFUSAL_NONE},
@@ -188,7 +188,7 @@ static const vector_case VECTOR_CASES[] = {
      "{'importName': 'package-lock', 'contracts': {'weivel.c': 2}, 'language': 'c'}", "[]", "[]",
      WEIVEL_STANDARD_REFUSAL_NONE},
     {"ignores-an-unknown-field",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 1}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 1}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'provides': ['provider']}, "
      "'reticulation': {'splines': 3}}",
@@ -198,7 +198,7 @@ static const vector_case VECTOR_CASES[] = {
      " ['routing']}}", "['accounts']",
      "['services.provides[0]']", WEIVEL_STANDARD_REFUSAL_NOT_WELL_KNOWN},
     {"refuses-a-capability-id-outside-the-grammar",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'provides': ['provider', "
      "'Store:Read']}}",
@@ -229,19 +229,19 @@ static const vector_case VECTOR_CASES[] = {
      "'runtime'}]}", NULL, "['dependencies[0].name']",
      WEIVEL_STANDARD_REFUSAL_MISSING_FIELD},
     {"refuses-a-duplicate-capability",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'provides': ['provider', "
      "'provider']}}",
      NULL, "['capabilities.provides[1]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
     {"refuses-a-duplicate-consumed-capability",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'consumes': ['provider', "
      "'provider']}}",
      NULL, "['capabilities.consumes[1]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
     {"refuses-a-duplicate-permission",
-     "{'importName': 'config-ledger', 'contracts': {'weivel.c': 2}, 'language': 'c', 'permissions': ['net', 'net']}",
+     "{'importName': 'example-plugin', 'contracts': {'weivel.c': 2}, 'language': 'c', 'permissions': ['net', 'net']}",
      NULL, "['permissions[1]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
     {"refuses-a-language-ending-in-a-hyphen", "{'importName': 'a', 'contracts': {'weivel.c': 2}, 'language':"
      " 'c-'}", NULL,
@@ -253,7 +253,7 @@ static const vector_case VECTOR_CASES[] = {
      " 'c--d'}", NULL,
      "['language']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
     {"refuses-a-null-member-as-the-wrong-type",
-     "{'importName': 'config-ledger', 'contracts': {'accounts': 1, 'weivel.c': 2}, 'language': 'c', 'entry': null, 'services':"
+     "{'importName': 'example-plugin', 'contracts': {'accounts': 1, 'weivel.c': 2}, 'language': 'c', 'entry': null, 'services':"
      " {'consumes': [{'id': "
      "'accounts', "
      "'provider': null, 'optional': null}]}, 'permissions': null}",
@@ -276,10 +276,10 @@ static const vector_case VECTOR_CASES[] = {
      " 'c'}", "[]", "['importName']",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
     {"refuses-an-entry-outside-the-repo",
-     "{'importName': 'config-ledger', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': '../x.js'}", NULL,
+     "{'importName': 'example-plugin', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': '../x.js'}", NULL,
      "['entry']", WEIVEL_STANDARD_REFUSAL_INVALID_VALUE},
     {"refuses-an-object-entry-in-consumed-capabilities",
-     "{'importName': 'config-ledger', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'consumes': [{'id': "
      "'provider'}]}}",
@@ -289,12 +289,12 @@ static const vector_case VECTOR_CASES[] = {
      " 'a:x'}]}}", "[]",
      "['services.provides[1]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
     {"refuses-the-flat-capabilities-list",
-     "{'importName': 'config-ledger', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "['provider']}", NULL,
      "['capabilities']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"reports-a-missing-entry-beside-another-error",
-     "{'importName': 'config-ledger', 'contracts': 'one', 'language': 'c', 'capabilities': {'provides':"
+     "{'importName': 'example-plugin', 'contracts': 'one', 'language': 'c', 'capabilities': {'provides':"
      " ['provider']}}", NULL,
      "['contracts', 'entry']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"reports-an-all-digit-key-as-a-key",
@@ -305,26 +305,26 @@ static const vector_case VECTOR_CASES[] = {
      NULL, "['services.provides[0].attributes.9', 'services.provides[0].attributes.10']",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"reports-each-repeat-of-two-repeated-capabilities",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'consumer': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'consumer': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'provides': ['provider', "
      "'consumer', 'provider', 'consumer']}}",
      NULL, "['capabilities.provides[2]', 'capabilities.provides[3]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
     {"reports-every-later-occurrence-of-a-repeated-capability",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
      " 'capabilities': "
      "{'provides': ['provider', "
      "'provider', 'provider']}}",
      NULL, "['capabilities.provides[1]', 'capabilities.provides[2]']", WEIVEL_STANDARD_REFUSAL_DUPLICATE},
     {"reports-which-field-is-wrong",
-     "{'importName': 'config-ledger', 'contracts': 'one', 'language': 'c', 'entry': 'dist/index.js', 'capabilities': "
+     "{'importName': 'example-plugin', 'contracts': 'one', 'language': 'c', 'entry': 'dist/index.js', 'capabilities': "
      "{'provides': "
      "['provider']}}",
      NULL, "['contracts']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE},
     {"requires-a-language", "{'importName': 'a', 'contracts': {'weivel.c': 2}}", NULL, "['language']",
      WEIVEL_STANDARD_REFUSAL_MISSING_FIELD},
     {"requires-an-entry-once-capabilities-are-declared",
-     "{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'capabilities': {'provides': "
+     "{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c', 'capabilities': {'provides': "
      "['provider']}}", NULL, "['entry']",
      WEIVEL_STANDARD_REFUSAL_MISSING_FIELD},
     {"skips-the-well-known-rule-when-the-host-names-no-list",
@@ -367,13 +367,13 @@ static void check_mentions(const char *text, const char *word) {
 /** The decision the four wording vectors carried: what their refusal says names the field and how to fix it. */
 static void the_wording_vectors_say_what_they_meant(void) {
     first_refusal flat = validate_with_list(
-        "{'importName': 'config-ledger', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
+        "{'importName': 'example-plugin', 'contracts': {'weivel.c': 2}, 'language': 'c', 'entry': 'dist/index.js',"
         " 'capabilities': "
         "['provider']}", NULL);
-    first_refusal contracts = validate_with_list("{'importName': 'config-ledger', 'contracts': 'one', 'language':"
+    first_refusal contracts = validate_with_list("{'importName': 'example-plugin', 'contracts': 'one', 'language':"
                                                  " 'c'}", NULL);
     first_refusal entry =
-        validate_with_list("{'importName': 'config-ledger', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c',"
+        validate_with_list("{'importName': 'example-plugin', 'contracts': {'provider': 1, 'weivel.c': 2}, 'language': 'c',"
                            " 'capabilities': {'provides': "
                            "['provider']}}",
                            NULL);
