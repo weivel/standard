@@ -40,7 +40,9 @@ static const char *const IMPORT_NAME_FIX =
     "use lowercase words joined by single hyphens or dots, for example \"text-store\" or \"store.cache\", and not "
     "a Windows device name with or without a dot after it (con, prn, aux, nul, com1 to com9, lpt1 to "
     "lpt9)";
-static const char *const API_FIX = "set api to the lowest API major version this plugin needs, for example 1";
+static const char *const CONTRACTS_FIX =
+    "write contracts as an object naming each contract the plugin was built with and its revision, from 1, for example "
+    "{\"weivel.c\": 1, \"weivel.log\": 1}";
 static const char *const LANGUAGE_FIX =
     "set language to the weivel implementation that loads this plugin, in lowercase words joined by single hyphens, "
     "for example \"c\", \"typescript\", \"java\" or \"rust\"";
@@ -329,20 +331,31 @@ static void check_import_name(validating *state, const weivel_json_value *root) 
     check_patterned_string(state, value, &path, &IMPORT_NAME_PATTERN, IMPORT_NAME_FIX);
 }
 
-static void check_api(validating *state, const weivel_json_value *root) {
-    const weivel_json_value *value = weivel_json_object_get(root, "api");
-    field_path path = {NULL, "api", 0};
-    double level = 0;
+static void check_revision(validating *state, const weivel_json_value *value, const field_path *path) {
+    double revision = 0;
+    if (!weivel_json_as_double(value, &revision) || !weivel_standard_is_whole_number(revision)) {
+        report_wrong_type(state, value, path, "a whole number", CONTRACTS_FIX);
+        return;
+    }
+    if (revision < 1) {
+        report(state, path, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "%s is below 1, the first revision", CONTRACTS_FIX);
+    }
+}
+
+static void check_contracts(validating *state, const weivel_json_value *root) {
+    const weivel_json_value *value = weivel_json_object_get(root, "contracts");
+    field_path path = {NULL, "contracts", 0};
+    size_t at;
     if (value == NULL) {
-        report_missing(state, NULL, "api", API_FIX);
+        report_missing(state, NULL, "contracts", CONTRACTS_FIX);
         return;
     }
-    if (!weivel_json_as_double(value, &level) || !weivel_standard_is_whole_number(level)) {
-        report_wrong_type(state, value, &path, "a whole number", API_FIX);
+    if (!check_type(state, value, &path, WEIVEL_JSON_OBJECT, "an object", CONTRACTS_FIX)) {
         return;
     }
-    if (level < 1) {
-        report(state, &path, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "%s is below 1, the lowest API version", API_FIX);
+    for (at = 0; at < weivel_json_object_size(value); at++) {
+        field_path member = {&path, weivel_json_object_key_at(value, at), 0};
+        check_revision(state, weivel_json_object_value_at(value, at), &member);
     }
 }
 
@@ -735,7 +748,7 @@ static void check_document(validating *state, const weivel_json_value *root) {
     }
     state->import_name = weivel_json_as_string(weivel_json_object_get(root, "importName"));
     check_import_name(state, root);
-    check_api(state, root);
+    check_contracts(state, root);
     check_language(state, root);
     check_entry(state, root);
     check_string_list(state, weivel_json_object_get(root, "targets"), &targets, 0, NULL);

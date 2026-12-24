@@ -44,11 +44,13 @@ static void check_strings(weivel_strings strings, const char *const *expected, u
 }
 
 static const char *const FULL_MANIFEST =
-    "{\"importName\": \"greeter\", \"api\": 2, \"language\": \"c\", \"entry\": \"dist/greeter.so\","
+    "{\"importName\": \"greeter\", \"contracts\": {\"weivel.c\": 2}, \"language\": \"c\", \"entry\":"
+    " \"dist/greeter.so\","
     " \"targets\": [\"app.one\", \"app.two\"],"
     " \"capabilities\": {\"provides\": [\"screens\", \"menus\"], \"consumes\": [\"provider\"]},"
     " \"services\": {"
-    "   \"provides\": [\"greeter:hello\", {\"id\": \"greeter:fast\", \"attributes\": {\"latency\": 5, \"throughput\": 1.5}}],"
+    "   \"provides\": [\"greeter:hello\", {\"id\": \"greeter:fast\", \"attributes\": {\"latency\": 5,"
+    " \"throughput\": 1.5}}],"
     "   \"consumes\": [\"clock\", {\"id\": \"store\", \"optional\": false, \"provider\": \"local:store\","
     "                  \"degradable\": true, \"constraints\": {\"latency\": 10}}]},"
     " \"permissions\": [\"network\", \"files\"],"
@@ -99,6 +101,15 @@ static void check_full_wants(weivel_service_wants wants) {
     }
 }
 
+static void check_contract(const weivel_manifest *view, const char *id, uint32_t revision) {
+    CHECK(view != NULL && view->contracts.count == 1);
+    if (view != NULL && view->contracts.count == 1) {
+        CHECK(view->contracts.items[0].size == sizeof(weivel_contract));
+        check_text(view->contracts.items[0].id, id, "contract id");
+        CHECK(view->contracts.items[0].revision == revision);
+    }
+}
+
 static void every_core_subset_field_lands(void) {
     static const char *const targets[] = {"app.one", "app.two"};
     static const char *const provided[] = {"screens", "menus"};
@@ -114,7 +125,7 @@ static void every_core_subset_field_lands(void) {
     }
     CHECK(view->size == sizeof(weivel_manifest));
     check_text(view->import_name, "greeter", "importName");
-    CHECK(view->api == 2);
+    check_contract(view, "weivel.c", 2);
     check_text(view->entry, "dist/greeter.so", "entry");
     check_strings(view->targets, targets, 2, "targets");
     check_strings(view->capabilities.provides, provided, 2, "capabilities.provides");
@@ -135,7 +146,7 @@ static void absent_fields_take_the_core_defaults(void) {
     CHECK(view != NULL);
     if (view != NULL) {
         check_text(view->import_name, "bare", "importName");
-        CHECK(view->api == 0);
+        CHECK(view->contracts.count == 0 && view->contracts.items == NULL);
         CHECK(view->entry == NULL);
         CHECK(view->targets.count == 0 && view->targets.items == NULL);
         CHECK(view->capabilities.provides.count == 0 && view->capabilities.consumes.count == 0);
@@ -186,7 +197,8 @@ static void unknown_fields_are_ignored(void) {
     const weivel_manifest *view = read_view(
         "{\"importName\": \"open\", \"ui\": {\"screens\": [1, 2]}, \"settings\": null, \"dependencies\": 5,"
         " \"capabilities\": {\"provides\": [\"a\"], \"later\": true},"
-        " \"services\": {\"other\": null, \"provides\": [{\"id\": \"open:x\", \"attributes\": {\"latency\": 1}, \"weight\": \"heavy\"}],"
+        " \"services\": {\"other\": null, \"provides\": [{\"id\": \"open:x\", \"attributes\": {\"latency\": 1},"
+        " \"weight\": \"heavy\"}],"
         "   \"consumes\": [{\"id\": \"y\", \"note\": [null]}]}}",
         &manifest);
     CHECK(view != NULL);
@@ -231,8 +243,8 @@ static void a_wrong_type_is_refused_at_its_path(void) {
     check_wrong_type_at("\"greeter\"", "");
     check_wrong_type_at("{\"importName\": 3}", "importName");
     check_wrong_type_at("{\"importName\": null}", "importName");
-    check_wrong_type_at("{\"api\": \"2\"}", "api");
-    check_wrong_type_at("{\"api\": 1.5}", "api");
+    check_wrong_type_at("{\"contracts\": \"2\"}", "contracts");
+    check_wrong_type_at("{\"contracts\": {\"weivel.c\": 1.5}}", "contracts[\"weivel.c\"]");
     check_wrong_type_at("{\"entry\": true}", "entry");
     check_wrong_type_at("{\"language\": 7}", "language");
     check_wrong_type_at("{\"language\": null}", "language");
@@ -267,22 +279,25 @@ static void a_wrong_type_is_refused_at_its_path(void) {
 }
 
 static void an_unrepresentable_value_is_refused_at_its_path(void) {
-    check_refused_at("{\"api\": -1}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE, "api");
-    check_refused_at("{\"api\": 4294967296}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE, "api");
+    check_refused_at("{\"contracts\": {\"weivel.c\": -1}}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE,
+                     "contracts[\"weivel.c\"]");
+    check_refused_at("{\"contracts\": {\"weivel.c\": 4294967296}}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE,
+                     "contracts[\"weivel.c\"]");
     check_refused_at("{\"entry\": \"a\\u0000b\"}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE, "entry");
     check_refused_at("{\"language\": \"c\\u0000\"}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE, "language");
-    check_refused_at("{\"services\": {\"consumes\": [{\"id\": \"a\\u0000\"}]}}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE,
+    check_refused_at("{\"services\": {\"consumes\": [{\"id\":"
+                     " \"a\\u0000\"}]}}", WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE,
                      "services.consumes[0].id");
 }
 
-static void a_whole_api_number_is_read_in_any_spelling(void) {
+static void a_whole_revision_is_read_in_any_spelling(void) {
     weivel_standard_manifest *manifest = NULL;
-    const weivel_manifest *view = read_view("{\"api\": 3.0}", &manifest);
-    CHECK(view != NULL && view->api == 3);
+    const weivel_manifest *view = read_view("{\"contracts\": {\"weivel.c\": 3.0}}", &manifest);
+    check_contract(view, "weivel.c", 3);
     weivel_standard_manifest_release(manifest);
     manifest = NULL;
-    view = read_view("{\"api\": 4294967295}", &manifest);
-    CHECK(view != NULL && view->api == 4294967295u);
+    view = read_view("{\"contracts\": {\"weivel.c\": 4294967295}}", &manifest);
+    check_contract(view, "weivel.c", 4294967295u);
     weivel_standard_manifest_release(manifest);
 }
 
@@ -365,8 +380,12 @@ static uint32_t support_axis(weivel_core *core, const char *text) {
     weivel_standard_manifest *manifest = NULL;
     weivel_support answer = WEIVEL_INIT(weivel_support);
     const weivel_manifest *view = read_view(text, &manifest);
+    static const weivel_contract offered = {(uint32_t)sizeof(weivel_contract), "weivel.c", 2};
+    weivel_offers offers = WEIVEL_INIT(weivel_offers);
     uint32_t axis = 99;
-    if (view != NULL && weivel_supports(core, view, &answer, NULL) == WEIVEL_STATUS_OK) {
+    offers.contracts.items = &offered;
+    offers.contracts.count = 1;
+    if (view != NULL && weivel_supports(core, view, &offers, &answer, NULL) == WEIVEL_STATUS_OK) {
         axis = answer.supported ? WEIVEL_AXIS_NONE : answer.axis;
         CHECK(answer.supported || answer.refusal.code == WEIVEL_REFUSAL_INCOMPATIBLE);
         weivel_support_release(&answer);
@@ -386,10 +405,13 @@ static weivel_core *create_core(void) {
 }
 
 static void the_core_answers_what_a_manifest_supports(weivel_core *core) {
-    CHECK(support_axis(core, "{\"importName\": \"fits\", \"api\": 2, \"targets\": [\"app.one\"]}") == WEIVEL_AXIS_NONE);
-    CHECK(support_axis(core, "{\"importName\": \"elsewhere\", \"api\": 1, \"targets\": [\"app.two\"]}") ==
+    CHECK(support_axis(core, "{\"importName\": \"fits\", \"contracts\": {\"weivel.c\": 2}, \"targets\":"
+                             " [\"app.one\"]}") == WEIVEL_AXIS_NONE);
+    CHECK(support_axis(core, "{\"importName\": \"elsewhere\", \"contracts\": {\"weivel.c\": 1}, \"targets\":"
+                             " [\"app.two\"]}") ==
           WEIVEL_AXIS_APPLICATION);
-    CHECK(support_axis(core, "{\"importName\": \"ahead\", \"api\": 3}") == WEIVEL_AXIS_API);
+    CHECK(support_axis(core, "{\"importName\": \"ahead\", \"contracts\": {\"weivel.c\":"
+                             " 3}}") == WEIVEL_AXIS_CONTRACT);
 }
 
 static int plan_has_edge(const weivel_activation_plan *plan, weivel_handle provider, weivel_handle consumer) {
@@ -405,11 +427,15 @@ static int plan_has_edge(const weivel_activation_plan *plan, weivel_handle provi
 static void the_core_plans_what_the_manifests_declare(weivel_core *core) {
     weivel_handle plugins[4];
     weivel_activation_plan plan = WEIVEL_INIT(weivel_activation_plan);
-    plugins[0] = register_text(core, "{\"importName\": \"reader\", \"api\": 1, \"capabilities\": {\"provides\": [\"screens\"]},"
+    plugins[0] = register_text(core, "{\"importName\": \"reader\", \"contracts\": {\"weivel.c\": 1},"
+                                     " \"capabilities\": {\"provides\": [\"screens\"]},"
                                      " \"permissions\": [\"network\"],"
-                                     " \"services\": {\"consumes\": [{\"id\": \"store:data\", \"optional\": false}]}}");
-    plugins[1] = register_text(core, "{\"importName\": \"store\", \"api\": 1, \"services\": {\"provides\": [\"store:data\"]}}");
-    plugins[2] = register_text(core, "{\"importName\": \"needy\", \"services\": {\"consumes\": [{\"id\": \"gone:thing\","
+                                     " \"services\": {\"consumes\": [{\"id\": \"store:data\", \"optional\":"
+                                     " false}]}}");
+    plugins[1] = register_text(core, "{\"importName\": \"store\", \"contracts\": {\"weivel.c\": 1}, \"services\":"
+                                     " {\"provides\": [\"store:data\"]}}");
+    plugins[2] = register_text(core, "{\"importName\": \"needy\", \"services\": {\"consumes\": [{\"id\":"
+                                     " \"gone:thing\","
                                      " \"optional\": false}]}}");
     plugins[3] = register_text(core, "{\"importName\": \"lax\", \"services\": {\"consumes\": [\"gone:thing\"]}}");
     CHECK(weivel_plan_activation(core, plugins, 4, WEIVEL_EDGES_SERVICES, NULL, &plan, NULL) == WEIVEL_STATUS_OK);
@@ -428,7 +454,8 @@ static void the_core_plans_what_the_manifests_declare(weivel_core *core) {
 }
 
 static void the_core_keeps_what_was_declared(weivel_core *core) {
-    weivel_handle plugin = register_text(core, "{\"importName\": \"kept\", \"capabilities\": {\"provides\": [\"menus\", \"tabs\"]},"
+    weivel_handle plugin = register_text(core, "{\"importName\": \"kept\", \"capabilities\": {\"provides\":"
+                                               " [\"menus\", \"tabs\"]},"
                                                " \"permissions\": [\"clock\"],"
                                                " \"events\": {\"publishes\": [\"kept.saved\"]}}");
     weivel_ledger_row row = WEIVEL_INIT(weivel_ledger_row);
@@ -470,7 +497,7 @@ int main(void) {
     unknown_fields_are_ignored();
     a_wrong_type_is_refused_at_its_path();
     an_unrepresentable_value_is_refused_at_its_path();
-    a_whole_api_number_is_read_in_any_spelling();
+    a_whole_revision_is_read_in_any_spelling();
     a_refusal_says_what_and_how_to_fix_it();
     malformed_json_is_refused_with_its_place();
     the_length_bounds_the_text();

@@ -23,7 +23,7 @@ may still want the reader.
 
 ## The schema, and a validator that is not a schema engine
 
-`schema/plugin.schema.json` is the published vocabulary: a plugin's `importName`, `api`, `language`, `entry`, `targets`,
+`schema/plugin.schema.json` is the published vocabulary: a plugin's `importName`, `contracts`, `language`, `entry`, `targets`,
 `capabilities`, `services`, `permissions`, `events` and `dependencies`, with the draft-07 rules for each. `language` is
 required and names the weivel implementation that loads the plugin (`c`, `typescript`, `java`, `rust`): a lowercase
 letter, then lowercase letters and digits in words joined by single hyphens. The standard keeps no list of languages and
@@ -51,6 +51,6 @@ the earlier ones, so it is quadratic in the members of one object, which a manif
 ## Refusal codes
 
 The codes a manifest can be refused with are in `standard.h` and are append-only: malformed JSON, wrong type,
-unrepresentable value (an `api` outside 0 to 4294967295, which the core cannot hold), missing field, invalid value,
+unrepresentable value (a contract's revision outside 0 to 4294967295, which the core cannot hold), missing field, invalid value,
 duplicate, not well known, conflicting field, and the three the file module adds for discovery (unreadable, not found,
 name mismatch). Each carries the path of the field and a `fix`.

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://weivel.com/schema/plugin.schema.json",
   "title": "weivel plugin manifest",
-  "description": "What a plugin declares to the weivel core: its name, the API it needs, the weivel implementation that loads it, its entry, what it provides and consumes, its permissions, the events it publishes and subscribes to, and the plugins it needs beside it. Every object stays open, so a field this schema does not name validates and is ignored.",
+  "description": "What a plugin declares to the weivel core: its name, the contracts it was built with, the weivel implementation that loads it, its entry, what it provides and consumes, its permissions, the events it publishes and subscribes to, and the plugins it needs beside it. Every object stays open, so a field this schema does not name validates and is ignored.",
   "type": "object",
   "properties": {
     "importName": {
@@ -10,10 +10,14 @@
       "type": "string",
       "pattern": "^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[\\.]|(?![\\s\\S])))[a-z0-9]+([-.][a-z0-9]+)*(?![\\s\\S])"
     },
-    "api": {
-      "description": "The lowest API major version this plugin needs. A floor, not a build tag.",
-      "type": "integer",
-      "minimum": 1
+    "contracts": {
+      "description": "The contracts this plugin was built with, each id with the revision it was built with: those of the services and capabilities it provides and consumes, and weivel.<language>, how its language loads it. The build writes them.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "The revision of one contract, from 1.",
+        "type": "integer",
+        "minimum": 1
+      }
     },
     "language": {
       "description": "The weivel implementation that loads this plugin, named by the language it is written in, for example \"c\", \"typescript\", \"java\" or \"rust\". A lowercase letter, then lowercase letters and digits, in words joined by single hyphens.",
@@ -245,7 +249,7 @@
   },
   "required": [
     "importName",
-    "api",
+    "contracts",
     "language"
   ],
   "if": {

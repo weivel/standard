@@ -46,7 +46,7 @@ typedef enum weivel_standard_refusal_code {
     /** A field holds a JSON value of the wrong type; path names it. */
     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE = 3,
     /**
-     * A field has the right type and a value the core's manifest cannot hold: an api outside 0 to 4294967295, a
+     * A field has the right type and a value the core's manifest cannot hold: a contract's revision outside 0 to 4294967295, a
      * string holding a NUL character, a list longer than 4294967295 items; path names it.
      */
     WEIVEL_STANDARD_REFUSAL_UNREPRESENTABLE = 4,
@@ -200,7 +200,7 @@ WEIVEL_STANDARD_API void weivel_standard_validation_release(weivel_standard_vali
 /**
  * Validates a JSON manifest and, only when it is valid, reads it, so a host that takes the standard's defaults cannot
  * hand the core a manifest that skipped validation. A value the schema allows and the core's manifest cannot hold
- * (an api above 4294967295) is answered as the reader refuses it, with `paths` naming its one field.
+ * (a revision above 4294967295) is answered as the reader refuses it, with `paths` naming its one field.
  *
  * @param manifest receives the manifest on WEIVEL_STATUS_OK and NULL on every other answer. Required.
  * @return as weivel_standard_validate, with `manifest` set only on WEIVEL_STATUS_OK.

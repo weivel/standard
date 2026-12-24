@@ -3,7 +3,8 @@
 #include "weivel/standard.h"
 
 static const char *const FULL_MANIFEST =
-    "{\"importName\": \"greeter\", \"api\": 2, \"entry\": \"dist/greeter.so\", \"targets\": [\"app.one\"],"
+    "{\"importName\": \"greeter\", \"contracts\": {\"weivel.c\": 2}, \"entry\": \"dist/greeter.so\", \"targets\":"
+    " [\"app.one\"],"
     " \"capabilities\": {\"provides\": [\"screens\"], \"consumes\": [\"provider\"]},"
     " \"services\": {\"provides\": [\"greeter:hello\", {\"id\": \"greeter:fast\", \"attributes\": {\"latency\": 5}}],"
     "   \"consumes\": [\"clock\", {\"id\": \"store\", \"optional\": false, \"provider\": \"local:store\","
@@ -12,7 +13,8 @@ static const char *const FULL_MANIFEST =
 
 static const char *const DEEP_WRONG_TYPE =
     "{\"importName\": \"greeter\", \"targets\": [\"app.one\"],"
-    " \"services\": {\"provides\": [\"a\"], \"consumes\": [\"b\", {\"id\": \"c\", \"constraints\": {\"x\": \"fast\"}}]}}";
+    " \"services\": {\"provides\": [\"a\"], \"consumes\": [\"b\", {\"id\": \"c\", \"constraints\": {\"x\":"
+    " \"fast\"}}]}}";
 
 static void release_frees_everything(void) {
     weivel_standard_manifest *manifest = NULL;
