@@ -10,7 +10,8 @@ record_library(weivel_record weivel_standard_undescribed)
 if(WIN32)
     set(record_platform symbols_windows.c ${PROJECT_SOURCE_DIR}/tools/describe/platform_windows.c)
 else()
-    set(record_platform symbols_posix.c ${PROJECT_SOURCE_DIR}/tools/describe/platform_posix.c)
+    set(record_platform symbols_posix.c ${PROJECT_SOURCE_DIR}/tools/describe/platform_posix.c
+        ${PROJECT_SOURCE_DIR}/tools/describe/text.c)
 endif()
 
 add_executable(weivel-record main.c ${record_platform})

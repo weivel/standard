@@ -265,21 +265,33 @@ static record_verdict compare_operation(comparing *state, span recorded, span cu
     return RECORD_SAME;
 }
 
-/** Whether a member line holds the struct `name` by value, alone or in an array. */
+/** The words of a member's line and of a parameter's that say what it holds: its kind, its element and its type. */
+typedef struct holding_words {
+    size_t kind;
+    size_t element;
+    size_t type;
+} holding_words;
+
+/** Whether a member or parameter line holds the struct `name` by value, alone or in an array. */
 static int holds_by_value(const char *line, const char *end, word name) {
-    word kind = word_at(line, end, 2);
-    return words_equal(word_at(line, end, 4), name) &&
-           (word_is(kind, "struct") || (word_is(kind, "array") && word_is(word_at(line, end, 3), "struct")));
+    static const holding_words member = {2, 3, 4};
+    static const holding_words parameter = {2, 4, 5};
+    const holding_words *at = word_is(word_at(line, end, 0), "parameter") ? &parameter : &member;
+    word kind = word_at(line, end, at->kind);
+    return words_equal(word_at(line, end, at->type), name) &&
+           (word_is(kind, "struct") ||
+            (word_is(kind, "array") && word_is(word_at(line, end, at->element), "struct")));
 }
 
 static int is_held_by_value(span sections, word definition, word name) {
     const char *line = sections.start;
     while (line < sections.end) {
         span section = section_at(line, sections.end);
-        const char *member = body_of(section).start;
-        if (word_is(word_of(section, 0), "struct") && words_equal(word_of(section, 1), definition)) {
-            for (; member < section.end; member = next_line(member, section.end)) {
-                if (holds_by_value(member, section.end, name)) {
+        const char *held = body_of(section).start;
+        if ((word_is(word_of(section, 0), "struct") || word_is(word_of(section, 0), "operation")) &&
+            words_equal(word_of(section, 1), definition)) {
+            for (; held < section.end; held = next_line(held, section.end)) {
+                if (holds_by_value(held, section.end, name)) {
                     return 1;
                 }
             }
@@ -289,17 +301,18 @@ static int is_held_by_value(span sections, word definition, word name) {
     return 0;
 }
 
-static const weivel_standard_described_type *type_within(const weivel_standard_description *description,
-                                                         word definition, word name) {
+static const weivel_standard_described_type *type_within(const weivel_standard_description *theirs, word definition,
+                                                         word name) {
+    const weivel_standard_description description = record_description(theirs);
     const weivel_standard_described_type *found = NULL;
     size_t at;
-    for (at = 0; word_is(definition, description->definition) && at < description->type_count; at++) {
-        if (word_is(name, description->types[at].name)) {
-            return &description->types[at];
+    for (at = 0; word_is(definition, description.definition) && at < description.type_count; at++) {
+        if (word_is(name, description.types[at].name)) {
+            return &description.types[at];
         }
     }
-    for (at = 0; found == NULL && at < description->definition_count; at++) {
-        found = type_within(description->definitions[at], definition, name);
+    for (at = 0; found == NULL && at < description.definition_count; at++) {
+        found = type_within(description.definitions[at], definition, name);
     }
     return found;
 }
@@ -319,38 +332,69 @@ static const char *symbol_of(const weivel_standard_library *library, word id) {
     return NULL;
 }
 
-/** A member's alignment: a scalar's or a pointer's own size, and the widest there is for a struct or a value. */
-static size_t alignment_of(const weivel_standard_described_member *member) {
-    size_t widest = sizeof(double) > sizeof(void *) ? sizeof(double) : sizeof(void *);
-    return member->size < widest && member->kind != WEIVEL_STANDARD_DESCRIBED_STRUCT ? member->size : widest;
+/** The struct asked about, in the description it stands in. */
+typedef struct described_struct {
+    const weivel_standard_description *description;
+    word definition;
+    const weivel_standard_described_type *type;
+} described_struct;
+
+static size_t widest_alignment(void) {
+    return sizeof(double) > sizeof(void *) ? sizeof(double) : sizeof(void *);
+}
+
+static size_t alignment_within(const described_struct *held, size_t count);
+
+/** A member's alignment: a scalar's or a pointer's own size, its widest member's for a struct. */
+static size_t alignment_of(const described_struct *holder, const weivel_standard_described_member *member) {
+    described_struct held = *holder;
+    if (member->kind == WEIVEL_STANDARD_DESCRIBED_STRUCT && member->type != NULL) {
+        word name = {member->type, strlen(member->type)};
+        held.type = type_within(holder->description, holder->definition, name);
+        return held.type == NULL ? widest_alignment() : alignment_within(&held, held.type->member_count);
+    }
+    return member->size < widest_alignment() ? member->size : widest_alignment();
+}
+
+/** The alignment of the struct while it had its first `count` members. */
+static size_t alignment_within(const described_struct *held, size_t count) {
+    size_t alignment = 1;
+    size_t at;
+    for (at = 0; at < count; at++) {
+        size_t own = alignment_of(held, &held->type->members[at]);
+        alignment = own > alignment ? own : alignment;
+    }
+    return alignment;
 }
 
 /**
  * Whether the member after the first `count` begins inside the padding that ended the struct while it had only those.
  * The `size` of a struct compiled then covers that padding, so the member would be read from bytes nobody set.
  */
-static int begins_in_padding(const weivel_standard_described_type *type, size_t count) {
-    size_t alignment = 1;
+static int begins_in_padding(const described_struct *grown, size_t count) {
+    const weivel_standard_described_member *members = grown->type->members;
+    size_t alignment;
     size_t end;
-    size_t at;
-    if (count == 0 || count >= type->member_count) {
+    if (count == 0 || count >= grown->type->member_count) {
         return 0;
     }
-    for (at = 0; at < count; at++) {
-        size_t own = alignment_of(&type->members[at]);
-        alignment = own > alignment ? own : alignment;
-    }
-    end = type->members[count - 1].offset + type->members[count - 1].size;
-    return type->members[count].offset < (end + alignment - 1) / alignment * alignment;
+    alignment = alignment_within(grown, count);
+    end = members[count - 1].offset + members[count - 1].size;
+    return members[count].offset < (end + alignment - 1) / alignment * alignment;
 }
 
 static int grows_into_padding(const comparing *state, span recorded) {
     const char *symbol = symbol_of(state->source->library, state->id);
     const weivel_standard_description *description =
         symbol == NULL ? NULL : state->source->describe(state->source->context, symbol);
-    const weivel_standard_described_type *type =
-        description == NULL ? NULL : type_within(description, word_of(recorded, 1), word_of(recorded, 2));
-    return type != NULL && begins_in_padding(type, count_lines(body_of(recorded)));
+    described_struct grown;
+    if (description == NULL) {
+        return 0;
+    }
+    grown.description = description;
+    grown.definition = word_of(recorded, 1);
+    grown.type = type_within(description, grown.definition, word_of(recorded, 2));
+    return grown.type != NULL && begins_in_padding(&grown, count_lines(body_of(recorded)));
 }
 
 static record_verdict compare_struct(comparing *state, span recorded, span current) {
@@ -442,11 +486,49 @@ static record_verdict compare_contract(comparing *state, const char *line, span 
     return verdict == RECORD_SAME ? compare_revisions(state, revision_of(found, after.end)) : verdict;
 }
 
+static int is_one_of(word found, const char *const *words, size_t count) {
+    size_t at;
+    for (at = 0; at < count; at++) {
+        if (word_is(found, words[at])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Whether every line is one a record holds and lies in a contract; any other would be compared with nothing. */
+static int is_whole(span record) {
+    static const char *const sections[] = {"definition", "operation", "struct", "enum", "function"};
+    static const char *const lines[] = {"parameter", "borrows", "blocks", "cancels", "member", "entry"};
+    const char *line = record.start;
+    int in_contract = 0;
+    int in_section = 0;
+    for (; line < record.end; line = next_line(line, record.end)) {
+        word first = word_at(line, record.end, 0);
+        if (is_indented(line, record.end)) {
+            if (!in_section || !is_one_of(first, lines, sizeof lines / sizeof lines[0])) {
+                return 0;
+            }
+            continue;
+        }
+        in_section = in_contract && is_one_of(first, sections, sizeof sections / sizeof sections[0]);
+        if (!in_section && (!is_contract(line, record.end) || revision_of(line, record.end) == 0)) {
+            return 0;
+        }
+        in_contract = 1;
+    }
+    return in_contract;
+}
+
 record_verdict record_compare(const record_source *source, const char *recorded, const char *current,
                               record_text *why) {
     span before = {recorded, recorded + strlen(recorded)};
     span after = {current, current + strlen(current)};
     const char *line;
+    if (!is_whole(before) && !spans_equal(before, after)) {
+        record_put(why, "the record is damaged, so nothing can be compared with it: bring back the one last committed");
+        return why->failed ? RECORD_OUT_OF_MEMORY : RECORD_UNREADABLE;
+    }
     for (line = before.start; line < before.end; line = next_line(line, before.end)) {
         comparing state;
         if (!is_contract(line, before.end)) {

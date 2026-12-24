@@ -14,6 +14,8 @@
 #define NOTE_GROWN NOTE "  member token u64 none - - -\n"
 #define PAIR "struct probe pair unsized 0\n  member key text none - - -\n"
 #define ENUM "enum probe volume\n  entry QUIET 1\n  entry LOUD 2\n"
+#define TAKES(kind, element) \
+    "operation probe takes status\n  parameter notes " kind " input " element " note - -\n"
 #define HOLDER(kind, element) \
     "struct probe holder sized 1\n  member size u32 none - - -\n  member note " kind " " element " note - -\n"
 
@@ -66,6 +68,17 @@ static const compared_case COMPARED[] = {
      "contract a 2\n" ONE NOTE_GROWN HOLDER("struct", "none"), RECORD_BREAKS, "held by value or in an array"},
     {"a struct in an array that grew", "contract a 1\n" ONE NOTE HOLDER("array", "struct"),
      "contract a 2\n" ONE NOTE_GROWN HOLDER("array", "struct"), RECORD_BREAKS, "held by value or in an array"},
+    {"a struct in an array an operation takes that grew", "contract a 1\n" ONE TAKES("array", "struct") NOTE,
+     "contract a 2\n" ONE TAKES("array", "struct") NOTE_GROWN, RECORD_BREAKS, "held by value or in an array"},
+    {"a struct an operation takes behind a pointer that grew", "contract a 1\n" ONE TAKES("pointer", "struct") NOTE,
+     "contract a 2\n" ONE TAKES("pointer", "struct") NOTE_GROWN, RECORD_GROWN, NULL},
+    {"an empty record", "", "contract a 1\n" ONE, RECORD_UNREADABLE, "the record is damaged"},
+    {"a record whose first line is damaged", "ontract a 1\n" ONE TWO, "contract a 1\n" ONE, RECORD_UNREADABLE,
+     "the record is damaged"},
+    {"a record whose contract lost its revision", "contract a\n" ONE TWO, "contract a 1\n" ONE, RECORD_UNREADABLE,
+     "the record is damaged"},
+    {"a record with a line of no kind", "contract a 1\n" ONE "  paramter\n", "contract a 1\n" ONE, RECORD_UNREADABLE,
+     "the record is damaged"},
     {"a struct behind a pointer that grew", "contract a 1\n" ONE NOTE HOLDER("pointer", "struct"),
      "contract a 2\n" ONE NOTE_GROWN HOLDER("pointer", "struct"), RECORD_GROWN, NULL},
     {"an enum with an entry more", "contract a 1\n" ONE ENUM, "contract a 2\n" ONE ENUM "  entry SHOUT 3\n",
@@ -205,6 +218,25 @@ static void renders_a_description(void) {
     record_text_release(&why);
 }
 
+/** What lies past the `size` of a description built before those fields were added is not the description's. */
+static void reads_nothing_past_the_size_of_a_description(void) {
+    weivel_standard_library_contract contract = {"a", "padded_description", 0};
+    weivel_standard_library library = publishing(&contract);
+    weivel_standard_description shorter = PADDED;
+    record_source source = {&library, describes_padded, &shorter};
+    record_text text = {NULL, 0, 0, 0};
+    record_text why = {NULL, 0, 0, 0};
+    shorter.size = (uint32_t)offsetof(weivel_standard_description, blocking);
+    shorter.blocking_count = SIZE_MAX;
+    shorter.definition_count = SIZE_MAX;
+    shorter.borrowing_count = SIZE_MAX;
+    shorter.cancel_count = SIZE_MAX;
+    CHECK(record_render(&source, &text, &why) == RECORD_SAME);
+    check_reason("a description of an earlier shape", &why, NULL);
+    record_text_release(&text);
+    record_text_release(&why);
+}
+
 /** Growing `note` by `later` alone puts it where `sizeof` ended before on a 64-bit platform. */
 static void refuses_a_struct_grown_into_its_padding(void) {
     static const char *const LAST = "  member later u32 none - - -\n";
@@ -232,6 +264,7 @@ int main(void) {
         compares(&COMPARED[at]);
     }
     renders_a_description();
+    reads_nothing_past_the_size_of_a_description();
     refuses_a_struct_grown_into_its_padding();
     return check_summary("record_test");
 }

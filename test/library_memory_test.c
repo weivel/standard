@@ -50,8 +50,8 @@ static const char *const SAMPLES[] = {
     " \"kind\": \"definition\"}]}], \"contracts\": ["
     "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"a\"},"
     " {\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"b\"}]}",
-    "{\"importName\": \"echo\", \"version\": \"1\", \"contracts\": ["
-    "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"echo_provider_description\"}]}",
+    ("{\"importName\": \"echo\", \"version\": \"1\", \"contracts\": ["
+    "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"echo_provider_description\"}]}"),
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": []}",
     "{\"importName\": "};
 

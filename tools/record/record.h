@@ -38,6 +38,9 @@ typedef struct record_text {
 #define RECORD_PRINTF
 #endif
 
+/** The description at `theirs` as this build knows it, each field past the `size` it states zero. */
+weivel_standard_description record_description(const weivel_standard_description *theirs);
+
 void record_put(record_text *text, const char *format, ...) RECORD_PRINTF;
 void record_text_release(record_text *text);
 

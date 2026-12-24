@@ -4,6 +4,7 @@ set(WEIVEL_DESCRIBE_READER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/parse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/reader.c
     ${CMAKE_CURRENT_SOURCE_DIR}/resolve.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/text.c
     ${CMAKE_CURRENT_SOURCE_DIR}/tokens.c)
 
 function(describe_reader target standard)

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "sized.h"
 
 static const char *const KINDS[] = {"none",   "u32",     "u64",        "i64",         "f64",
                                     "size",   "text",    "texts",      "bytes",       "struct",
@@ -162,7 +163,15 @@ static int is_put(const record_text *text, size_t begun, const char *definition)
     return 0;
 }
 
-static void put_description(record_text *text, size_t begun, const weivel_standard_description *description) {
+weivel_standard_description record_description(const weivel_standard_description *theirs) {
+    weivel_standard_description own;
+    weivel_standard_sized_read(&own, sizeof own, theirs);
+    return own;
+}
+
+static void put_description(record_text *text, size_t begun, const weivel_standard_description *theirs) {
+    const weivel_standard_description own = record_description(theirs);
+    const weivel_standard_description *description = &own;
     size_t at;
     if (text->failed || is_put(text, begun, description->definition)) {
         return;
@@ -187,6 +196,7 @@ static record_verdict put_described(const record_source *source, const char *id,
     const weivel_standard_description *description = source->describe(source->context, symbol);
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
     weivel_status status;
+    uint32_t described;
     size_t begun = text->length;
     if (description == NULL) {
         record_put(why, "the library exports no `%s` answering a description of %s", symbol, id);
@@ -198,9 +208,10 @@ static record_verdict put_described(const record_source *source, const char *id,
         weivel_standard_refusal_release(&refusal);
         return status == WEIVEL_STATUS_OUT_OF_MEMORY ? RECORD_OUT_OF_MEMORY : RECORD_UNREADABLE;
     }
-    if (description->revision != revision) {
+    described = record_description(description).revision;
+    if (described != revision) {
         record_put(why, "%s is declared at revision %u and its header says %u: make `@revision` and the declaration agree",
-                   id, (unsigned)revision, (unsigned)description->revision);
+                   id, (unsigned)revision, (unsigned)described);
         return RECORD_UNREADABLE;
     }
     record_put(text, "contract %s %u\n", id, (unsigned)revision);
