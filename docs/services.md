@@ -74,12 +74,12 @@ the plugin nothing. The program offers each definition the scope answers to that
 for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope stands behind them,
 and each further service under its own id, once its description passed the check. It refuses the plugin, withdrawing
 every offer already made, when a further service's id is NULL, empty, one of the standard's own seven, given twice,
-declared by a loaded library or provided by the manifest of another plugin of the plan; when its definition is NULL;
-when it has no description, or the check refuses its description; and when `services` is NULL beside a `service_count`
-above zero. A plugin that registers an id its manifest does not list, and that a scope offers another, fails its own
-activation. A program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one plugin and
-handed to no other, and a library serving `weivel.scope` offers config, secrets, paths and log through the scope
-alone.
+declared for plugins by a loaded library or provided by the manifest of another plugin of the plan; when its
+definition is NULL; when it has no description, or the check refuses its description; and when `services` is NULL
+beside a `service_count` above zero. A plugin that registers an id its manifest does not list, and that a scope offers
+another, fails its own activation. A program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is
+made for one plugin and handed to no other, and a library serving `weivel.scope` offers config, secrets, paths and log
+through the scope alone.
 
 An action run calls either an action the plugin's entry offers, by name, or a method of a service the plugin itself
 provides, as the plan names it (`action_service` and `action_method`, both set or both unset; one without the other
