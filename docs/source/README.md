@@ -2,9 +2,9 @@ The repo root of the weivel standard: one CMake project in C11 that builds the l
 
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../CMakeLists.txt) - the project: the core sibling it requires, the strict warnings, the four library builds, the description program and the generated descriptions of the definitions a scope nests
-- [cmake/](cmake/) - the `weivel_describe` function other libraries call
+- [cmake/](cmake/) - the `weivel_describe` and `weivel_record_contracts` functions other libraries call
 - [include/](include/) - the public headers
 - [src/](src/) - the implementation of the library
 - [test/](test/) - the tests, their fixtures and the programs that check descriptions and layouts
-- [tools/](tools/) - the `weivel-describe` program
+- [tools/](tools/) - the `weivel-describe` and `weivel-record` programs
 <!-- end generated -->

@@ -148,6 +148,8 @@ typedef struct described_outline {
 /**
  * The mirror, the library's first service. First shape ends at `release_refusal`, and `outline` and
  * `release_outline` follow it, as a definition grows.
+ *
+ * @revision 1
  */
 typedef struct described_mirror {
     uint32_t size;
@@ -302,6 +304,8 @@ typedef struct described_loan {
 /**
  * The walker, the library's second service. First shape ends at `release_refusal`, and `wait` and `lend` follow it, as
  * a definition grows.
+ *
+ * @revision 1
  */
 typedef struct described_walker {
     uint32_t size;

@@ -52,6 +52,17 @@ typedef struct weivel_standard_library_service {
     const char *id;
     const weivel_standard_library_function *functions;
     size_t function_count;
+    /**
+     * Which revision of the service's contract the library serves, from 1, as a plugin names the one it was built with.
+     * A described service's description says the same (`revision` in `weivel/description.h`), and a host loads no
+     * library whose two differ.
+     */
+    uint32_t revision;
+    /**
+     * 1 for a service the library offers the host that loads it and no plugin, 0 for any other. A host binds it for
+     * itself, and to a plugin it is as if nobody offered it.
+     */
+    uint32_t host_only;
 } weivel_standard_library_service;
 
 /**
@@ -64,6 +75,8 @@ typedef struct weivel_standard_library_contract {
     const char *capability;
     /** The exported symbol answering the description, as a service's `description` does. */
     const char *description;
+    /** Which revision of the contract the library publishes, from 1, held to the description's as a service's is. */
+    uint32_t revision;
 } weivel_standard_library_contract;
 
 /**

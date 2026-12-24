@@ -116,6 +116,16 @@ endforeach()
 target_compile_definitions(described_description_test PRIVATE
     WEIVEL_DESCRIBED_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/described")
 
+standard_test(record_test record_test weivel_record)
+add_test(NAME record_program
+    COMMAND ${CMAKE_COMMAND} -DRECORD=$<TARGET_FILE:weivel-record> -DLIBRARY=$<TARGET_FILE:weivel_standard_described>
+        -DDECLARATION=${CMAKE_CURRENT_SOURCE_DIR}/described/library.json -DWORK=${CMAKE_CURRENT_BINARY_DIR}/record-program
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/record/program_check.cmake)
+set_tests_properties(record_program PROPERTIES TIMEOUT 60)
+weivel_record_contracts(weivel_standard_described DECLARATION described/library.json RECORD described/contracts.txt)
+weivel_record_contracts(weivel_standard_shared
+    DECLARATION ${PROJECT_SOURCE_DIR}/contracts/library.json RECORD ${PROJECT_SOURCE_DIR}/contracts/recorded.txt)
+
 foreach(scenario refused usage elsewhere answered unchanged)
     add_test(NAME describe_program_${scenario}
         COMMAND ${CMAKE_COMMAND} -DSCENARIO=${scenario} -DDESCRIBE=$<TARGET_FILE:weivel-describe>

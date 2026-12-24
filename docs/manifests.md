@@ -15,7 +15,7 @@ standard's discovery (see [layout.md](layout.md)) reads it for the host. What a 
 because it is supplied by whatever loaded the plugin, never written in the manifest, so a host that supplies one copies
 the view and sets `identity` on its copy. The manifest's `language` has no place in the core's manifest, since the core
 never loads a plugin itself, so it is kept beside the view and `weivel_standard_manifest_language` answers it, alive as
-long as the view. `weivel_standard_validate` judges a document against the schema and the two rules
+long as the view. `weivel_standard_validate` judges a document against the schema and the three rules
 [validation.md](validation.md) states, and answers with the wrong fields as that doc says.
 `weivel_standard_load_manifest` does both, validating first, so a host taking the standard's defaults cannot hand the
 core a manifest that skipped validation. The two steps stay separate functions because a host that validates elsewhere
@@ -23,7 +23,7 @@ may still want the reader.
 
 ## The schema, and a validator that is not a schema engine
 
-`schema/plugin.schema.json` is the published vocabulary: a plugin's `importName`, `api`, `language`, `entry`, `targets`,
+`schema/plugin.schema.json` is the published vocabulary: a plugin's `importName`, `contracts`, `language`, `entry`, `targets`,
 `capabilities`, `services`, `permissions`, `events` and `dependencies`, with the draft-07 rules for each. `language` is
 required and names the weivel implementation that loads the plugin (`c`, `typescript`, `java`, `rust`): a lowercase
 letter, then lowercase letters and digits in words joined by single hyphens. The standard keeps no list of languages and
@@ -51,6 +51,6 @@ the earlier ones, so it is quadratic in the members of one object, which a manif
 ## Refusal codes
 
 The codes a manifest can be refused with are in `standard.h` and are append-only: malformed JSON, wrong type,
-unrepresentable value (an `api` outside 0 to 4294967295, which the core cannot hold), missing field, invalid value,
+unrepresentable value (a contract's revision outside 0 to 4294967295, which the core cannot hold), missing field, invalid value,
 duplicate, not well known, conflicting field, and the three the file module adds for discovery (unreadable, not found,
 name mismatch). Each carries the path of the field and a `fix`.

@@ -6,6 +6,7 @@
 #include "described/described.h"
 #include "described/loader.h"
 #include "files.h"
+#include "weivel/descriptions.h"
 #include "weivel/library.h"
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
@@ -572,6 +573,23 @@ static void check_service(const weivel_standard_library *declaration, size_t at,
         CHECK(service->functions[0].kind == WEIVEL_STANDARD_FUNCTION_DEFINITION);
     }
     check_name(declaration->descriptions[at], description, id);
+    CHECK(service->revision == 1);
+}
+
+/** The header's `@revision` reaches the description, a nested definition's own included, and the declaration. */
+static void every_description_states_its_revision(described_library library) {
+    static const char *const described[] = {"described_mirror_description", "described_walker_description"};
+    const weivel_standard_description *const standards[] = {
+        weivel_standard_config_description(), weivel_standard_secrets_description(),
+        weivel_standard_paths_description(), weivel_standard_log_description(), weivel_standard_events_description()};
+    size_t at;
+    for (at = 0; at < sizeof described / sizeof described[0]; at++) {
+        const weivel_standard_description *description = resolve(library, described[at]);
+        CHECK(description != NULL && description->revision == 1);
+    }
+    for (at = 0; at < sizeof standards / sizeof standards[0]; at++) {
+        CHECK(standards[at]->revision == 1);
+    }
 }
 
 /** Whether the description `description` names, by its `answered_by`, what the symbol `definition` answers. */
@@ -692,6 +710,7 @@ int main(int argument_count, char **arguments) {
     describes_both_services_as_the_header_declares_them(library);
     declares_both_services_and_each_broken_variant(library);
     declares_a_contract_it_describes(library);
+    every_description_states_its_revision(library);
     names_the_function_answering_each_definition(library);
     CHECK(described_library_close(library));
     return check_summary("described_description_test");

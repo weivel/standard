@@ -31,7 +31,7 @@ typedef struct probe_request {
     const probe_note *note;
 } probe_request;
 
-/** A definition whose waits a dropped connection cancels. First shape ends at `cancel_handling`. */
+/** A definition whose waits a dropped connection cancels. First shape ends at `cancel_handling`. @revision 4 */
 typedef struct probe_waiter {
     uint32_t size;
     void *context;

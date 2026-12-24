@@ -18,10 +18,10 @@ static const char *json_of(const char *quoted) {
 
 static const char *const ECHO_DECLARATION =
     "{'$schema': 'declaration.schema.json', 'importName': 'echo', 'version': '0.1.0', 'release': 'echo_release',"
-    " 'services': [{'id': 'echo', 'functions': ["
+    " 'services': [{'id': 'echo', 'revision': 3, 'functions': ["
     "  {'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'},"
     "  {'name': 'where', 'symbol': 'echo_where', 'kind': 'bytes', 'context': ['home', 'arguments']}]},"
-    " {'id': 'echo-twice', 'functions': ["
+    " {'id': 'echo-twice', 'revision': 1, 'functions': ["
     "  {'name': 'twice', 'symbol': 'echo_twice', 'kind': 'bytes', 'context': ['environment']}]}]}";
 
 static void reads_a_declaration(void) {
@@ -38,6 +38,7 @@ static void reads_a_declaration(void) {
     if (library.service_count == 2) {
         check_text(library.services[0].id, "echo", "services[0].id");
         CHECK(library.services[0].function_count == 2);
+        CHECK(library.services[0].revision == 3 && library.services[1].revision == 1);
         function = &library.services[0].functions[0];
         check_text(function->name, "repeat", "repeat name");
         check_text(function->symbol, "echo_repeat", "repeat symbol");
@@ -63,7 +64,8 @@ static void ignores_a_former_schema_field(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
     const char *json = json_of(
-        "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': [{'id': 'echo', 'functions': ["
+        "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': [{'id': 'echo', 'revision':"
+        " 1, 'functions': ["
         "{'name': 'echo', 'symbol': 'echo_echo', 'kind': 'bytes', 'argument': true, 'result': {}}]}]}");
     CHECK(weivel_standard_read_library(json, strlen(json), &library, &refusal) == WEIVEL_STATUS_OK);
     CHECK(refusal.storage == NULL);
@@ -83,17 +85,23 @@ typedef struct refused_case {
 } refused_case;
 
 #define ONE_FUNCTION(extra) \
-    "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': [{'id': 'echo', 'functions': [" \
+    "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': [{'id': 'echo', 'revision': 1," \
+    " 'functions': [" \
     "{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}, " extra "]}]}"
 
 #define WITH_FUNCTION(fields) ONE_FUNCTION("{'name': 'second', 'symbol': 'echo_second', " fields "}")
 
 #define DESCRIBED(description) \
-    "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'description': " description "," \
+    "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'description': " \
+    description "," \
+    " 'functions': [{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]}]}"
+
+#define REVISED(revision) \
+    "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', " revision \
     " 'functions': [{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]}]}"
 
 #define CONTRACTS(contracts) \
-    "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'functions': [" \
+    "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'functions': [" \
     "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]}], 'contracts': " contracts "}"
 
 #define ONE_CONTRACT(fields) CONTRACTS("[{" fields "}]")
@@ -109,20 +117,22 @@ static const refused_case REFUSED[] = {
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "importName"},
     {"importName a Windows device name", "{'importName': 'nul', 'version': '1', 'release': 'r', 'services': []}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "importName"},
-    {"importName a Windows device name before a dot", "{'importName': 'com1.x', 'version': '1', 'release': 'r', 'services': []}",
+    {"importName a Windows device name before a dot", "{'importName': 'com1.x', 'version': '1', 'release': 'r',"
+     " 'services': []}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "importName"},
     {"importName a number", "{'importName': 7, 'version': '1', 'release': 'r', 'services': []}",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "importName"},
     {"empty version", "{'importName': 'echo', 'version': '', 'release': 'r', 'services': []}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "version"},
     {"no release beside a bytes function",
-     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'functions': ["
      "{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}]}]}",
      WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "release"},
     {"no release beside a service of definitions",
      "{'importName': 'echo', 'version': '1', 'services': ["
-     "{'id': 'whole', 'functions': [{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]},"
-     "{'id': 'echo', 'functions': [{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}]}]}",
+     "{'id': 'whole', 'revision': 1, 'functions': [{'name': 'definition', 'symbol': 'echo_definition', 'kind':"
+     " 'definition'}]},"
+     "{'id': 'echo', 'revision': 1, 'functions': [{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}]}]}",
      WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "release"},
     {"release not an identifier", "{'importName': 'echo', 'version': '1', 'release': '9free', 'services': []}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "release"},
@@ -133,16 +143,20 @@ static const refused_case REFUSED[] = {
     {"services an object", "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': {}}",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "services"},
     {"a service id with a doubled dot",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'a..b', 'functions': []}]}",
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'a..b', 'revision': 1,"
+     " 'functions': []}]}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].id"},
     {"a service id with a leading dot",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': '.a', 'functions': []}]}",
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': '.a', 'revision': 1, 'functions':"
+     " []}]}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].id"},
     {"a service id with a trailing dot",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'a.', 'functions': []}]}",
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'a.', 'revision': 1, 'functions':"
+     " []}]}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].id"},
     {"a service id with a dot beside a hyphen",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'a.-b', 'functions': []}]}",
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'a.-b', 'revision': 1,"
+     " 'functions': []}]}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].id"},
     {"a service with no functions",
      "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo'}]}",
@@ -156,7 +170,8 @@ static const refused_case REFUSED[] = {
     {"a json function", WITH_FUNCTION("'kind': 'json', 'argument': true, 'result': true"),
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].functions[1].kind"},
     {"a json function first in its service",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'revision': 1,"
+     " 'functions': ["
      "{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'json'}]}]}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].functions[0].kind"},
     {"a function with no kind", WITH_FUNCTION("'context': ['home']"), WEIVEL_STANDARD_REFUSAL_MISSING_FIELD,
@@ -168,32 +183,36 @@ static const refused_case REFUSED[] = {
     {"a definition after a bytes function", WITH_FUNCTION("'kind': 'definition'"),
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions[1]"},
     {"a bytes function after a definition",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'revision': 1,"
+     " 'functions': ["
      "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'},"
      "{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions[1]"},
     {"a definition third in its service",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'revision': 1,"
+     " 'functions': ["
      "{'name': 'a', 'symbol': 'a', 'kind': 'bytes'}, {'name': 'b', 'symbol': 'b', 'kind': 'bytes'},"
      "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions[2]"},
     {"context facts on a definition",
-     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'functions': ["
      "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition', 'context': ['home']}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions[0].context"},
     {"an empty context on a definition",
-     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'functions': ["
      "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition', 'context': []}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions[0].context"},
     {"two definitions in one service",
-     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'functions': ["
+     "{'importName': 'echo', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'functions': ["
      "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'},"
      "{'name': 'again', 'symbol': 'echo_again', 'kind': 'definition'}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions[1]"},
     {"a definition beside another function in a later service",
      "{'importName': 'echo', 'version': '1', 'services': ["
-     "{'id': 'echo', 'functions': [{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]},"
-     "{'id': 'other', 'functions': [{'name': 'definition', 'symbol': 'other_definition', 'kind': 'definition'},"
+     "{'id': 'echo', 'revision': 1, 'functions': [{'name': 'definition', 'symbol': 'echo_definition', 'kind':"
+     " 'definition'}]},"
+     "{'id': 'other', 'revision': 1, 'functions': [{'name': 'definition', 'symbol': 'other_definition', 'kind':"
+     " 'definition'},"
      "{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[1].functions[1]"},
     {"a context fact named twice", WITH_FUNCTION("'kind': 'bytes', 'context': ['home', 'environment', 'home']"),
@@ -210,7 +229,8 @@ static const refused_case REFUSED[] = {
     {"a description not a C identifier", DESCRIBED("'echo-description'"), WEIVEL_STANDARD_REFUSAL_INVALID_VALUE,
      "services[0].description"},
     {"a description beside bytes functions",
-     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'description': 'echo_d',"
+     "{'importName': 'echo', 'version': '1', 'release': 'r', 'services': [{'id': 'echo', 'revision': 1,"
+     " 'description': 'echo_d',"
      " 'functions': [{'name': 'repeat', 'symbol': 'echo_repeat', 'kind': 'bytes'}]}]}",
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].description"},
     {"contracts an object", CONTRACTS("{}"), WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "contracts"},
@@ -235,10 +255,22 @@ static const refused_case REFUSED[] = {
      ONE_CONTRACT("'capability': 'echo.provider', 'description': 'echo-provider'"),
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "contracts[0].description"},
     {"a capability published twice",
-     CONTRACTS("[{'capability': 'echo.provider', 'description': 'a'}, {'capability': 'echo.other', 'description': 'b'},"
-               " {'capability': 'echo.provider', 'description': 'c'}]"),
+     CONTRACTS("[{'capability': 'echo.provider', 'revision': 1, 'description': 'a'}, {'capability': 'echo.other',"
+               " 'revision': 1, 'description': 'b'},"
+               " {'capability': 'echo.provider', 'revision': 1, 'description': 'c'}]"),
      WEIVEL_STANDARD_REFUSAL_DUPLICATE, "contracts[2].capability"},
-    {"neither services nor contracts", "{'importName': 'echo', 'version': '1'}", WEIVEL_STANDARD_REFUSAL_MISSING_FIELD,
+    {"a service with no revision", REVISED(""), WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "services[0].revision"},
+    {"a revision that is a string", REVISED("'revision': '1',"), WEIVEL_STANDARD_REFUSAL_WRONG_TYPE,
+     "services[0].revision"},
+    {"a revision of 0", REVISED("'revision': 0,"), WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].revision"},
+    {"a revision that is not whole", REVISED("'revision': 1.5,"), WEIVEL_STANDARD_REFUSAL_INVALID_VALUE,
+     "services[0].revision"},
+    {"a revision past 32 bits", REVISED("'revision': 4294967296,"), WEIVEL_STANDARD_REFUSAL_INVALID_VALUE,
+     "services[0].revision"},
+    {"a contract with no revision", ONE_CONTRACT("'capability': 'echo.provider', 'description': 'd'"),
+     WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "contracts[0].revision"},
+    {"neither services nor contracts", "{'importName': 'echo', 'version':"
+     " '1'}", WEIVEL_STANDARD_REFUSAL_MISSING_FIELD,
      "services"},
     {"empty services and empty contracts", "{'importName': 'echo', 'version': '1', 'services': [], 'contracts': []}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services"},
@@ -248,11 +280,12 @@ static const refused_case REFUSED[] = {
     {"no services beside contracts of the wrong type", "{'importName': 'echo', 'version': '1', 'contracts': 'echo'}",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "contracts"},
     {"services of the wrong type beside a contract",
-     "{'importName': 'echo', 'version': '1', 'services': {}, 'contracts': [{'capability': 'echo.provider',"
+     "{'importName': 'echo', 'version': '1', 'services': {}, 'contracts': [{'capability': 'echo.provider', 'revision': 1,"
      " 'description': 'echo_provider_description'}]}",
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "services"},
     {"a contract-only declaration whose capability is not a capability id",
-     "{'importName': 'echo', 'version': '1', 'contracts': [{'capability': 'echo:provider', 'description': 'd'}]}",
+     "{'importName': 'echo', 'version': '1', 'contracts': [{'capability': 'echo:provider', 'revision': 1,"
+     " 'description': 'd'}]}",
      WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "contracts[0].capability"},
 };
 
@@ -279,7 +312,8 @@ static void ignores_fields_it_does_not_define(void) {
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
     const char *json = json_of(
         "{'$schema': 7, 'site': {'x': 1}, 'importName': 'echo', 'version': '1', 'release': 'r', 'services': ["
-        "{'id': 'echo', 'later': [], 'functions': [{'name': 'a', 'symbol': 'a', 'kind': 'bytes', 'provider': 'x'}]}]}");
+        "{'id': 'echo', 'revision': 1, 'later': [], 'functions': [{'name': 'a', 'symbol': 'a', 'kind': 'bytes',"
+        " 'provider': 'x'}]}]}");
     CHECK(weivel_standard_read_library(json, strlen(json), &library, &refusal) == WEIVEL_STATUS_OK);
     CHECK(refusal.storage == NULL);
     CHECK(library.service_count == 1 && library.services[0].function_count == 1);
@@ -288,8 +322,9 @@ static void ignores_fields_it_does_not_define(void) {
 
 static const char *const DEFINITIONS_ALONE =
     "{'importName': 'echo', 'version': '0.2.0', 'services': ["
-    " {'id': 'echo', 'functions': [{'name': 'definition', 'symbol': 'echo_service_definition', 'kind': 'definition'}]},"
-    " {'id': 'echo-twice', 'functions': [{'name': 'definition', 'symbol': 'echo_twice_definition',"
+    " {'id': 'echo', 'revision': 1, 'functions': [{'name': 'definition', 'symbol': 'echo_service_definition',"
+    " 'kind': 'definition'}]},"
+    " {'id': 'echo-twice', 'revision': 1, 'functions': [{'name': 'definition', 'symbol': 'echo_twice_definition',"
     " 'kind': 'definition'}]}]}";
 
 static void reads_a_library_of_definitions_with_no_release(void) {
@@ -314,7 +349,7 @@ static void reads_a_library_of_definitions_with_no_release(void) {
 static void reads_an_import_name_that_only_starts_with_a_device_name(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
     const char *json = json_of(
-        "{'importName': 'console.x', 'version': '1', 'services': [{'id': 'echo', 'functions': ["
+        "{'importName': 'console.x', 'version': '1', 'services': [{'id': 'echo', 'revision': 1, 'functions': ["
         "{'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]}]}");
     CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
     check_text(library.import_name, "console.x", "an import name beginning like a device name");
@@ -324,7 +359,7 @@ static void reads_an_import_name_that_only_starts_with_a_device_name(void) {
 static void reads_a_service_id_of_dotted_words(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
     const char *json = json_of(
-        "{'importName': 'stub-host', 'version': '1', 'services': [{'id': 'weivel.host', 'functions': ["
+        "{'importName': 'stub-host', 'version': '1', 'services': [{'id': 'weivel.host', 'revision': 1, 'functions': ["
         "{'name': 'definition', 'symbol': 'stub_host_definition', 'kind': 'definition'}]}]}");
     CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
     CHECK(library.service_count == 1);
@@ -337,7 +372,8 @@ static void reads_a_service_id_of_dotted_words(void) {
 static void reads_a_release_beside_definitions_alone(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
     const char *json = json_of(
-        "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': [{'id': 'echo', 'functions': ["
+        "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': [{'id': 'echo', 'revision':"
+        " 1, 'functions': ["
         "{'name': 'definition', 'symbol': 'echo_service_definition', 'kind': 'definition'}]}]}");
     CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
     check_text(library.release, "echo_release", "a release beside definitions");
@@ -348,9 +384,9 @@ static void reads_a_definition_service_beside_a_bytes_service(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
     const char *json = json_of(
         "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': ["
-        "{'id': 'whole', 'functions': [{'name': 'definition', 'symbol': 'echo_service_definition',"
+        "{'id': 'whole', 'revision': 1, 'functions': [{'name': 'definition', 'symbol': 'echo_service_definition',"
         " 'kind': 'definition'}]},"
-        "{'id': 'echo', 'functions': [{'name': 'echo', 'symbol': 'echo_echo', 'kind': 'bytes'}]}]}");
+        "{'id': 'echo', 'revision': 1, 'functions': [{'name': 'echo', 'symbol': 'echo_echo', 'kind': 'bytes'}]}]}");
     CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
     CHECK(library.service_count == 2);
     if (library.service_count == 2) {
@@ -362,9 +398,9 @@ static void reads_a_definition_service_beside_a_bytes_service(void) {
 
 static const char *const DESCRIBED_LIBRARY =
     "{'importName': 'echo', 'version': '1', 'release': 'echo_release', 'services': ["
-    "{'id': 'echo', 'description': 'echo_description', 'functions': ["
+    "{'id': 'echo', 'revision': 1, 'description': 'echo_description', 'functions': ["
     " {'name': 'definition', 'symbol': 'echo_definition', 'kind': 'definition'}]},"
-    "{'id': 'echo-bytes', 'functions': [{'name': 'echo', 'symbol': 'echo_echo', 'kind': 'bytes'}]}]}";
+    "{'id': 'echo-bytes', 'revision': 1, 'functions': [{'name': 'echo', 'symbol': 'echo_echo', 'kind': 'bytes'}]}]}";
 
 static void reads_a_description_beside_a_definition(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
@@ -391,8 +427,8 @@ static void reads_no_descriptions_where_none_is_declared(void) {
 }
 
 static const char *const CONTRACTED_LIBRARY = CONTRACTS(
-    "[{'capability': 'echo.provider', 'description': 'echo_provider_description', 'later': true},"
-    " {'capability': 'echo.listener', 'description': 'echo_listener_description'}]");
+    "[{'capability': 'echo.provider', 'revision': 1, 'description': 'echo_provider_description', 'later': true},"
+    " {'capability': 'echo.listener', 'revision': 1, 'description': 'echo_listener_description'}]");
 
 static void reads_the_contracts_a_library_publishes(void) {
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
@@ -431,10 +467,10 @@ static void check_contract_only(const char *declaration) {
 }
 
 static void reads_a_declaration_that_only_publishes_contracts(void) {
-    check_contract_only("{'importName': 'echo', 'version': '1', 'contracts': [{'capability': 'echo.provider',"
-                        " 'description': 'echo_provider_description'}]}");
-    check_contract_only("{'importName': 'echo', 'version': '1', 'services': [], 'contracts': [{'capability':"
-                        " 'echo.provider', 'description': 'echo_provider_description'}]}");
+    check_contract_only("{'importName': 'echo', 'version': '1', 'contracts': ["
+                        "{'capability': 'echo.provider', 'revision': 1, 'description': 'echo_provider_description'}]}");
+    check_contract_only("{'importName': 'echo', 'version': '1', 'services': [], 'contracts': ["
+                        "{'capability': 'echo.provider', 'revision': 1, 'description': 'echo_provider_description'}]}");
 }
 
 static void reads_no_contracts_where_none_is_declared(void) {

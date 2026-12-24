@@ -103,8 +103,8 @@ typedef struct weivel_standard_host_import {
 /**
  * What a run does, as host's `start` answers it. Every text is NUL-terminated UTF-8. `mode` is SERVE or ACTION: any
  * other mode is a malformed answer, which ends the run, the program loading no library, activating no plugin and
- * calling `stop`. The program loads `libraries` in order, then activates `plugins` in order, opening each plugin's
- * scope (`weivel/scope.h`) immediately before that plugin's activation and after the previous plugin's activation
+ * calling `stop`. The program loads `libraries` in order, then reads and registers every one of `plugins` and opens
+ * its scope (`weivel/scope.h`), in order, and then activates each in order, the next once the activation before it
  * ended. The scope is asked of whichever library the program loaded serves a described `weivel.scope`, the library it
  * was started with included; when two of them do, the first loaded wins, the library it was started with first, and a
  * program none of them serves opens no scope and offers the plugin nothing. A program offers no plugin `weivel.host`
@@ -112,17 +112,18 @@ typedef struct weivel_standard_host_import {
  * resolve it, since a scope is made for one plugin and handed to no other.
  *
  * The program runs one event bus (`weivel/event_bus.h`), its queues holding `event_queue_capacity` events. It makes
- * each plugin whose manifest declares any event its own `weivel.events` when it opens that plugin's scope, offers it to
- * that plugin alone beside the scope's services, closes it when it releases the scope, and forgets it once it has
- * deactivated the plugin; a plugin declaring no event is offered none, and no scope or library may answer `weivel.events`, one of the standard's own services. It delivers
- * on its own thread after each activation, after an action, before each `tick`, and whenever the bus wakes it while it
- * serves.
+ * each plugin whose manifest declares any event its own `weivel.events` right before that plugin's activation, offers
+ * it to that plugin alone beside the scope's services, closes it when it releases the scope, and forgets it once it
+ * has deactivated the plugin; a plugin declaring no event is offered none, and no scope or library may answer
+ * `weivel.events`, one of the standard's own services. It delivers on its own thread after each activation, after an
+ * action, before each `tick`, and whenever the bus wakes it while it serves.
  *
- * A library serving `weivel.scope` declares none of `weivel.config`, `weivel.secrets`, `weivel.paths` and `weivel.log`,
- * and offers them through the scope alone. When a loaded library declares one of them and a plugin's scope answers it,
- * or a further service the scope answers is one `weivel/scope.h` refuses, as one under an id a loaded library declares
- * or another plugin has registered when the scope opens, that scope cannot be offered: the program offers the plugin
- * none of it, releases the scope, and tells the plugin as REFUSED, the detail saying why.
+ * A library serving `weivel.scope` declares none of `weivel.config`, `weivel.secrets`, `weivel.paths` and
+ * `weivel.log`, and offers them through the scope alone. When a loaded library declares one of them for plugins and a
+ * plugin's scope answers it, or a further service the scope answers is one `weivel/scope.h` refuses, as one under an
+ * id a loaded library declares for plugins or the manifest of another plugin of the plan provides, that scope cannot
+ * be offered: the program offers the plugin none of it, releases the scope, and tells the plugin as REFUSED, the
+ * detail saying why.
  *
  * The program reads and checks a plugin's manifest before it opens that plugin's scope: a plugin whose manifest cannot
  * be read, or is refused, gets no scope and is told as REFUSED. In ACTION mode it then runs one action of the plugin
@@ -233,6 +234,8 @@ typedef struct weivel_standard_host_next {
  * One that arrives during a later call, as during a blocking `tick`, takes effect once that call returns: the program
  * calls `stop` next, and no further `tick`. One that arrives while an ACTION run's action runs takes effect once
  * `finished` has been told how it ended. First shape ends at `release_refusal`.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_host {
     uint32_t size;

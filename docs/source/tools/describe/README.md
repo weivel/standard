@@ -16,6 +16,7 @@
 - [reader.h](../../../../tools/describe/reader.h) - the grammar of the headers it reads and refuses
 - [reading.h](../../../../tools/describe/reading.h) - the functions the reading steps share
 - [resolve.c](../../../../tools/describe/resolve.c) - resolving every spelled item to its kind, count, enum and release, and refusing what has none
+- [text.c](../../../../tools/describe/text.c) - the copy of a text the reader and both platforms keep
 - [tokens.c](../../../../tools/describe/tokens.c) - splitting a header into tokens, keeping docs and directives
 - [tokens.h](../../../../tools/describe/tokens.h) - the token kinds and the tokenizer
 - [writer.c](../../../../tools/describe/writer.c) - writing one C source per service from the model alone

@@ -13,16 +13,21 @@ static int lay_out(char *directory) {
     fixture_join(directory, ROOT, "memory");
     written &= fixture_fresh_directory(directory);
     written &= fixture_write(directory, "kept.json",
-                             "{\"importName\": \"kept\", \"api\": 2, \"language\": \"c\", \"entry\": \"kept.bin\"}");
+                             "{\"importName\": \"kept\", \"contracts\": {\"weivel.c\": 2}, \"language\": \"c\","
+                             " \"entry\": \"kept.bin\"}");
     written &= fixture_write(directory, "kept_identity.json", "{\"id\": \"" SHARED_ID "\", \"name\": \"o/kept\"}");
     written &= fixture_write(directory, "kept.bin", "entry");
-    written &= fixture_write(directory, "local.json", "{\"importName\": \"local\", \"api\": 2, \"language\": \"c\"}");
-    written &= fixture_write(directory, "twin.json", "{\"importName\": \"twin\", \"api\": 2, \"language\": \"c\"}");
+    written &= fixture_write(directory, "local.json", "{\"importName\": \"local\", \"contracts\": {\"weivel.c\":"
+                                        " 2}, \"language\": \"c\"}");
+    written &= fixture_write(directory, "twin.json", "{\"importName\": \"twin\", \"contracts\": {\"weivel.c\": 2},"
+                                        " \"language\": \"c\"}");
     written &= fixture_write(directory, "twin_identity.json", "{\"id\": \"" SHARED_ID "\", \"name\": \"o/twin\"}");
     written &= fixture_write(directory, "invalid.json",
-                             "{\"importName\": \"invalid\", \"api\": -1, \"language\": \"c\"}");
-    written &= fixture_write(directory, "other.json", "{\"importName\": \"another\", \"api\": 2, \"language\": \"c\"}");
-    written &= fixture_write(directory, "bad.json", "{\"importName\": \"bad\", \"api\": 2, \"language\": \"c\"}");
+                             "{\"importName\": \"invalid\", \"contracts\": {\"weivel.c\": -1}, \"language\": \"c\"}");
+    written &= fixture_write(directory, "other.json", "{\"importName\": \"another\", \"contracts\": {\"weivel.c\":"
+                                        " 2}, \"language\": \"c\"}");
+    written &= fixture_write(directory, "bad.json", "{\"importName\": \"bad\", \"contracts\": {\"weivel.c\": 2},"
+                                        " \"language\": \"c\"}");
     written &= fixture_write(directory, "bad_identity.json", "{\"id\": \"x\", \"name\": \"o/bad\"}");
     written &= fixture_write(directory, "notes.txt", "stray");
     return written;

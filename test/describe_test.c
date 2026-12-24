@@ -893,6 +893,9 @@ static const refused_case REFUSED_CASES[] = {
                                          "`receipt`, which `wait` takes as no scalar or text"},
     {REFUSED("cancels_other_kind.h"), 8, "the operation `cancel` is tagged `@cancels`, and `ticket` copies `ticket` "
                                          "of `wait`, which is of another kind or type"},
+    {REFUSED("revision_not_a_number.h"), 2, "the `@revision` of `probe_runner` is followed by no whole number"},
+    {REFUSED("revision_of_a_struct.h"), 2, "`probe_plain` is tagged `@revision` and is no definition"},
+    {REFUSED("revision_twice.h"), 2, "`probe_runner` is tagged `@revision` twice"},
     {REFUSED("definition_input_mutable.h"), 12, "the parameter `counter` of type `probe_counter *` is not in "
                                                 "weivel's description grammar"},
     {REFUSED("described_definition_alone.h"), 3, "`definition` is a `const void *`: a definition described beside it "

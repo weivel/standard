@@ -49,6 +49,8 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [mirrors_memory_test.c](../../../test/mirrors_memory_test.c) - reading a mirror list with each allocation failing in turn
 - [mirrors_test.c](../../../test/mirrors_test.c) - the mirror list, expanding a template and loading from a file
 - [pattern_test.c](../../../test/pattern_test.c) - each pattern matcher against samples that must and must not match
+- [record/](record/) - the scripted run of `weivel-record`
+- [record_test.c](../../../test/record_test.c) - the record: writing it from a description, and what each kind of change to a contract is judged
 - [repository_id_samples.h](../../../test/repository_id_samples.h) - the identity samples the pattern and identity tests share
 - [schema_parity_test.c](../../../test/schema_parity_test.c) - the schema against the validator's rule table, so neither can move alone
 - [services_test.c](../../../test/services_test.c) - the service ids and the size convention of the service definitions

@@ -93,7 +93,8 @@ typedef struct describe_operation {
  * A `typedef struct <name> { ... } <name>;`. `sized` when its first member is `uint32_t size`, which then names its
  * first shape in `first_shape`; `definition` when it carries function pointers, its members then being `size` and
  * `context` alone and its function pointers `operations`, in declaration order. `elsewhere` for a definition named as
- * described elsewhere, which another library's `<name>_description` describes, though the headers declare it.
+ * described elsewhere, which another library's `<name>_description` describes, though the headers declare it. `revision`
+ * is the definition's `@revision`, 0 when its doc carries none.
  */
 typedef struct describe_type {
     char *name;
@@ -103,6 +104,7 @@ typedef struct describe_type {
     int definition;
     int elsewhere;
     char *first_shape;
+    uint32_t revision;
     describe_item *members;
     size_t member_count;
     describe_operation *operations;

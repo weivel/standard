@@ -332,11 +332,12 @@ static void put_description(writing *state, const describe_reach *reach) {
         put(state, "    .borrowing_count = sizeof(%sborrowing) / sizeof(%sborrowing[0]),\n", prefix, prefix);
     }
     if (!has_cancels(reach->definition)) {
-        put(state, "    .cancels = NULL,\n    .cancel_count = 0};\n\n");
+        put(state, "    .cancels = NULL,\n    .cancel_count = 0,\n");
     } else {
         put(state, "    .cancels = %scancels,\n", prefix);
-        put(state, "    .cancel_count = sizeof(%scancels) / sizeof(%scancels[0])};\n\n", prefix, prefix);
+        put(state, "    .cancel_count = sizeof(%scancels) / sizeof(%scancels[0]),\n", prefix, prefix);
     }
+    put(state, "    .revision = %uu};\n\n", (unsigned)reach->definition->revision);
 }
 
 static void put_signature(writing *state) {

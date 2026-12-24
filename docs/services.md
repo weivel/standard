@@ -9,7 +9,8 @@ The structs are in `include/weivel/services.h`, `scope.h`, `host.h`, `events.h` 
 [conventions.md](conventions.md)'s.
 
 A plugin gets a service object by listing its id under `services.consumes` in its manifest (see
-[manifests.md](manifests.md)), and the core refuses a service the plugin does not consume; resolving the id to the provider's object is the core's job and the language layer's, never the standard's.
+[manifests.md](manifests.md)), and the core refuses a service the plugin does not consume; resolving the id to the
+provider's object is the core's job and the language layer's, never the standard's.
 
 No value crossing these definitions is JSON: JSON is a file format of the standard's defaults, and a service reached
 from any language hands its data over as typed structs and the value tree below. An id is also a function, for a binding
@@ -26,9 +27,9 @@ that cannot read a macro.
   settings files under a lock.
 - **`weivel.secrets`** keeps secrets as bytes, any bytes at all, under a name. `get` answers the bytes under a name,
   released with `release_secret`, `set` stores them, replacing any, and `remove` deletes them; removing a name that
-  holds nothing succeeds. A provider should overwrite a secret's bytes before freeing them. The operation is `remove`, not `delete`,
-  so the header stays includable from C++. Every operation but a release is marked blocking, since an OS credential
-  store may prompt the user.
+  holds nothing succeeds. A provider should overwrite a secret's bytes before freeing them. The operation is `remove`,
+  not `delete`, so the header stays includable from C++. Every operation but a release is marked blocking, since an OS
+  credential store may prompt the user.
 - **`weivel.paths`** answers absolute directories the provider owns and keeps the same for the definition's life, so
   nothing is released: where rebuildable files are kept, where settings are kept, and the directory offered as a
   plugin's own. Whether a directory exists yet is not promised.
@@ -65,26 +66,28 @@ core's rule that it reads no clock. `tick` is marked blocking (see [descriptions
 may wait on I/O in it, as when it checks for updates.
 
 The plan is followed in a fixed order: the program loads the libraries in order, then activates the plugins in order,
-opening each plugin's scope immediately before that plugin's activation. It reads and checks a plugin's manifest before
-opening its scope, so a plugin whose manifest cannot be read gets no scope and is told as refused. The scope is asked of
-whichever library the program loaded serves a described `weivel.scope`, the library it was started with included; when
-two do, the first loaded wins, the library it was started with first, and a program none of them serves opens none and
-offers the plugin nothing. The program offers each definition the scope answers to that plugin alone, under the
-standard's id for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope stands
-behind them, and each further service under its own id, once its description passed the check. It refuses the plugin,
-withdrawing every offer already made, when a further service's id is NULL, empty, one of the standard's own seven, given
-twice, declared by a loaded library or registered by another plugin when the scope opens; when its definition is NULL; when it has
-no description, or the check refuses its description; and when `services` is NULL beside a `service_count` above zero. The first claim holds: an id is judged against what is registered when the scope opens, so a plugin later in the plan that registers an id a scope already offered fails its own activation. A
-program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is made for one plugin and handed to no
-other, and a library serving `weivel.scope` offers config, secrets, paths and log through the scope alone.
+opening every plugin's scope before the first activation. It reads and checks a plugin's manifest before opening its
+scope, so a plugin whose manifest cannot be read gets no scope and is told as refused. The scope is asked of whichever
+library the program loaded serves a described `weivel.scope`, the library it was started with included; when two do,
+the first loaded wins, the library it was started with first, and a program none of them serves opens none and offers
+the plugin nothing. The program offers each definition the scope answers to that plugin alone, under the standard's id
+for it, so the plugin resolves `weivel.config` and the rest by the same ids whether or not a scope stands behind them,
+and each further service under its own id, once its description passed the check. It refuses the plugin, withdrawing
+every offer already made, when a further service's id is NULL, empty, one of the standard's own seven, given twice,
+declared for plugins by a loaded library or provided by the manifest of another plugin of the plan; when its
+definition is NULL; when it has no description, or the check refuses its description; and when `services` is NULL
+beside a `service_count` above zero. A plugin that registers an id its manifest does not list, and that a scope offers
+another, fails its own activation. A program never offers a plugin `weivel.host` or `weivel.scope`, since a scope is
+made for one plugin and handed to no other, and a library serving `weivel.scope` offers config, secrets, paths and log
+through the scope alone.
 
 An action run calls either an action the plugin's entry offers, by name, or a method of a service the plugin itself
 provides, as the plan names it (`action_service` and `action_method`, both set or both unset; one without the other
 ends the run). In serve mode the program calls `tick` at once and again at the time the provider answered, until a
 stop request. Once `start` has answered ok the program calls `stop` last, once, whatever happened, and exits with the
-code `stop` answered (0 to 255), or 1 when `stop` does not answer ok. A stop request takes effect once the call it arrived during has returned, never in the
-middle of one. Every plugin the plan named is attempted before a stop that arrived during activation takes effect, and
-each is told as activated, refused or failed with the reason.
+code `stop` answered (0 to 255), or 1 when `stop` does not answer ok. A stop request takes effect once the call it
+arrived during has returned, never in the middle of one. Every plugin the plan named is attempted before a stop that
+arrived during activation takes effect, and each is told as activated, refused or failed with the reason.
 
 ## Events: what one plugin tells others
 
@@ -106,25 +109,25 @@ bytes is refused, so a tree that shares a subtree, which the value tree forbids,
 
 The standard serves it itself: `event_bus.h` is the bus a host program runs, one per run, in C, so the declaration
 check, the queue bound, the dropped count and the order are decided once for every language; the bus also refuses to
-open a topic outside the grammar or under `weivel`, so a program that skipped validation cannot. The program makes each
-plugin whose manifest declares any event its own definition, offers it under `weivel.events` beside what the plugin's
-scope answers, and closes it with that scope, after which its subscriptions hear nothing and `publish` and `subscribe`
-are refused; a plugin declaring no events is offered none. Once the plugin is deactivated and can call nothing more,
-the program forgets its events, which frees the last of them. The bus owns no thread: it calls the program's `wake` when a
-queue stops being empty, and the program delivers on its own thread, after each activation, after an action, before
-each tick and whenever woken while it serves, so a listener runs on the program's thread and never on the publisher's.
-One delivery hears only what was queued when it began, so listeners publishing to each other cannot hold the program,
-and a delivery that leaves events queued wakes the program again, so none waits for something else to deliver it.
-After a subscription's release returns, its listener is never heard again; a release from inside that listener's own
-`hear` takes effect when `hear` returns. How many events a queue holds is the host's: its `start` answer's
-`event_queue_capacity`, 64 when it is 0.
+open a topic outside the grammar or under `weivel`, so a program that skipped validation cannot. The program makes
+each plugin whose manifest declares any event its own definition, offers it under `weivel.events` beside what the
+plugin's scope answers, and closes it with that scope, after which its subscriptions hear nothing and `publish` and
+`subscribe` are refused; a plugin declaring no events is offered none. Once the plugin is deactivated and can call
+nothing more, the program forgets its events, which frees the last of them. The bus owns no thread: it calls the
+program's `wake` when a queue stops being empty, and the program delivers on its own thread, after each activation,
+after an action, before each tick and whenever woken while it serves, so a listener runs on the program's thread and
+never on the publisher's. One delivery hears only what was queued when it began, so listeners publishing to each other
+cannot hold the program, and a delivery that leaves events queued wakes the program again, so none waits for something
+else to deliver it. After a subscription's release returns, its listener is never heard again; a release from inside
+that listener's own `hear` takes effect when `hear` returns. How many events a queue holds is the host's: its `start`
+answer's `event_queue_capacity`, 64 when it is 0.
 
 ## Calls between programs
 
 A plan may also name what crosses to host programs in other processes (see [wire.md](wire.md)). `exports` lists
 capabilities the program serves: each names capability ids, the endpoint it listens at and the session's secret, and
-the program serves every implementation its own plugins provide of those capabilities to whoever proves it holds
-the secret, never one it holds only as an import, so no cycle of programs forms. `imports` lists endpoints to connect to,
+the program serves every implementation its own plugins provide of those capabilities to whoever proves it holds the
+secret, never one it holds only as an import, so no cycle of programs forms. `imports` lists endpoints to connect to,
 each with its secret: the program reads what the other side exports and stands a mirror plugin for it in its own core,
 so a plugin consuming the capability resolves it as any other. Both are appended after `event_queue_capacity`, so a
 plan from a provider compiled before them names none, and both are the provider's to decide, endpoint and secret

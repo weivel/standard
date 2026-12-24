@@ -80,7 +80,11 @@ typedef struct probe_outline {
     void *storage;
 } probe_outline;
 
-/** The probe. First shape ends at `release_refusal`. */
+/**
+ * The probe. First shape ends at `release_refusal`.
+ *
+ * @revision 1
+ */
 typedef struct probe {
     uint32_t size;
     void *context;

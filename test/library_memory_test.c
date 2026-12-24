@@ -4,47 +4,54 @@
 
 static const char *const SAMPLES[] = {
     "{\"importName\": \"echo\", \"version\": \"1\", \"release\": \"echo_release\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"repeat\", \"symbol\": \"echo_repeat\", \"kind\": \"bytes\","
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"repeat\", \"symbol\": \"echo_repeat\","
+    " \"kind\": \"bytes\","
     " \"context\": [\"home\"]}]},"
-    "{\"id\": \"other\", \"functions\": [{\"name\": \"a\", \"symbol\": \"a\", \"kind\": \"bytes\"},"
+    "{\"id\": \"other\", \"revision\": 1, \"functions\": [{\"name\": \"a\", \"symbol\": \"a\", \"kind\": \"bytes\"},"
     " {\"name\": \"b\", \"symbol\": \"b\", \"kind\": \"bytes\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"release\": \"echo_release\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\": \"bytes\"}]}]}",
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\":"
+    " \"bytes\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"release\": \"r\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\": \"json\","
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\":"
+    " \"json\","
     " \"argument\": true, \"result\": true}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
     " \"kind\": \"definition\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\": \"bytes\"}]}]}",
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\":"
+    " \"bytes\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"release\": \"r\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\": \"bytes\"},"
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"echo\", \"symbol\": \"echo_echo\", \"kind\":"
+    " \"bytes\"},"
     " {\"name\": \"definition\", \"symbol\": \"echo_definition\", \"kind\": \"definition\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
     " \"kind\": \"definition\", \"context\": [\"home\"]}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"description\": \"echo_description\", \"functions\": [{\"name\": \"definition\","
+    "{\"id\": \"echo\", \"revision\": 1, \"description\": \"echo_description\", \"functions\": [{\"name\":"
+    " \"definition\","
     " \"symbol\": \"echo_definition\", \"kind\": \"definition\"}]},"
-    "{\"id\": \"twice\", \"functions\": [{\"name\": \"definition\", \"symbol\": \"twice_definition\","
+    "{\"id\": \"twice\", \"revision\": 1, \"functions\": [{\"name\": \"definition\", \"symbol\":"
+    " \"twice_definition\","
     " \"kind\": \"definition\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"description\": 7, \"functions\": [{\"name\": \"definition\","
+    "{\"id\": \"echo\", \"revision\": 1, \"description\": 7, \"functions\": [{\"name\": \"definition\","
     " \"symbol\": \"echo_definition\", \"kind\": \"definition\"}]}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"release\": \"r\", \"services\": [{\"id\": \"Echo\"}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
     " \"kind\": \"definition\"}]}], \"contracts\": ["
-    "{\"capability\": \"echo.provider\", \"description\": \"echo_provider_description\"},"
-    " {\"capability\": \"echo.listener\", \"description\": \"echo_listener_description\"}]}",
+    "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"echo_provider_description\"},"
+    " {\"capability\": \"echo.listener\", \"revision\": 1, \"description\": \"echo_listener_description\"}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
-    "{\"id\": \"echo\", \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
+    "{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"definition\", \"symbol\": \"echo_definition\","
     " \"kind\": \"definition\"}]}], \"contracts\": ["
-    "{\"capability\": \"echo.provider\", \"description\": \"a\"},"
-    " {\"capability\": \"echo.provider\", \"description\": \"b\"}]}",
-    "{\"importName\": \"echo\", \"version\": \"1\", \"contracts\": ["
-    "{\"capability\": \"echo.provider\", \"description\": \"echo_provider_description\"}]}",
+    "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"a\"},"
+    " {\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"b\"}]}",
+    ("{\"importName\": \"echo\", \"version\": \"1\", \"contracts\": ["
+    "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"echo_provider_description\"}]}"),
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": []}",
     "{\"importName\": "};
 

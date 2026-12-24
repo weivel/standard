@@ -11,7 +11,8 @@
 #define GUARD_BYTE 0xab
 #define NEWER_BYTE 0xff
 
-static const char BARE_SERVICE[] = "{\"importName\": \"a\", \"api\": 2, \"language\": \"c\", \"services\": "
+static const char BARE_SERVICE[] = "{\"importName\": \"a\", \"contracts\": {\"calendar\": 1, \"weivel.c\": 2}, \"language\": \"c\","
+                                   " \"services\": "
                                    "{\"provides\": [\"calendar\"]}}";
 static const char MALFORMED_JSON[] = "{\"importName\": ";
 
@@ -159,7 +160,7 @@ static void identities_and_declarations_keep_the_callers_size(void) {
     weivel_standard_identity identity = WEIVEL_INIT(weivel_standard_identity);
     weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
     const char *declaration = "{\"importName\": \"echo\", \"version\": \"0.1.0\", \"release\": \"echo_release\", "
-                              "\"services\": [{\"id\": \"echo\", \"functions\": [{\"name\": \"repeat\", "
+                              "\"services\": [{\"id\": \"echo\", \"revision\": 1, \"functions\": [{\"name\": \"repeat\", "
                               "\"symbol\": \"echo_repeat\", \"kind\": \"bytes\"}]}]}";
     CHECK(weivel_standard_identity_parse("local:a", 7, &identity, NULL) == WEIVEL_STATUS_OK);
     CHECK(identity.size == sizeof identity && identity.kind == WEIVEL_STANDARD_IDENTITY_LOCAL);

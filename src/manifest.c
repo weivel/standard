@@ -225,20 +225,49 @@ static int read_choice(reading *state, const weivel_json_value *value, const fie
     return 1;
 }
 
-static int read_api(reading *state, const weivel_json_value *value, const field_path *path, uint32_t *api) {
-    double level = 0;
-    *api = 0;
+static int read_contract(reading *state, const weivel_json_value *value, const field_path *path,
+                         weivel_contract *contract) {
+    double revision = 0;
+    contract->size = (uint32_t)sizeof *contract;
+    if (!weivel_json_as_double(value, &revision) || !weivel_standard_is_whole_number(revision)) {
+        return refuse_wrong_type(state, value, path, "a whole number");
+    }
+    if (revision < 0 || revision > 4294967295.0) {
+        return refuse_unrepresentable(state, path, "is outside 0 to 4294967295",
+                                      "set %s to a whole number from 1 to 4294967295");
+    }
+    contract->revision = (uint32_t)revision;
+    return copy_text(state, path->key, strlen(path->key), &contract->id);
+}
+
+/** Reads the object of revisions by contract id that `contracts` is. */
+static int read_contracts(reading *state, const weivel_json_value *value, const field_path *path,
+                          weivel_contracts *contracts) {
+    size_t count;
+    size_t at;
+    weivel_contract *items;
     if (value == NULL) {
         return 1;
     }
-    if (!weivel_json_as_double(value, &level) || !weivel_standard_is_whole_number(level)) {
-        return refuse_wrong_type(state, value, path, "a whole number");
+    if (weivel_json_kind_of(value) != WEIVEL_JSON_OBJECT) {
+        return refuse_wrong_type(state, value, path, "an object");
     }
-    if (level < 0 || level > 4294967295.0) {
-        return refuse_unrepresentable(state, path, "is outside 0 to 4294967295",
-                                      "set %s to a whole number from 0 to 4294967295");
+    count = weivel_json_object_size(value);
+    if (count == 0) {
+        return 1;
     }
-    *api = (uint32_t)level;
+    items = owner_take(state, count, sizeof *items);
+    if (items == NULL) {
+        return 0;
+    }
+    for (at = 0; at < count; at++) {
+        field_path member = {path, weivel_json_object_key_at(value, at), 0};
+        if (!read_contract(state, weivel_json_object_value_at(value, at), &member, &items[at])) {
+            return 0;
+        }
+    }
+    contracts->items = items;
+    contracts->count = (uint32_t)count;
     return 1;
 }
 
@@ -350,7 +379,6 @@ static int read_events(reading *state, const weivel_json_value *value, const fie
 
 static int read_document(reading *state, const weivel_json_value *root, weivel_manifest *view) {
     field_path import_name = {NULL, "importName", 0};
-    field_path api = {NULL, "api", 0};
     field_path language = {NULL, "language", 0};
     field_path entry = {NULL, "entry", 0};
     field_path targets = {NULL, "targets", 0};
@@ -358,18 +386,19 @@ static int read_document(reading *state, const weivel_json_value *root, weivel_m
     field_path services = {NULL, "services", 0};
     field_path permissions = {NULL, "permissions", 0};
     field_path events = {NULL, "events", 0};
+    field_path contracts = {NULL, "contracts", 0};
     if (weivel_json_kind_of(root) != WEIVEL_JSON_OBJECT) {
         return refuse_wrong_type(state, root, NULL, "an object");
     }
     return read_optional_text(state, member_of(root, "importName"), &import_name, &view->import_name) &&
-           read_api(state, member_of(root, "api"), &api, &view->api) &&
            read_optional_text(state, member_of(root, "language"), &language, &state->owner->language) &&
            read_optional_text(state, member_of(root, "entry"), &entry, &view->entry) &&
            read_strings(state, member_of(root, "targets"), &targets, &view->targets) &&
            read_capabilities(state, member_of(root, "capabilities"), &capabilities, &view->capabilities) &&
            read_services(state, member_of(root, "services"), &services, &view->services) &&
            read_strings(state, member_of(root, "permissions"), &permissions, &view->permissions) &&
-           read_events(state, member_of(root, "events"), &events, &view->events);
+           read_events(state, member_of(root, "events"), &events, &view->events) &&
+           read_contracts(state, member_of(root, "contracts"), &contracts, &view->contracts);
 }
 
 static weivel_status convert(const weivel_json_value *root, weivel_standard_manifest **manifest,

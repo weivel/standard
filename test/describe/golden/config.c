@@ -539,7 +539,8 @@ static const weivel_standard_description config_description = {
     .borrowing = NULL,
     .borrowing_count = 0,
     .cancels = NULL,
-    .cancel_count = 0};
+    .cancel_count = 0,
+    .revision = 1u};
 
 const weivel_standard_description *describe_config(void);
 

@@ -28,15 +28,6 @@ size_t describe_grown_capacity(size_t count) {
     return count == 0 ? 4 : count * 2;
 }
 
-char *describe_copy_text(const char *text) {
-    size_t length = strlen(text);
-    char *copy = weivel_standard_memory_allocate(length + 1);
-    if (copy != NULL) {
-        memcpy(copy, text, length + 1);
-    }
-    return copy;
-}
-
 /** The token at the cursor, past every doc comment, the last of which is kept, and every directive, which drops it. */
 static const describe_token *current(parser *state) {
     for (;;) {

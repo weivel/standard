@@ -40,7 +40,9 @@ static const char *const IMPORT_NAME_FIX =
     "use lowercase words joined by single hyphens or dots, for example \"text-store\" or \"store.cache\", and not "
     "a Windows device name with or without a dot after it (con, prn, aux, nul, com1 to com9, lpt1 to "
     "lpt9)";
-static const char *const API_FIX = "set api to the lowest API major version this plugin needs, for example 1";
+static const char *const CONTRACTS_FIX =
+    "write contracts as an object naming each contract the plugin was built with and its revision, from 1, for example "
+    "{\"weivel.c\": 1, \"weivel.log\": 1}";
 static const char *const LANGUAGE_FIX =
     "set language to the weivel implementation that loads this plugin, in lowercase words joined by single hyphens, "
     "for example \"c\", \"typescript\", \"java\" or \"rust\"";
@@ -329,20 +331,31 @@ static void check_import_name(validating *state, const weivel_json_value *root) 
     check_patterned_string(state, value, &path, &IMPORT_NAME_PATTERN, IMPORT_NAME_FIX);
 }
 
-static void check_api(validating *state, const weivel_json_value *root) {
-    const weivel_json_value *value = weivel_json_object_get(root, "api");
-    field_path path = {NULL, "api", 0};
-    double level = 0;
+static void check_revision(validating *state, const weivel_json_value *value, const field_path *path) {
+    double revision = 0;
+    if (!weivel_json_as_double(value, &revision) || !weivel_standard_is_whole_number(revision)) {
+        report_wrong_type(state, value, path, "a whole number", CONTRACTS_FIX);
+        return;
+    }
+    if (revision < 1) {
+        report(state, path, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "%s is below 1, the first revision", CONTRACTS_FIX);
+    }
+}
+
+static void check_contracts(validating *state, const weivel_json_value *root) {
+    const weivel_json_value *value = weivel_json_object_get(root, "contracts");
+    field_path path = {NULL, "contracts", 0};
+    size_t at;
     if (value == NULL) {
-        report_missing(state, NULL, "api", API_FIX);
+        report_missing(state, NULL, "contracts", CONTRACTS_FIX);
         return;
     }
-    if (!weivel_json_as_double(value, &level) || !weivel_standard_is_whole_number(level)) {
-        report_wrong_type(state, value, &path, "a whole number", API_FIX);
+    if (!check_type(state, value, &path, WEIVEL_JSON_OBJECT, "an object", CONTRACTS_FIX)) {
         return;
     }
-    if (level < 1) {
-        report(state, &path, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "%s is below 1, the lowest API version", API_FIX);
+    for (at = 0; at < weivel_json_object_size(value); at++) {
+        field_path member = {&path, weivel_json_object_key_at(value, at), 0};
+        check_revision(state, weivel_json_object_value_at(value, at), &member);
     }
 }
 
@@ -727,6 +740,66 @@ static void check_entry_once_capabilities_are_provided(validating *state, const 
     }
 }
 
+/** V3, for one id: a contract nobody named would be compared with nothing, so the plugin would meet any revision. */
+static void check_is_named(validating *state, const weivel_json_value *contracts, const char *id) {
+    field_path parent = {NULL, "contracts", 0};
+    field_path missing = {&parent, id, 0};
+    char *text;
+    if (weivel_json_object_get(contracts, id) != NULL || (text = claim_path(state, &missing)) == NULL) {
+        return;
+    }
+    record(state, text, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD,
+           weivel_standard_format_text("contracts does not name \"%s\", which the manifest provides, consumes or is "
+                                       "loaded by", id),
+           weivel_standard_format_text("add \"%s\" with the revision the plugin was built with", id));
+}
+
+/** An entry that is no id, or one `matches` refuses, is reported where it stands and names nothing here. */
+static void check_every_id_is_named(validating *state, const weivel_json_value *contracts,
+                                    const weivel_json_value *declared, const char *side,
+                                    weivel_standard_pattern_matcher matches) {
+    const weivel_json_value *list =
+        is_kind(declared, WEIVEL_JSON_OBJECT) ? weivel_json_object_get(declared, side) : NULL;
+    size_t at;
+    for (at = 0; is_kind(list, WEIVEL_JSON_ARRAY) && at < weivel_json_array_length(list); at++) {
+        const weivel_json_value *entry = weivel_json_array_at(list, at);
+        const char *id = matches == NULL ? service_id_of(entry) : weivel_json_as_string(entry);
+        if (id != NULL && id[0] != '\0' && !holds_nul(entry, id) && (matches == NULL || matches(id, strlen(id)))) {
+            check_is_named(state, contracts, id);
+        }
+    }
+}
+
+static void check_the_language_is_named(validating *state, const weivel_json_value *root,
+                                        const weivel_json_value *contracts) {
+    const char *language = weivel_json_as_string(weivel_json_object_get(root, "language"));
+    char *id;
+    if (language == NULL || !weivel_standard_matches_language(language, strlen(language))) {
+        return;
+    }
+    id = weivel_standard_format_text("weivel.%s", language);
+    if (id == NULL) {
+        out_of_memory(state);
+        return;
+    }
+    check_is_named(state, contracts, id);
+    weivel_standard_memory_release(id);
+}
+
+static void check_contracts_name_everything(validating *state, const weivel_json_value *root) {
+    const weivel_json_value *contracts = weivel_json_object_get(root, "contracts");
+    const weivel_json_value *capabilities = weivel_json_object_get(root, "capabilities");
+    const weivel_json_value *services = weivel_json_object_get(root, "services");
+    if (!is_kind(contracts, WEIVEL_JSON_OBJECT)) {
+        return;
+    }
+    check_the_language_is_named(state, root, contracts);
+    check_every_id_is_named(state, contracts, capabilities, "provides", weivel_standard_matches_capability_id);
+    check_every_id_is_named(state, contracts, capabilities, "consumes", weivel_standard_matches_capability_id);
+    check_every_id_is_named(state, contracts, services, "provides", NULL);
+    check_every_id_is_named(state, contracts, services, "consumes", NULL);
+}
+
 static void check_document(validating *state, const weivel_json_value *root) {
     field_path permissions = {NULL, "permissions", 0};
     field_path targets = {NULL, "targets", 0};
@@ -735,7 +808,7 @@ static void check_document(validating *state, const weivel_json_value *root) {
     }
     state->import_name = weivel_json_as_string(weivel_json_object_get(root, "importName"));
     check_import_name(state, root);
-    check_api(state, root);
+    check_contracts(state, root);
     check_language(state, root);
     check_entry(state, root);
     check_string_list(state, weivel_json_object_get(root, "targets"), &targets, 0, NULL);
@@ -745,6 +818,7 @@ static void check_document(validating *state, const weivel_json_value *root) {
     check_events(state, root);
     check_dependencies(state, root);
     check_entry_once_capabilities_are_provided(state, root);
+    check_contracts_name_everything(state, root);
 }
 
 static void release_found(found_paths *found) {
