@@ -42,6 +42,10 @@ function is not compared.
 Every service and every contract states its `revision`, a whole number from 1: which revision of its contract the
 library serves, as its header says it ([revisions.md](revisions.md)).
 
+A service may state `"hostOnly": true`: the library offers it to the host that loads it and to no plugin. Every language
+binds it for the host and registers it for nobody, so a plugin that needs it is refused and one that only wishes for it
+goes without, as if the service were not there. Its revision is still checked against its description.
+
 ## Reading it
 
 The reader refuses the first field that breaks a rule, naming its path (as `services[0].functions[1].symbol`) and a

@@ -58,6 +58,11 @@ typedef struct weivel_standard_library_service {
      * library whose two differ.
      */
     uint32_t revision;
+    /**
+     * 1 for a service the library offers the host that loads it and no plugin, 0 for any other. A host binds it for
+     * itself, and to a plugin it is as if nobody offered it.
+     */
+    uint32_t host_only;
 } weivel_standard_library_service;
 
 /**

@@ -97,6 +97,7 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library_service, functions);
     FIELD(weivel_standard_library_service, function_count);
     FIELD(weivel_standard_library_service, revision);
+    FIELD(weivel_standard_library_service, host_only);
     SIZE(weivel_standard_library_service);
     FIELD(weivel_standard_library_contract, capability);
     FIELD(weivel_standard_library_contract, description);

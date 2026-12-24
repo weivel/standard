@@ -382,12 +382,24 @@ static int check_revision(checking *state, const weivel_json_value *object, cons
                   "set %s to the revision the header's `@revision` states, for example 1");
 }
 
+static int is_host_only(const weivel_json_value *service) {
+    int host_only = 0;
+    return weivel_json_as_bool(weivel_json_object_get(service, "hostOnly"), &host_only) && host_only;
+}
+
+static int check_host_only(checking *state, const weivel_json_value *service, const field_path *parent) {
+    const weivel_json_value *value = weivel_json_object_get(service, "hostOnly");
+    field_path path = {parent, "hostOnly", 0};
+    return value == NULL || weivel_json_kind_of(value) == WEIVEL_JSON_BOOL ||
+           refuse_wrong_type(state, value, &path, "true or false");
+}
+
 static int check_service(checking *state, const weivel_json_value *service, const field_path *path) {
     return check_object(state, service, path) &&
            check_text_field(state, service, path, &SERVICE_ID) &&
            check_list(state, service, path, "functions", check_function) &&
            check_definition_alone(state, service, path) && check_description(state, service, path) &&
-           check_revision(state, service, path);
+           check_revision(state, service, path) && check_host_only(state, service, path);
 }
 
 static int declares_only_definitions(const weivel_json_value *root) {
@@ -535,6 +547,7 @@ static void fill_services(library_storage *storage, const weivel_json_value *ser
         storage->services[at].id = text_of(service, "id");
         storage->descriptions[at] = text_of(service, DESCRIPTION.key);
         storage->services[at].revision = revision_of(service);
+        storage->services[at].host_only = (uint32_t)is_host_only(service);
         storage->services[at].functions = next;
         storage->services[at].function_count = weivel_json_array_length(functions);
         for (index = 0; index < weivel_json_array_length(functions); index++) {
