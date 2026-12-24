@@ -199,7 +199,8 @@ static const weivel_standard_described_type definition_types[] = {
      .blocking_count = COUNT_OF(blocking),                         \
      .definitions = nested_array,                                  \
      .definition_count = nested_count,                             \
-     .answered_by = described_walker_definition}
+     .answered_by = described_walker_definition,                   \
+     .revision = 1}
 
 static const weivel_standard_description broken_offset = WALKER_OF(offset_types, definitions, COUNT_OF(definitions));
 
