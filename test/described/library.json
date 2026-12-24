@@ -4,14 +4,16 @@
   "services": [
     {
       "id": "described-mirror",
+      "revision": 1,
       "description": "described_mirror_description",
       "functions": [{ "name": "definition", "symbol": "described_mirror_definition", "kind": "definition" }]
     },
     {
       "id": "described-walker",
+      "revision": 1,
       "description": "described_walker_description",
       "functions": [{ "name": "definition", "symbol": "described_walker_definition", "kind": "definition" }]
     }
   ],
-  "contracts": [{ "capability": "described.mirroring", "description": "described_mirror_description" }]
+  "contracts": [{ "capability": "described.mirroring", "revision": 1, "description": "described_mirror_description" }]
 }

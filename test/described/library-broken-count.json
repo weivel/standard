@@ -4,11 +4,13 @@
   "services": [
     {
       "id": "described-mirror",
+      "revision": 1,
       "description": "described_mirror_description",
       "functions": [{ "name": "definition", "symbol": "described_mirror_definition", "kind": "definition" }]
     },
     {
       "id": "described-walker",
+      "revision": 1,
       "description": "described_broken_count_description",
       "functions": [{ "name": "definition", "symbol": "described_walker_definition", "kind": "definition" }]
     }

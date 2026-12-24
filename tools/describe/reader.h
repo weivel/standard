@@ -92,6 +92,10 @@
  * is no scalar or text of the cancelled operation's inputs or of another kind or enum, an input no copy can fill, and
  * two operations cancelling one.
  *
+ * Revisions. A definition's doc may carry `@revision <number>`, once: which revision of its contract the header declares,
+ * from 1, which the description then says. It covers every struct the definition reaches, so a tag on a struct that is no
+ * definition is refused. Without it the description says 0, no revision.
+ *
  * Shapes. A struct whose first member is `uint32_t size` must say `First shape ends at `<member>`` in its doc (or
  * `first shape ends at`, as after "Its"), the member or a definition's operation, two such lines agreeing; a struct
  * without a leading size must not.

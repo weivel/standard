@@ -139,7 +139,8 @@ not police it.
 `weivel-describe` writes a description from a library's own header, so a description is never typed by hand and cannot
 drift from the struct it describes. It is not a C parser: it reads the few forms a weivel definition is written in and
 refuses everything else, so a header it accepts is described whole or not at all. The accepted forms, the count and
-enum binding rules and the `@blocking`, `@borrows` and `@cancels` tags are stated at the head of `tools/describe/reader.h`. It takes a definition
+enum binding rules and the `@blocking`, `@borrows`, `@cancels` and `@revision` tags are stated at the head of
+`tools/describe/reader.h`; what a revision is, is [revisions.md](revisions.md)'s. It takes a definition
 described elsewhere by its symbol, so a library that nests one of the standard's definitions declares that symbol and
 does not describe it again. Given the function answering the definition (`--answered-by`), it names it in the
 description and declares it, with the export macro, unless a header it read declares it, so a misspelt function is a

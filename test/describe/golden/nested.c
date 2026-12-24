@@ -78,7 +78,8 @@ static const weivel_standard_description nested_probe_counter_description = {
     .borrowing = NULL,
     .borrowing_count = 0,
     .cancels = NULL,
-    .cancel_count = 0};
+    .cancel_count = 0,
+    .revision = 0u};
 
 static const weivel_standard_described_member nested_probe_lease_members[] = {
     {.name = "size",
@@ -201,7 +202,8 @@ static const weivel_standard_description nested_description = {
     .borrowing = NULL,
     .borrowing_count = 0,
     .cancels = NULL,
-    .cancel_count = 0};
+    .cancel_count = 0,
+    .revision = 0u};
 
 const weivel_standard_description *probe_remote_description(void);
 

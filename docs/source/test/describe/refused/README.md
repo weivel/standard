@@ -76,6 +76,9 @@ One header per way a header can fall outside the description grammar, each of wh
 - [repeated_member.h](../../../../../test/describe/refused/repeated_member.h) - two members with one name
 - [repeated_struct.h](../../../../../test/describe/refused/repeated_struct.h) - two structs with one name
 - [returns_other.h](../../../../../test/describe/refused/returns_other.h) - an operation that returns something other than the status
+- [revision_not_a_number.h](../../../../../test/describe/refused/revision_not_a_number.h) - a `@revision` naming no number
+- [revision_of_a_struct.h](../../../../../test/describe/refused/revision_of_a_struct.h) - a `@revision` on a struct that is no definition
+- [revision_twice.h](../../../../../test/describe/refused/revision_twice.h) - a definition tagged `@revision` twice
 - [shape_undeclared.h](../../../../../test/describe/refused/shape_undeclared.h) - a first shape that names a member the struct does not have
 - [struct_by_value_parameter.h](../../../../../test/describe/refused/struct_by_value_parameter.h) - a struct passed by value
 - [struct_held_by_itself.h](../../../../../test/describe/refused/struct_held_by_itself.h) - a struct that holds itself by value

@@ -361,11 +361,33 @@ static int check_description(checking *state, const weivel_json_value *service, 
                   "remove %s, or declare the service's definition as its only function");
 }
 
+/** The revision `object` states, 0 when it is no whole number from 1 to 4294967295. */
+static uint32_t revision_of(const weivel_json_value *object) {
+    int64_t revision = 0;
+    const weivel_json_value *value = weivel_json_object_get(object, "revision");
+    return weivel_json_as_int64(value, &revision) && revision >= 1 && revision <= UINT32_MAX ? (uint32_t)revision : 0;
+}
+
+static int check_revision(checking *state, const weivel_json_value *object, const field_path *parent) {
+    const weivel_json_value *value = weivel_json_object_get(object, "revision");
+    field_path path = {parent, "revision", 0};
+    if (value == NULL) {
+        return refuse_missing(state, &path);
+    }
+    if (weivel_json_kind_of(value) != WEIVEL_JSON_NUMBER) {
+        return refuse_wrong_type(state, value, &path, "a whole number");
+    }
+    return revision_of(object) != 0 ||
+           refuse(state, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, &path, "is no whole number from 1 to 4294967295",
+                  "set %s to the revision the header's `@revision` states, for example 1");
+}
+
 static int check_service(checking *state, const weivel_json_value *service, const field_path *path) {
     return check_object(state, service, path) &&
            check_text_field(state, service, path, &SERVICE_ID) &&
            check_list(state, service, path, "functions", check_function) &&
-           check_definition_alone(state, service, path) && check_description(state, service, path);
+           check_definition_alone(state, service, path) && check_description(state, service, path) &&
+           check_revision(state, service, path);
 }
 
 static int declares_only_definitions(const weivel_json_value *root) {
@@ -393,7 +415,7 @@ static int check_release_needed(checking *state, const weivel_json_value *root) 
 
 static int check_contract(checking *state, const weivel_json_value *contract, const field_path *path) {
     return check_object(state, contract, path) && check_text_field(state, contract, path, &CAPABILITY) &&
-           check_text_field(state, contract, path, &DESCRIPTION);
+           check_text_field(state, contract, path, &DESCRIPTION) && check_revision(state, contract, path);
 }
 
 static const char *capability_at(const weivel_json_value *contracts, size_t at) {
@@ -512,6 +534,7 @@ static void fill_services(library_storage *storage, const weivel_json_value *ser
         size_t index;
         storage->services[at].id = text_of(service, "id");
         storage->descriptions[at] = text_of(service, DESCRIPTION.key);
+        storage->services[at].revision = revision_of(service);
         storage->services[at].functions = next;
         storage->services[at].function_count = weivel_json_array_length(functions);
         for (index = 0; index < weivel_json_array_length(functions); index++) {
@@ -526,6 +549,7 @@ static void fill_contracts(library_storage *storage, const weivel_json_value *co
         const weivel_json_value *contract = weivel_json_array_at(contracts, at);
         storage->contracts[at].capability = text_of(contract, CAPABILITY.key);
         storage->contracts[at].description = text_of(contract, DESCRIPTION.key);
+        storage->contracts[at].revision = revision_of(contract);
     }
 }
 

@@ -233,6 +233,8 @@ typedef struct weivel_standard_host_next {
  * One that arrives during a later call, as during a blocking `tick`, takes effect once that call returns: the program
  * calls `stop` next, and no further `tick`. One that arrives while an ACTION run's action runs takes effect once
  * `finished` has been told how it ended. First shape ends at `release_refusal`.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_host {
     uint32_t size;

@@ -323,6 +323,13 @@ typedef struct weivel_standard_description {
      */
     const weivel_standard_described_cancel *cancels;
     size_t cancel_count;
+    /**
+     * Which revision of its contract this describes, from 1: a revision only adds to the one before it, so it is what
+     * weivel_supports compares (`weivel/core.h`). 0 when nothing says so, as in a description made at run time, one
+     * received from another program, or one whose `size` ends before it. It is no part of the canonical form, so it
+     * parts no two programs whose contracts are alike.
+     */
+    uint32_t revision;
 } weivel_standard_description;
 
 /** How deep `definitions` may nest below the description checked: a description nested deeper is refused. */

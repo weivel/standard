@@ -571,7 +571,8 @@ static const weivel_standard_description probe_description = {
     .borrowing = NULL,
     .borrowing_count = 0,
     .cancels = NULL,
-    .cancel_count = 0};
+    .cancel_count = 0,
+    .revision = 0u};
 
 WEIVEL_STANDARD_API const weivel_standard_description *probe_description_of(void);
 

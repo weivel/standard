@@ -148,6 +148,8 @@ typedef struct weivel_standard_settings_file {
 /**
  * The settings a host reads, served under WEIVEL_STANDARD_SERVICE_CONFIG. A key is NUL-terminated UTF-8. First shape
  * ends at `release_refusal`.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_config {
     uint32_t size;
@@ -232,6 +234,8 @@ typedef struct weivel_standard_secret {
  * required; a refusal is the consumer's empty one, or NULL for none. First shape ends at `release_refusal`.
  *
  * @implNote `remove` and not `delete`, so the header stays includable from C++, where `delete` is a keyword.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_secrets {
     uint32_t size;
@@ -267,6 +271,8 @@ typedef struct weivel_standard_secrets {
  * `*directory` to a NUL-terminated UTF-8 absolute path the provider owns, the same on every call and valid while the
  * definition is, so nothing is released; it answers OK, or MALFORMED for a NULL `directory`. Whether the directory
  * exists yet is not promised. First shape ends at `plugin`.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_paths {
     uint32_t size;
@@ -294,6 +300,8 @@ typedef enum weivel_standard_log_level {
 /**
  * The log a host writes, served under WEIVEL_STANDARD_SERVICE_LOG. Where an entry goes, how it is formatted and which
  * levels are kept are the provider's. First shape ends at `release_refusal`.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_log {
     uint32_t size;

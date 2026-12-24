@@ -242,7 +242,8 @@ static const weivel_standard_description cancels_description = {
     .borrowing = NULL,
     .borrowing_count = 0,
     .cancels = cancels_cancels,
-    .cancel_count = sizeof(cancels_cancels) / sizeof(cancels_cancels[0])};
+    .cancel_count = sizeof(cancels_cancels) / sizeof(cancels_cancels[0]),
+    .revision = 4u};
 
 const weivel_standard_description *cancels_description_of(void);
 

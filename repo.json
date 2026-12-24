@@ -8,8 +8,8 @@
   "standards": [
     {
       "name": "standard",
-      "version": 15,
-      "oldest": 2
+      "version": 16,
+      "oldest": 16
     }
   ],
   "dependencies": [

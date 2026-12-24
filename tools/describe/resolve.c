@@ -514,6 +514,60 @@ static describe_outcome read_first_shape(resolving *state, describe_type *type, 
     return DESCRIBE_DONE;
 }
 
+#define REVISION_TAG "@revision"
+
+/** The next `@revision` tag of its own in `doc` from `from`, or NULL. */
+static const char *find_revision(const char *doc, const char *from) {
+    size_t length = strlen(REVISION_TAG);
+    const char *found = strstr(from, REVISION_TAG);
+    while (found != NULL &&
+           ((found != doc && found[-1] != ' ') || (found[length] != ' ' && found[length] != '\0'))) {
+        found = strstr(found + 1, REVISION_TAG);
+    }
+    return found;
+}
+
+/** The whole number from 1 to 4294967295 that the word at `text` is, or 0. */
+static uint32_t revision_at(const char *text) {
+    uint64_t revision = 0;
+    size_t digits = strspn(text, "0123456789");
+    size_t at;
+    if (digits == 0 || digits > 10 || text[0] == '0' || (text[digits] != ' ' && text[digits] != '\0')) {
+        return 0;
+    }
+    for (at = 0; at < digits; at++) {
+        revision = revision * 10 + (uint64_t)(text[at] - '0');
+    }
+    return revision > UINT32_MAX ? 0 : (uint32_t)revision;
+}
+
+static describe_outcome resolve_revision(resolving *state, describe_type *type) {
+    const char *found = type->doc == NULL ? NULL : find_revision(type->doc, type->doc);
+    const char *number;
+    if (found == NULL) {
+        return DESCRIBE_DONE;
+    }
+    if (!type->definition) {
+        return describe_refuse(state->refusal, type->where.file, type->where.line,
+                               "`%s` is tagged `@revision` and is no definition; a definition's revision covers every "
+                               "struct it reaches, so take the tag off it",
+                               type->name);
+    }
+    number = found + strlen(REVISION_TAG);
+    type->revision = revision_at(number[0] == ' ' ? number + 1 : number);
+    if (type->revision == 0) {
+        return describe_refuse(state->refusal, type->where.file, type->where.line,
+                               "the `@revision` of `%s` is followed by no whole number from 1 to 4294967295, for "
+                               "example `@revision 1`",
+                               type->name);
+    }
+    if (find_revision(type->doc, number) != NULL) {
+        return describe_refuse(state->refusal, type->where.file, type->where.line, "`%s` is tagged `@revision` twice",
+                               type->name);
+    }
+    return DESCRIBE_DONE;
+}
+
 static describe_outcome resolve_shape(resolving *state, describe_type *type) {
     text_span shape;
     describe_outcome outcome;
@@ -1448,6 +1502,9 @@ describe_outcome describe_resolve(describe_model *model, const describe_names *n
     state.visited = weivel_standard_memory_allocate_zeroed(model->type_count + 1, 1);
     state.holds = weivel_standard_memory_allocate_zeroed(model->type_count + 1, 1);
     outcome = state.visited == NULL || state.holds == NULL ? DESCRIBE_OUT_OF_MEMORY : every_type(&state, resolve_shape);
+    if (outcome == DESCRIBE_DONE) {
+        outcome = every_type(&state, resolve_revision);
+    }
     if (outcome == DESCRIBE_DONE) {
         outcome = every_type(&state, resolve_kinds);
     }

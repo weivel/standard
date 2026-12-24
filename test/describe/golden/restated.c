@@ -228,7 +228,8 @@ static const weivel_standard_description restated_description = {
     .borrowing = NULL,
     .borrowing_count = 0,
     .cancels = NULL,
-    .cancel_count = 0};
+    .cancel_count = 0,
+    .revision = 0u};
 
 const weivel_standard_description *probe_restated_description(void);
 

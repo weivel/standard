@@ -39,6 +39,9 @@ alike. A capability id has one grammar wherever it is written, lowercase words j
 capability is published once, and a contract's description answers no definition, so its answering
 function is not compared.
 
+Every service and every contract states its `revision`, a whole number from 1: which revision of its contract the
+library serves, as its header says it ([revisions.md](revisions.md)).
+
 ## Reading it
 
 The reader refuses the first field that breaks a rule, naming its path (as `services[0].functions[1].symbol`) and a

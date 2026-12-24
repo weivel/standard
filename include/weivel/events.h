@@ -78,6 +78,8 @@ typedef struct weivel_standard_event_listener {
  * only on a topic its manifest lists in `events.publishes`, and subscribes only to one it lists in
  * `events.subscribes`. Once the host program closes the plugin's events, with its scope, every subscription it holds
  * hears nothing more, and `publish` and `subscribe` answer REFUSED. First shape ends at `release_refusal`.
+ *
+ * @revision 1
  */
 typedef struct weivel_standard_events {
     uint32_t size;
