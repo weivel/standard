@@ -2,6 +2,7 @@ A neutral C library of two definition services, the mirror and the walker, descr
 
 <!-- generated: source-children -->
 - [broken.c](../../../../test/described/broken.c) - three copies of the walker's description, each with one fault, written by hand
+- [contracts.txt](../../../../test/described/contracts.txt) - what the library's contracts held when they were last recorded, which `weivel-record` compares them with
 - [described.c](../../../../test/described/described.c) - the mirror and the walker, the two definitions the tests bind
 - [described.h](../../../../test/described/described.h) - their declarations, in every member kind
 - [loader.c](../../../../test/described/loader.c) - loading the shared library at run time on each platform

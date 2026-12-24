@@ -1,0 +1,32 @@
+# Runs weivel-record over the described library as a repo does: check with no record, write, check, a contract that broke,
+# write refusing it, and replace taking it.
+file(REMOVE_RECURSE ${WORK})
+file(MAKE_DIRECTORY ${WORK})
+set(record ${WORK}/contracts.txt)
+
+function(run_record mode wanted_code wanted_words)
+    execute_process(COMMAND ${RECORD} ${mode} ${LIBRARY} ${DECLARATION} ${record}
+        RESULT_VARIABLE code ERROR_VARIABLE words OUTPUT_VARIABLE ignored)
+    if(NOT code EQUAL wanted_code)
+        message(FATAL_ERROR "${mode} answered ${code}, wanted ${wanted_code}: ${words}")
+    endif()
+    string(FIND "${words}" "${wanted_words}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "${mode} said \"${words}\", wanted \"${wanted_words}\"")
+    endif()
+endfunction()
+
+run_record(check 1 "weivel-record write")
+run_record(write 0 "")
+run_record(check 0 "")
+file(READ ${record} recorded)
+string(REPLACE "operation described_mirror reflect status" "operation described_mirror mirrored status" broken "${recorded}")
+if(broken STREQUAL recorded)
+    message(FATAL_ERROR "the record names no operation `reflect`")
+endif()
+file(WRITE ${record} "${broken}")
+run_record(check 1 "the operation `mirrored` is gone")
+run_record(write 1 "the operation `mirrored` is gone")
+run_record(replace 0 "")
+run_record(check 0 "")
+run_record(sideways 2 "usage")

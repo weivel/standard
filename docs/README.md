@@ -9,6 +9,7 @@ The weivel standard is the shared layer weivel ships beside its core: one C libr
 - [manifests.md](manifests.md) - reading a manifest, validating it against the published schema, and loading it with both in one call
 - [mirrors.md](mirrors.md) - the mirror list, expanding a template for a hash, and verifying a download
 - [replacing.md](replacing.md) - which parts of the standard are replaceable, and what a replacement still owes the core and the languages
+- [revisions.md](revisions.md) - the number each contract carries, what a revision may change, and the record that holds a library to it
 - [services.md](services.md) - the config, secrets, paths, log, scope and host definitions and the value tree they hand data in
 - [source/](source/) - the source mirror: one doc per source folder that holds code, and at its root how to build, test and run
 - [validation.md](validation.md) - the two rules the validator applies beside the schema, V1 and V2

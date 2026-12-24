@@ -146,6 +146,8 @@ set_target_properties(weivel_standard_shared PROPERTIES
 
 add_subdirectory(tools/describe)
 include(cmake/weivel_describe.cmake)
+add_subdirectory(tools/record)
+include(cmake/weivel_record.cmake)
 
 function(standard_descriptions target)
     set(headers ${PROJECT_SOURCE_DIR}/include/weivel)
