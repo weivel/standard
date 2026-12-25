@@ -51,7 +51,7 @@ function(weivel_check_contracts target)
         return()
     endif()
     get_filename_component(declaration ${CHECKED_DECLARATION} ABSOLUTE)
-    set(stamp ${CMAKE_CURRENT_BINARY_DIR}/weivel_contracts/${target}.checked)
+    set(stamp ${CMAKE_CURRENT_BINARY_DIR}/${target}.checked)
     add_custom_command(OUTPUT ${stamp}
         COMMAND weivel-library check ${declaration} $<TARGET_FILE:${target}>
         COMMAND ${CMAKE_COMMAND} -E touch ${stamp}
