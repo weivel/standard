@@ -696,21 +696,18 @@ static void refuses_a_call_without_a_text(void) {
     weivel_standard_refusal_release(&refusal);
     CHECK(weivel_standard_read_contracts("", 0, NULL, &refusal) == WEIVEL_STATUS_MALFORMED);
     weivel_standard_refusal_release(&refusal);
-    weivel_standard_contracts_keep(NULL);
     weivel_standard_contracts_release(NULL);
     CHECK(weivel_standard_contract_named(NULL, "a") == NULL);
     CHECK(weivel_standard_contracts_all(NULL, &count) == NULL && count == 0);
 }
 
-static void outlives_its_text_and_every_hold_but_the_last(void) {
+static void outlives_its_text(void) {
     char *text = kept_text();
     size_t length = strlen(text);
     weivel_standard_contracts *contracts = read_or_say("the kept text", text, length);
     const weivel_standard_contract *words;
     memset(text, 'x', length);
     free(text);
-    weivel_standard_contracts_keep(contracts);
-    weivel_standard_contracts_release(contracts);
     words = weivel_standard_contract_named(contracts, "example.words");
     CHECK(words != NULL && weivel_standard_description_check(words->description, NULL) == WEIVEL_STATUS_OK);
     weivel_standard_contracts_release(contracts);
@@ -736,7 +733,7 @@ int main(void) {
     holds_as_many_contracts_as_it_may();
     refuses_a_text_of_no_contract();
     refuses_a_call_without_a_text();
-    outlives_its_text_and_every_hold_but_the_last();
+    outlives_its_text();
     weivel_standard_contracts_release(kept);
     free(text);
     return check_summary("contracts_read_test");

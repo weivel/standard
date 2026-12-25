@@ -13,8 +13,6 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [closures_forbidden_test.c](../../../test/closures_forbidden_test.c) - on Windows, a make under Arbitrary Code Guard refused with PLATFORM_REFUSED, not out of memory
 - [closures_memory_test.c](../../../test/closures_memory_test.c) - making a definition with each allocation failing in turn, and every closure freed by its release
 - [closures_test.c](../../../test/closures_test.c) - definitions made from the probe's description and a forty-operation one of twelve doubles, called through their structs, from eight threads at once
-- [contracts_bound_test.c](../../../test/contracts_bound_test.c) - a table bound through a text and called after everybody else let the set go
-- [contracts_count_test.c](../../../test/contracts_count_test.c) - a set kept and let go from eight threads at once, freed by the last
 - [contracts_fingerprints_test.c](../../../test/contracts_fingerprints_test.c) - the fingerprint of every contract of `contracts/` against the one recorded
 - [contracts_limits_test.c](../../../test/contracts_limits_test.c) - each limit of the reader reached and passed by one, on a small stack
 - [contracts_memory_test.c](../../../test/contracts_memory_test.c) - reading a text with each allocation failing in turn
