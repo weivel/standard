@@ -1,4 +1,6 @@
+weivel-contracts 1
 contract described-mirror 1
+  answered-by described_mirror_definition
 definition described_mirror 14
 operation described_mirror reflect status
   parameter context context input none - - -
@@ -128,6 +130,7 @@ enum described_mirror described_tier
   entry DESCRIBED_TIER_LOW 0
   entry DESCRIBED_TIER_HIGH 7
 contract described-walker 1
+  answered-by described_walker_definition
 definition described_walker 5
 operation described_walker open status
   parameter context context input none - - -
@@ -192,6 +195,7 @@ struct described_counter described_counter sized 2
   member size u32 none - - -
   member context context none - - -
 contract described.mirroring 1
+  provided-by-plugins
 definition described_mirror 14
 operation described_mirror reflect status
   parameter context context input none - - -
@@ -320,3 +324,4 @@ enum described_mirror described_shade
 enum described_mirror described_tier
   entry DESCRIBED_TIER_LOW 0
   entry DESCRIBED_TIER_HIGH 7
+end 326

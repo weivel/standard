@@ -150,10 +150,12 @@ set_target_properties(weivel_standard_shared PROPERTIES
     C_VISIBILITY_PRESET hidden
     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
 
+add_subdirectory(tools/contracts)
 add_subdirectory(tools/describe)
 include(cmake/weivel_describe.cmake)
 add_subdirectory(tools/record)
 include(cmake/weivel_record.cmake)
+#add_subdirectory(tools/library)
 
 function(standard_descriptions target)
     set(headers ${PROJECT_SOURCE_DIR}/include/weivel)

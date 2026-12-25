@@ -1,4 +1,4 @@
-#include "symbols.h"
+#include "loaded.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -18,7 +18,7 @@ static HMODULE load_whole(const wchar_t *path) {
     return module;
 }
 
-void *record_open(const char *path) {
+void *loaded_open(const char *path) {
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     wchar_t *wide = length <= 0 ? NULL : weivel_standard_memory_allocate((size_t)length * sizeof *wide);
     HMODULE module = NULL;
@@ -29,13 +29,13 @@ void *record_open(const char *path) {
     return (void *)module;
 }
 
-record_description_symbol record_symbol(void *module, const char *name) {
+loaded_function loaded_symbol(void *module, const char *name) {
     FARPROC found = GetProcAddress((HMODULE)module, name);
-    record_description_symbol function = NULL;
+    loaded_function function = NULL;
     memcpy(&function, &found, sizeof function);
     return function;
 }
 
-void record_close(void *module) {
+void loaded_close(void *module) {
     FreeLibrary((HMODULE)module);
 }

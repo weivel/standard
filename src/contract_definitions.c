@@ -440,9 +440,8 @@ static int read_enums(contract_reading *state, description_t *description) {
 /* A definition. */
 
 /** The contract a nested definition was copied from: a plugin is held to its revision. */
-static int read_origin(contract_reading *state, description_t *description, int is_nested) {
+static int read_origin(contract_reading *state, contract_definition *definition, int is_nested) {
     const contract_line *line = contract_take_line(state, CONTRACT_WORD_OF);
-    const char *id;
     if (line == NULL) {
         return 1;
     }
@@ -450,7 +449,8 @@ static int read_origin(contract_reading *state, description_t *description, int 
         return contract_refuse_line(state, line, "says of which contract the contract's own definition is", NULL,
                                     "write `of` below nested definitions only");
     }
-    return contract_read_id(state, line, &id) && contract_read_revision(state, line, &description->revision);
+    return contract_read_id(state, line, &definition->origin) &&
+           contract_read_revision(state, line, &definition->description->revision);
 }
 
 static int holds_every_member_in_first_shape(const description_t *description) {
@@ -494,7 +494,7 @@ int contract_read_definition(contract_reading *state, contract_definition *defin
     definition->description = description;
     definition->line = line->number;
     if (!contract_read_name(state, line, 1, &description->definition) || !read_number(state, line, 2, &operations) ||
-        !read_origin(state, description, is_nested) || !read_operations(state, description) ||
+        !read_origin(state, definition, is_nested) || !read_operations(state, description) ||
         !read_structs(state, description) || !read_enums(state, description)) {
         return 0;
     }

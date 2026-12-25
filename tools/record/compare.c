@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define DAMAGED "the record is damaged, so nothing can be compared with it: bring back the one last committed"
+
 /** Whole lines, from `start` up to `end`. */
 typedef struct span {
     const char *start;
@@ -17,8 +19,11 @@ typedef struct word {
 
 typedef struct comparing {
     const record_source *source;
-    record_text *why;
-    /** The contract compared, as it was recorded and as it is, without its own line. */
+    written_text *why;
+    /** Both texts whole, but for their first and last lines. */
+    span before;
+    span after;
+    /** The contract compared, as it was recorded and as it is, without its own line and any marked one. */
     word id;
     unsigned long revision;
     span recorded;
@@ -166,7 +171,7 @@ static record_verdict breaks(comparing *state, span section, const char *what) {
     word name = word_of(section, name_words(section) - 1);
     size_t base;
     unsigned long number = next_number(state->id, &base);
-    record_put(state->why,
+    written_put(state->why,
                "this breaks what was built with %.*s %lu: the %.*s `%.*s` %s. Leave it as it was recorded and add beside "
                "it, or publish the change as %.*s.%lu",
                (int)state->id.length, state->id.start, state->revision, (int)kind.length, kind.start, (int)name.length,
@@ -301,9 +306,20 @@ static int is_held_by_value(span sections, word definition, word name) {
     return 0;
 }
 
+/** A nested contract may only be a later revision of the one it was, since plugins are held to its number. */
+static int keeps_its_origin(span recorded, span current) {
+    span before = body_of(recorded);
+    span after = body_of(current);
+    if (before.start >= before.end) {
+        return 1;
+    }
+    return after.start < after.end && words_equal(word_of(before, 1), word_of(after, 1)) &&
+           revision_of(after.start, after.end) >= revision_of(before.start, before.end);
+}
+
 static const weivel_standard_described_type *type_within(const weivel_standard_description *theirs, word definition,
                                                          word name) {
-    const weivel_standard_description description = record_description(theirs);
+    const weivel_standard_description description = written_description(theirs);
     const weivel_standard_described_type *found = NULL;
     size_t at;
     for (at = 0; word_is(definition, description.definition) && at < description.type_count; at++) {
@@ -317,16 +333,11 @@ static const weivel_standard_described_type *type_within(const weivel_standard_d
     return found;
 }
 
-static const char *symbol_of(const weivel_standard_library *library, word id) {
+static const weivel_standard_description *description_of(const record_source *source, word id) {
     size_t at;
-    for (at = 0; at < library->service_count; at++) {
-        if (word_is(id, library->services[at].id)) {
-            return library->descriptions[at];
-        }
-    }
-    for (at = 0; at < library->contract_count; at++) {
-        if (word_is(id, library->contracts[at].capability)) {
-            return library->contracts[at].description;
+    for (at = 0; at < source->contract_count; at++) {
+        if (word_is(id, source->contracts[at].id)) {
+            return source->contracts[at].description;
         }
     }
     return NULL;
@@ -384,9 +395,7 @@ static int begins_in_padding(const described_struct *grown, size_t count) {
 }
 
 static int grows_into_padding(const comparing *state, span recorded) {
-    const char *symbol = symbol_of(state->source->library, state->id);
-    const weivel_standard_description *description =
-        symbol == NULL ? NULL : state->source->describe(state->source->context, symbol);
+    const weivel_standard_description *description = description_of(state->source, state->id);
     described_struct grown;
     if (description == NULL) {
         return 0;
@@ -446,20 +455,62 @@ static record_verdict compare_section(comparing *state, span recorded) {
         return compare_enum(state, recorded, current);
     }
     if (lines_equal(recorded.start, recorded.end, current.start, current.end)) {
-        return RECORD_SAME;
+        return keeps_its_origin(recorded, current)
+                   ? RECORD_SAME
+                   : breaks(state, recorded, "is copied from an earlier revision or another contract");
     }
     return breaks(state, recorded,
                   word_is(kind, "definition") ? "has another first shape" : "is of another kind or reads other facts");
 }
 
+static int is_answering(const char *line, const char *end) {
+    return word_is(word_at(line, end, 0), "answered-by");
+}
+
+/** Whether both say the same but for the function answering the table, which only the library's own text names. */
+static int says_the_same(span first, span second) {
+    while (first.start < first.end && second.start < second.end) {
+        if (!(is_answering(first.start, first.end) && is_answering(second.start, second.end)) &&
+            !lines_equal(first.start, first.end, second.start, second.end)) {
+            return 0;
+        }
+        first.start = next_line(first.start, first.end);
+        second.start = next_line(second.start, second.end);
+    }
+    return first.start >= first.end && second.start >= second.end;
+}
+
+/** The whole of the contract, its marked lines included. */
+static span whole_contract(span text, word id) {
+    return sections_of(find_contract(text, id), text.end);
+}
+
 static record_verdict compare_revisions(comparing *state, unsigned long now) {
-    if (now > state->revision || (now == state->revision && spans_equal(state->recorded, state->current))) {
+    if (now > state->revision ||
+        (now == state->revision &&
+         says_the_same(whole_contract(state->before, state->id), whole_contract(state->after, state->id)))) {
         return RECORD_SAME;
     }
-    record_put(state->why,
+    written_put(state->why,
                "%.*s was recorded at revision %lu, differs now and says revision %lu: raise `@revision` in its header and "
                "`revision` in the declaration to %lu",
                (int)state->id.length, state->id.start, state->revision, now, state->revision + 1);
+    return RECORD_BREAKS;
+}
+
+/** Where a table comes from is who may offer it, so a contract that changes it is another one. */
+static record_verdict compare_table(comparing *state) {
+    word before = word_of(state->recorded, 0);
+    word now = word_of(state->current, 0);
+    if (!is_indented(state->recorded.start, state->recorded.end) ||
+        !is_indented(state->current.start, state->current.end) || words_equal(before, now)) {
+        return RECORD_SAME;
+    }
+    written_put(state->why,
+                "this breaks what was built with %.*s %lu: its table was %.*s and is %.*s. Leave that as it was "
+                "recorded, or publish the change under another id",
+                (int)state->id.length, state->id.start, state->revision, (int)before.length, before.start,
+                (int)now.length, now.start);
     return RECORD_BREAKS;
 }
 
@@ -469,7 +520,7 @@ static record_verdict compare_contract(comparing *state, const char *line, span 
     record_verdict verdict = RECORD_SAME;
     const char *at;
     if (found == NULL) {
-        record_put(state->why,
+        written_put(state->why,
                    "%.*s was recorded and the library offers it no more, which ends every plugin built with it: go on "
                    "offering it",
                    (int)state->id.length, state->id.start);
@@ -478,7 +529,12 @@ static record_verdict compare_contract(comparing *state, const char *line, span 
     state->revision = revision_of(line, before.end);
     state->recorded = sections_of(line, before.end);
     state->current = sections_of(found, after.end);
-    for (at = state->recorded.start; verdict == RECORD_SAME && at < state->recorded.end;) {
+    verdict = compare_table(state);
+    at = state->recorded.start;
+    while (is_indented(at, state->recorded.end)) {
+        at = next_line(at, state->recorded.end);
+    }
+    while (verdict == RECORD_SAME && at < state->recorded.end) {
         span section = section_at(at, state->recorded.end);
         verdict = compare_section(state, section);
         at = section.end;
@@ -499,14 +555,16 @@ static int is_one_of(word found, const char *const *words, size_t count) {
 /** Whether every line is one a record holds and lies in a contract; any other would be compared with nothing. */
 static int is_whole(span record) {
     static const char *const sections[] = {"definition", "operation", "struct", "enum", "function"};
-    static const char *const lines[] = {"parameter", "borrows", "blocks", "cancels", "member", "entry"};
+    static const char *const tables[] = {"answered-by", "provided-by-plugins", "made-at-run-time"};
+    static const char *const lines[] = {"parameter", "borrows", "blocks", "cancels", "copy", "of", "member", "entry"};
     const char *line = record.start;
     int in_contract = 0;
     int in_section = 0;
     for (; line < record.end; line = next_line(line, record.end)) {
         word first = word_at(line, record.end, 0);
         if (is_indented(line, record.end)) {
-            if (!in_section || !is_one_of(first, lines, sizeof lines / sizeof lines[0])) {
+            if (!is_one_of(first, in_section ? lines : tables,
+                           in_section ? sizeof lines / sizeof lines[0] : sizeof tables / sizeof tables[0])) {
                 return 0;
             }
             continue;
@@ -520,27 +578,93 @@ static int is_whole(span record) {
     return in_contract;
 }
 
-record_verdict record_compare(const record_source *source, const char *recorded, const char *current,
-                              record_text *why) {
-    span before = {recorded, recorded + strlen(recorded)};
-    span after = {current, current + strlen(current)};
+/** The lines between the first and the last, into `*body`; 0 for a text that has not both, or not as many. */
+static int find_body(const char *text, span *body) {
+    span whole = {text, text + strlen(text)};
+    const char *line = next_line(whole.start, whole.end);
+    unsigned long count = 1;
+    if (!word_is(word_of(whole, 0), "weivel-contracts") || !word_is(word_of(whole, 1), "1")) {
+        return 0;
+    }
+    body->start = line;
+    while (line < whole.end && !word_is(word_at(line, whole.end, 0), "end")) {
+        line = next_line(line, whole.end);
+        count++;
+    }
+    body->end = line;
+    return line < whole.end && next_line(line, whole.end) == whole.end &&
+           strtoul(word_at(line, whole.end, 1).start, NULL, 10) == count;
+}
+
+static size_t spaces_before(const char *line, const char *end) {
+    size_t spaces = 0;
+    while (line + spaces < end && line[spaces] == ' ') {
+        spaces++;
+    }
+    return spaces;
+}
+
+/** The lines without the marked ones and what stands below each, which say nothing that could break a contract. */
+static written_text without_marked(span lines) {
+    written_text left = {NULL, 0, 0, 0};
+    const char *line = lines.start;
+    written_put(&left, "%s", "");
+    while (line < lines.end) {
+        size_t spaces = spaces_before(line, lines.end);
+        const char *next = next_line(line, lines.end);
+        if (word_is(word_at(line, lines.end, 0), "?")) {
+            while (next < lines.end && spaces_before(next, lines.end) > spaces) {
+                next = next_line(next, lines.end);
+            }
+        } else {
+            written_put(&left, "%.*s", (int)(next - line), line);
+        }
+        line = next;
+    }
+    return left;
+}
+
+static span span_of(const written_text *text) {
+    span whole = {text->bytes, text->bytes + text->length};
+    return whole;
+}
+
+static record_verdict compare_contracts(comparing *whole, span before, span after) {
     const char *line;
-    if (!is_whole(before) && !spans_equal(before, after)) {
-        record_put(why, "the record is damaged, so nothing can be compared with it: bring back the one last committed");
-        return why->failed ? RECORD_OUT_OF_MEMORY : RECORD_UNREADABLE;
+    if (!is_whole(before)) {
+        written_put(whole->why, DAMAGED);
+        return RECORD_UNREADABLE;
     }
     for (line = before.start; line < before.end; line = next_line(line, before.end)) {
-        comparing state;
-        if (!is_contract(line, before.end)) {
-            continue;
-        }
-        memset(&state, 0, sizeof state);
-        state.source = source;
-        state.why = why;
-        state.id = word_at(line, before.end, 1);
-        if (compare_contract(&state, line, before, after) != RECORD_SAME) {
-            return why->failed ? RECORD_OUT_OF_MEMORY : RECORD_BREAKS;
+        comparing state = *whole;
+        if (is_contract(line, before.end)) {
+            state.id = word_at(line, before.end, 1);
+            if (compare_contract(&state, line, before, after) != RECORD_SAME) {
+                return RECORD_BREAKS;
+            }
         }
     }
-    return spans_equal(before, after) ? RECORD_SAME : RECORD_GROWN;
+    return spans_equal(whole->before, whole->after) ? RECORD_SAME : RECORD_GROWN;
+}
+
+record_verdict record_compare(const record_source *source, const char *recorded, const char *current,
+                              written_text *why) {
+    comparing state;
+    written_text before;
+    written_text after;
+    record_verdict verdict;
+    memset(&state, 0, sizeof state);
+    state.source = source;
+    state.why = why;
+    if (!find_body(recorded, &state.before) || !find_body(current, &state.after)) {
+        written_put(why, DAMAGED);
+        return why->failed ? RECORD_OUT_OF_MEMORY : RECORD_UNREADABLE;
+    }
+    before = without_marked(state.before);
+    after = without_marked(state.after);
+    verdict = before.failed || after.failed ? RECORD_OUT_OF_MEMORY
+                                            : compare_contracts(&state, span_of(&before), span_of(&after));
+    written_release(&before);
+    written_release(&after);
+    return why->failed ? RECORD_OUT_OF_MEMORY : verdict;
 }
