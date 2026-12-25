@@ -2,6 +2,7 @@
 
 #include "allocation.h"
 #include "contract_reading.h"
+#include "described_paths.h"
 #include "lock.h"
 #include "natural_layout.h"
 #include "report.h"
@@ -31,6 +32,10 @@ typedef struct laying_out {
     const contract_definition *definition;
     natural_layout layout;
     unsigned char *marks;
+    /** How many structs deep each holds others by value, itself the first, once it is laid out. */
+    size_t *heights;
+    /** How many structs are being laid out, each held by the one before. */
+    size_t open;
 } laying_out;
 
 enum { NOT_LAID_OUT = 0, LAYING_OUT = 1, LAID_OUT = 2 };
@@ -60,6 +65,25 @@ static void end_first_shape(weivel_standard_described_type *type, size_t members
     type->first_shape = last == NULL ? type->size : last->offset + last->size;
 }
 
+static size_t height_of(const laying_out *state, const weivel_standard_described_type *type) {
+    const weivel_standard_description *description = state->definition->description;
+    size_t height = 0;
+    size_t at;
+    for (at = 0; at < type->member_count; at++) {
+        const weivel_standard_described_type *held =
+            type->members[at].kind != WEIVEL_STANDARD_DESCRIBED_STRUCT || type->members[at].type == NULL
+                ? NULL
+                : described_type_named(description, type->members[at].type);
+        size_t below = held == NULL ? 0 : state->heights[held - description->types];
+        height = below > height ? below : height;
+    }
+    return height + 1;
+}
+
+static int refuse_depth(laying_out *state) {
+    return refuse_layout(state, "its structs hold each other by value deeper than a contract may");
+}
+
 static int lay_out_struct(void *context, size_t at) {
     laying_out *state = context;
     weivel_standard_described_type *type =
@@ -70,12 +94,21 @@ static int lay_out_struct(void *context, size_t at) {
     if (state->marks[at] == LAYING_OUT) {
         return refuse_layout(state, "a struct holds itself by value");
     }
+    if (state->open == WEIVEL_STANDARD_CONTRACT_HELD_LIMIT) {
+        return refuse_depth(state);
+    }
     state->marks[at] = LAYING_OUT;
+    state->open++;
     if (!weivel_standard_lay_out_naturally(&state->layout, at)) {
         return state->layout.refused != NULL && state->state->text.status == WEIVEL_STATUS_OK &&
                refuse_layout(state, state->layout.refused);
     }
     end_first_shape(type, type->first_shape);
+    state->open--;
+    state->heights[at] = height_of(state, type);
+    if (state->heights[at] > WEIVEL_STANDARD_CONTRACT_HELD_LIMIT) {
+        return refuse_depth(state);
+    }
     state->marks[at] = LAID_OUT;
     return 1;
 }
@@ -106,15 +139,18 @@ static int lay_out_structs(laying_out *state) {
 
 static int lay_out_definition(contract_reading *state, const contract_definition *definition) {
     size_t count = definition->description->type_count + 1;
-    laying_out laying = {state, definition, {definition->description, NULL, lay_out_struct, NULL, NULL}, NULL};
+    laying_out laying = {state, definition, {definition->description, NULL, lay_out_struct, NULL, NULL}, NULL, NULL, 0};
     int laid_out;
     laying.layout.context = &laying;
     laying.layout.alignments = weivel_standard_memory_allocate_zeroed(count, sizeof *laying.layout.alignments);
     laying.marks = weivel_standard_memory_allocate_zeroed(count, 1);
-    laid_out = laying.layout.alignments == NULL || laying.marks == NULL ? contract_text_out_of_memory(&state->text)
-                                                                        : lay_out_structs(&laying);
+    laying.heights = weivel_standard_memory_allocate_zeroed(count, sizeof *laying.heights);
+    laid_out = laying.layout.alignments == NULL || laying.marks == NULL || laying.heights == NULL
+                   ? contract_text_out_of_memory(&state->text)
+                   : lay_out_structs(&laying);
     weivel_standard_memory_release(laying.layout.alignments);
     weivel_standard_memory_release(laying.marks);
+    weivel_standard_memory_release(laying.heights);
     return laid_out;
 }
 
@@ -148,12 +184,31 @@ static int check_description(contract_reading *state, const weivel_standard_cont
     return passed;
 }
 
+static int answers_another(const weivel_standard_contracts *set, const char *function) {
+    size_t at;
+    for (at = 0; at < set->contract_count; at++) {
+        if (set->contracts[at].answered_by != NULL && strcmp(set->contracts[at].answered_by, function) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** A function answers one table, so two contracts naming it would call one through the other's shape. */
+static int read_answering(contract_reading *state, const weivel_standard_contracts *set, const contract_line *line,
+                          weivel_standard_contract *contract) {
+    contract->table = WEIVEL_STANDARD_CONTRACT_ANSWERED;
+    return contract_read_name(state, line, 1, &contract->answered_by) &&
+           (!answers_another(set, contract->answered_by) ||
+            contract_refuse_twice(state, line, contract->answered_by));
+}
+
 /** The one line that says where the contract's table comes from. */
-static int read_table(contract_reading *state, const contract_line *begins, weivel_standard_contract *contract) {
+static int read_table(contract_reading *state, const weivel_standard_contracts *set, const contract_line *begins,
+                      weivel_standard_contract *contract) {
     const contract_line *line = contract_take_line(state, CONTRACT_WORD_ANSWERED_BY);
     if (line != NULL) {
-        contract->table = WEIVEL_STANDARD_CONTRACT_ANSWERED;
-        return contract_read_name(state, line, 1, &contract->answered_by);
+        return read_answering(state, set, line, contract);
     }
     if (contract_take_line(state, CONTRACT_WORD_PROVIDED_BY_PLUGINS) != NULL) {
         contract->table = WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS;
@@ -168,13 +223,14 @@ static int read_table(contract_reading *state, const contract_line *begins, weiv
                                 "write `answered-by <function>`, `provided-by-plugins` or `made-at-run-time` below it");
 }
 
-static size_t count_definitions(const contract_reading *state) {
-    size_t count = 0;
+/** How many lines are left of the contract being read, and into `*definitions` how many begin a definition. */
+static size_t count_lines(const contract_reading *state, size_t *definitions) {
     size_t at;
+    *definitions = 0;
     for (at = state->at; at < state->text.line_count && state->text.lines[at].word != CONTRACT_WORD_CONTRACT; at++) {
-        count += state->text.lines[at].word == CONTRACT_WORD_DEFINITION;
+        *definitions += state->text.lines[at].word == CONTRACT_WORD_DEFINITION;
     }
-    return count;
+    return at - state->at;
 }
 
 static int is_defined_before(const contract_definition *definitions, size_t at) {
@@ -218,10 +274,16 @@ static int make_descriptions(contract_reading *state, contract_definition *defin
     return check_description(state, contract);
 }
 
+/** The lines are counted before any is compared with those before it, which costs the square of their number. */
 static int read_description(contract_reading *state, weivel_standard_contract *contract) {
-    size_t count = count_definitions(state);
+    size_t count = 0;
+    size_t lines = count_lines(state, &count);
     contract_definition *definitions;
     int made;
+    if (lines > WEIVEL_STANDARD_CONTRACT_LINE_LIMIT) {
+        return contract_refuse_line(state, contract_next_line(state), "begins a contract of too many lines", NULL,
+                                    "split the contract into several");
+    }
     if (count == 0) {
         return contract_refuse_misplaced(state);
     }
@@ -258,7 +320,7 @@ static int read_contract(contract_reading *state, weivel_standard_contracts *set
     if (contract_named(set, contract->id) != NULL) {
         return contract_refuse_twice(state, line, contract->id);
     }
-    if (!read_table(state, line, contract) || !read_description(state, contract)) {
+    if (!read_table(state, set, line, contract) || !read_description(state, contract)) {
         return 0;
     }
     set->contract_count++;

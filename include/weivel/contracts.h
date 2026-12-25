@@ -40,9 +40,10 @@
  *   crosses to another process; below an operation its parameters, `borrows`, `blocks`, then `cancels`. Another order
  *   is refused, as is anything given twice.
  * - Nested definitions. Which ones a definition nests is no line of its own: they are the ones its `definition` members
- *   and parameters name, in the order reached from its operations' parameters, first to last, a struct's members taken
- *   where the struct is first reached. `of` says which contract a nested one was copied from and at which revision, and
- *   a nested one without it is no contract and has the revision 0.
+ *   and parameters name, in the order reached from the members of its own struct first and then its operations'
+ *   parameters, first to last, a struct's members taken where the struct is first reached. `of` says which contract a
+ *   nested one was copied from and at which revision, and a nested one without it is no contract and has the revision
+ *   0.
  * - First shapes. `sized` is a struct that begins with its `size`, a U32, and only it may grow: its number is how many
  *   members its first shape holds. A definition's first shape ends at the last of its counted operations, or, when that
  *   number is 0, at the last counted member of its struct. An `unsized` struct says 0.
@@ -50,7 +51,8 @@
  * How it grows, for good:
  *
  * 1. A line whose first word is `?` may be passed over, with every line below it that is indented further. It says what
- *    an older reader can do without, never what changes a layout or a call.
+ *    an older reader can do without, never what changes a layout or a call: the word after the `?` is none this form
+ *    knows, and one that is, is refused.
  * 2. A line never gains or loses a column; a new fact is a new line.
  * 3. Any other word, kind or column a reader does not know is refused, with the line's number.
  * 4. The number in the first line rises only when an older reader would read something wrongly, and a newer number is
@@ -67,11 +69,16 @@
 #include "weivel/standard.h"
 #include "weivel/standard_api.h"
 
+/* The limits below may rise and never fall. */
+
 /** How many contracts one text may hold. */
 #define WEIVEL_STANDARD_CONTRACT_LIMIT 1024u
 
 /** How many structs one definition of a text may hold. */
 #define WEIVEL_STANDARD_CONTRACT_STRUCT_LIMIT 1024u
+
+/** How deep structs of a text may hold each other by value, the outermost counted. */
+#define WEIVEL_STANDARD_CONTRACT_HELD_LIMIT 32u
 
 /** How many lines one contract may come to, a definition nested in several of its definitions counted in each. */
 #define WEIVEL_STANDARD_CONTRACT_LINE_LIMIT 16384u
@@ -83,7 +90,10 @@ typedef enum weivel_standard_contract_table {
     WEIVEL_STANDARD_CONTRACT_ANSWERED = 1,
     /** The library has none: it publishes the contract for plugins to implement. */
     WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS = 2,
-    /** The library makes one for each plugin and hands it out beside its description, so no declaration lists it. */
+    /**
+     * One is made for each plugin while a host runs, by this library or by another, and handed out beside its
+     * description; the declaration lists it under `madeAtRunTime`, which a host compares and offers to nobody.
+     */
     WEIVEL_STANDARD_CONTRACT_MADE_AT_RUN_TIME = 3
 } weivel_standard_contract_table;
 

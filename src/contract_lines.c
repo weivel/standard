@@ -8,6 +8,7 @@
 
 #define FORMAT_WORD "weivel-contracts"
 #define FORMAT 1u
+#define END_WORD "end"
 #define NOTHING_PASSED_OVER SIZE_MAX
 #define SPACES_PER_DEPTH 2u
 
@@ -188,7 +189,7 @@ static int check_form(const splitting *state, const contract_line *line, size_t 
 static int read_columns(splitting *state, char *content, unsigned depth) {
     contract_line *line = &state->text->lines[state->text->line_count];
     size_t count = cut_columns(content, line->columns, CONTRACT_LINE_COLUMNS);
-    if (depth == 0 && strcmp(line->columns[0], "end") == 0) {
+    if (depth == 0 && strcmp(line->columns[0], END_WORD) == 0) {
         return read_end(state, line->columns, count);
     }
     line->number = state->number;
@@ -203,6 +204,16 @@ static int read_columns(splitting *state, char *content, unsigned depth) {
 
 static int is_marked(const char *content) {
     return content[0] == '?' && (content[1] == ' ' || content[1] == '\0');
+}
+
+/** A mark lets an older reader pass a line over, so it may not stand before a word every reader of form 1 takes. */
+static int check_marked_word(const splitting *state, char *content) {
+    char *word = content + 1 + (content[1] == ' ');
+    contract_word known;
+    word[strcspn(word, " ")] = '\0';
+    return (!find_word(word, &known) && strcmp(word, END_WORD) != 0) ||
+           refuse_line(state, "marks `%s`, which is a word of the form and may not be passed over", word,
+                       "write `%s` without the mark, or say it in other words");
 }
 
 /** A line after the first; one below a marked line is passed over unread, however it is indented further. */
@@ -221,7 +232,7 @@ static int read_line(splitting *state, char *line) {
     }
     if (is_marked(line + spaces)) {
         state->passed_over = spaces;
-        return 1;
+        return check_marked_word(state, line + spaces);
     }
     state->deepest = (unsigned)(spaces / SPACES_PER_DEPTH) + 1;
     return read_columns(state, line + spaces, (unsigned)(spaces / SPACES_PER_DEPTH));

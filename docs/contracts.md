@@ -39,10 +39,14 @@ it, or the library itself, which makes one for each plugin at run time.
 ## What the reader refuses
 
 A fault is refused with the number of its line. Beyond a word, kind or column it does not know, it refuses another order
-than the form's, anything given twice, a definition that reaches itself, one nothing reaches, and a text without its
-last line, which counts the lines before it. Three limits keep a text from costing more than it is long: 1024 contracts,
-1024 structs in one definition, and 16384 lines in one contract once a definition nested in several is counted in each.
-All lie above what crosses to another process (4096 items, 256 structs).
+than the form's, anything given twice, one function answering two contracts, a definition that reaches itself, one nothing reaches, and a text without its
+last line, which counts the lines before it. Four limits bound what a text can cost: 1024 contracts, 1024 structs in one
+definition, 32 structs held by value one inside the other, and 16384 lines in one contract once a definition nested in
+several is counted in each. They may rise and never fall, and a text at every one of them is read on a stack of
+128 KiB.
+
+`test/fuzz/contracts_read_fuzz.c` is a libFuzzer harness for the reader, built with `-DWEIVEL_STANDARD_FUZZ=ON` under
+clang and begun from the texts of `test/contracts`.
 
 ## Kept for good
 

@@ -4,6 +4,7 @@
  */
 #include <stdlib.h>
 
+#include "allocation.h"
 #include "check.h"
 #include "contracts_support.h"
 #include "described/described.h"
@@ -60,9 +61,13 @@ static void halves_through(const bound_table *bound) {
 
 int main(void) {
     weivel_standard_contracts *contracts = read_library_text();
+    int64_t held;
     bound_table bound = bind(contracts, "described-mirror", described_mirror_definition());
+    held = weivel_standard_memory_live_blocks();
     weivel_standard_contracts_release(contracts);
+    CHECK(weivel_standard_memory_live_blocks() == held);
     halves_through(&bound);
     unbind(&bound);
+    CHECK(weivel_standard_memory_live_blocks() == 0);
     return check_summary("contracts_bound_test");
 }
