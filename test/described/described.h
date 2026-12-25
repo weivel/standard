@@ -390,6 +390,9 @@ DESCRIBED_API const char *described_swapped_contracts(void);
 /** Holds described.mirroring as answered by described_mirror_again, so two contracts have one address. */
 DESCRIBED_API const char *described_one_address_contracts(void);
 
+/** Holds described.mirroring alone, which the library publishes for plugins. */
+DESCRIBED_API const char *described_published_contracts(void);
+
 /** Ends in the middle of a contract. */
 DESCRIBED_API const char *described_cut_off_contracts(void);
 

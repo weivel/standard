@@ -544,6 +544,14 @@ static void refuses_a_broken_text(described_library library, const char *symbol,
     weivel_standard_refusal_release(&refusal);
 }
 
+static void publishes_one_contract_alone(described_library library) {
+    weivel_standard_contracts *contracts = read_text(library, "described_published_contracts", WEIVEL_STATUS_OK, NULL);
+    size_t count = 0;
+    const weivel_standard_contract *all = weivel_standard_contracts_all(contracts, &count);
+    CHECK(count == 1 && strcmp(all[0].id, "described.mirroring") == 0);
+    weivel_standard_contracts_release(contracts);
+}
+
 static void has_one_address_for_two_contracts(described_library library) {
     weivel_standard_contracts *contracts =
         read_text(library, "described_one_address_contracts", WEIVEL_STATUS_OK, NULL);
@@ -586,6 +594,7 @@ int main(int argument_count, char **arguments) {
                           "names a definition no description of `definitions` defines");
     refuses_a_broken_text(library, "described_cut_off_contracts", "end");
     refuses_a_broken_text(library, "described_newer_contracts", "form 2");
+    publishes_one_contract_alone(library);
     has_one_address_for_two_contracts(library);
     declares_what_its_text_holds(library, "library.json", "described_contracts");
     declares_what_its_text_holds(library, "library-broken-count.json", "described_broken_count_contracts");
