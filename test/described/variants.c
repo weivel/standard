@@ -104,6 +104,14 @@ const char *described_swapped_contracts(void) {
     return made.bytes;
 }
 
+const char *described_misnamed_contracts(void) {
+    static variant made;
+    if (begin(&made)) {
+        replace(&made, "answered-by described_walker_definition", "answered-by described_walker_defintion");
+    }
+    return made.bytes;
+}
+
 const char *described_one_address_contracts(void) {
     static variant made;
     if (begin(&made)) {

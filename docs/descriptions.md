@@ -172,8 +172,9 @@ one struct name the other by its place in an array instead of pointing at it.
 `cmake/weivel_describe.cmake` provides the two functions a library in C is built with: `weivel_contract` adds one
 contract to the text a target will carry, written from its headers at build time, and `weivel_carry_contracts` joins them
 and gives the target the bytes and the exported function answering them. `weivel_test_contracts`
-([revisions.md](revisions.md)) adds the tests: what `weivel-library check` says of the built library, a misspelt function
-among it, the record, and the offsets and the numbers of enums the compiler chose against those of the text. The programs run on the build machine, so a cross-compiled library cannot be described.
+([revisions.md](revisions.md)) has the build itself run `weivel-library check` over the library once it is linked, so a
+misspelt function stops an author who runs no test, and adds the tests: that check once more, the record, and the offsets
+and the numbers of enums the compiler chose against those of the text. `weivel_check_contracts` adds the check alone. The programs run on the build machine, so a cross-compiled library cannot be described.
 
 The standard carries its own text the same way, answered by `weivel_standard_own_contracts` and declared in
 `contracts/library.json`: `weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log` and `weivel.events`, all made at

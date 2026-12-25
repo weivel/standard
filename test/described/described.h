@@ -399,6 +399,9 @@ DESCRIBED_API const char *described_published_contracts(void);
  */
 DESCRIBED_API const char *described_both_published_contracts(void);
 
+/** Names a function for the walker's table that the library does not export. */
+DESCRIBED_API const char *described_misnamed_contracts(void);
+
 /** Ends in the middle of a contract. */
 DESCRIBED_API const char *described_cut_off_contracts(void);
 
