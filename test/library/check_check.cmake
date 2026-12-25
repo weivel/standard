@@ -55,6 +55,11 @@ run_check("the library named" 0 "3 contracts" ${WORK}/library.json ${LIBRARY})
 run_check("no declaration" 1 "cannot be read" ${WORK}/missing.json)
 run_check("no argument" 2 "usage")
 
+file(WRITE ${WORK}/bytes.json "{ \"importName\": \"carried\", \"version\": \"1.0.0\", \"release\": \"carried_release\", \"services\": [
+    { \"id\": \"carried.echo\", \"revision\": 1,
+      \"functions\": [{ \"name\": \"echo\", \"symbol\": \"carried_echo\", \"kind\": \"bytes\" }] }] }")
+run_check("a library of bytes functions alone" 0 "it carries no text" ${WORK}/bytes.json)
+
 refuses_declared("a function answering the text that is not there" "carried_contracts" "carried_missing"
     "exports no `carried_missing`")
 refuses_declared("a function answering no text" "carried_contracts" "carried_no_contracts" "answers no text")
