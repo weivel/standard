@@ -262,6 +262,17 @@ typedef struct edit {
 #define TWICE WEIVEL_STANDARD_REFUSAL_DUPLICATE
 
 static const edit EDITS[] = {
+    {"a marked line at a depth of its own", "\n  blocks\n", "\n  blocks\n      ? new\n", "      ? new", NULL, INVALID},
+    {"a marked line indented by three", "\n  blocks\n", "\n  blocks\n   ? new\n", "   ? new", NULL, INVALID},
+    {"a mark that touches its word", "\n  blocks\n", "\n  blocks\n  ?new\n", "  ?new", NULL, INVALID},
+    {"a marked line with a control character", "\n  blocks\n", "\n  blocks\n  ? a\tb\n", "  ? a\tb", NULL, INVALID},
+    {"a control character below a marked line", "\n  blocks\n", "\n  blocks\n  ? new\n    a\tb\n", "    a\tb", NULL,
+     INVALID},
+    {"bytes that are no UTF-8 below a marked line", "\n  blocks\n", "\n  blocks\n  ? new\n    a\xFF\n", "    a\xFF",
+     NULL, INVALID},
+    {"an empty line below a marked line", "\n  blocks\n", "\n  blocks\n  ? new\n\n", "", NULL, INVALID},
+    {"two contracts answered by one function", "\n  provided-by-plugins\n", "\n  answered-by words_table\n",
+     "  answered-by words_table", NULL, TWICE},
     {"another first word", "weivel-contracts 1", "contracts 1", "contracts 1", NULL, INVALID},
     {"a newer form", "weivel-contracts 1", "weivel-contracts 2", "weivel-contracts 2", NULL, INVALID},
     {"form 0", "weivel-contracts 1", "weivel-contracts 0", "weivel-contracts 0", NULL, INVALID},
@@ -497,6 +508,30 @@ static void refuses_every_edit(const char *text) {
     free(plain);
 }
 
+/** A marked line may be passed over, so one that would say a thing of the form is a mistake an older reader hides. */
+static void refuses_a_marked_word_of_the_form(const char *text) {
+    static const char *const WORDS[] = {"contract",  "answered-by", "provided-by-plugins", "made-at-run-time",
+                                        "definition", "of",          "operation",           "parameter",
+                                        "borrows",   "blocks",      "cancels",             "copy",
+                                        "struct",    "member",      "enum",                "entry",
+                                        "end"};
+    char *plain = without_marked_lines(text);
+    size_t at;
+    for (at = 0; at < sizeof WORDS / sizeof WORDS[0]; at++) {
+        char lines[64];
+        edit marked = {WORDS[at], "\n  blocks\n", lines, NULL, NULL, INVALID};
+        char line[48];
+        snprintf(line, sizeof line, "  ? %s extra", WORDS[at]);
+        snprintf(lines, sizeof lines, "\n  blocks\n%s\n", line);
+        marked.line = line;
+        refuses_an_edit(plain, &marked);
+        snprintf(line, sizeof line, "  ? %s", WORDS[at]);
+        snprintf(lines, sizeof lines, "\n  blocks\n%s\n", line);
+        refuses_an_edit(plain, &marked);
+    }
+    free(plain);
+}
+
 /** What stands after the last line, and a last line counting wrongly, which an edit's right count cannot show. */
 static void refuses_a_wrong_end(const char *text) {
     static const char *const AFTER[] = {"\n", " \n", "x", "? new\n", "end 101\n"};
@@ -692,6 +727,7 @@ int main(void) {
     }
     refuses_a_text_cut_at_any_line_end(text);
     refuses_every_edit(text);
+    refuses_a_marked_word_of_the_form(text);
     refuses_a_wrong_end(text);
     nests_as_deep_as_a_description_may();
     holds_as_many_structs_as_it_may();

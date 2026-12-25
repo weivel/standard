@@ -4,6 +4,7 @@
 
 #include "contracts_support.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +34,51 @@ char *contracts_fixture(const char *name) {
         exit(1);
     }
     return text;
+}
+
+static void make_room(built_text *text, size_t more) {
+    if (text->length + more + 1 > text->room) {
+        text->room = (text->length + more + 1) * 2;
+        text->bytes = realloc(text->bytes, text->room);
+    }
+    if (text->bytes == NULL) {
+        fprintf(stderr, "out of memory building a text\n");
+        exit(1);
+    }
+}
+
+built_text built_begin(const char *lines) {
+    built_text text = {NULL, 0, 0};
+    built_add(&text, "%s", lines);
+    return text;
+}
+
+void built_add(built_text *text, const char *format, ...) {
+    va_list arguments;
+    int length;
+    va_start(arguments, format);
+    length = vsnprintf(NULL, 0, format, arguments);
+    va_end(arguments);
+    make_room(text, (size_t)length);
+    va_start(arguments, format);
+    vsnprintf(text->bytes + text->length, (size_t)length + 1, format, arguments);
+    va_end(arguments);
+    text->length += (size_t)length;
+}
+
+const char *built_end(built_text *text) {
+    unsigned long lines = 0;
+    size_t at;
+    for (at = 0; at < text->length; at++) {
+        lines += text->bytes[at] == '\n';
+    }
+    built_add(text, "end %lu\n", lines);
+    return text->bytes;
+}
+
+void built_release(built_text *text) {
+    free(text->bytes);
+    memset(text, 0, sizeof *text);
 }
 
 static void differ(comparing *state, const char *part, const char *name, const char *field) {
@@ -189,6 +235,15 @@ static void same_parts(comparing *state, const weivel_standard_description *one,
     }
 }
 
+static int same_nested(const char *where, const weivel_standard_description *one,
+                       const weivel_standard_description *other) {
+    if (one->answered_by != other->answered_by) {
+        fprintf(stderr, "%s: the nested %s differs in the function answering it\n", where, one->definition);
+        return 0;
+    }
+    return contracts_same_description(where, one, other);
+}
+
 int contracts_same_description(const char *where, const weivel_standard_description *one,
                                const weivel_standard_description *other) {
     comparing state = {where, 0};
@@ -203,7 +258,7 @@ int contracts_same_description(const char *where, const weivel_standard_descript
     if (same_list(&state, "definition", one->definition, "definitions", one->definitions, one->definition_count,
                   other->definitions, other->definition_count)) {
         for (at = 0; at < one->definition_count; at++) {
-            same = contracts_same_description(where, one->definitions[at], other->definitions[at]) && same;
+            same = same_nested(where, one->definitions[at], other->definitions[at]) && same;
         }
     }
     return state.differences == 0 && same;

@@ -26,13 +26,24 @@ typedef struct nesting {
     void *context;
 } nesting;
 
-/** The definitions one description reaches, by their place in the contract, and the structs already walked for it. */
+/** A struct whose members are being walked, `member` the next. */
+typedef struct walked_struct {
+    const weivel_standard_described_type *type;
+    size_t member;
+} walked_struct;
+
+/**
+ * The definitions one description reaches, by their place in the contract; the structs already walked for it; and those
+ * being walked, each reached from the one before.
+ */
 typedef struct reaching {
     const nesting *state;
     const weivel_standard_description *description;
     size_t *reached;
     size_t reached_count;
     unsigned char *walked;
+    walked_struct *open;
+    size_t open_count;
 } reaching;
 
 static size_t place_of(const nesting *state, const char *name) {
@@ -59,27 +70,40 @@ static void reach_definition(reaching *walk, const char *name) {
     }
 }
 
-static void reach_struct(reaching *walk, const char *name);
-
-static void reach_reference(reaching *walk, uint32_t kind, uint32_t element, const char *type) {
-    if (kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION) {
-        reach_definition(walk, type);
-    } else if (kind == WEIVEL_STANDARD_DESCRIBED_STRUCT || element == WEIVEL_STANDARD_DESCRIBED_STRUCT) {
-        reach_struct(walk, type);
+static void open_struct(reaching *walk, const char *name) {
+    const weivel_standard_described_type *type = name == NULL ? NULL : described_type_named(walk->description, name);
+    size_t at = type == NULL ? 0 : (size_t)(type - walk->description->types);
+    if (type != NULL && !walk->walked[at]) {
+        walk->walked[at] = 1;
+        walk->open[walk->open_count].type = type;
+        walk->open[walk->open_count++].member = 0;
     }
 }
 
-static void reach_struct(reaching *walk, const char *name) {
-    const weivel_standard_described_type *type = name == NULL ? NULL : described_type_named(walk->description, name);
-    size_t at = type == NULL ? 0 : (size_t)(type - walk->description->types);
-    size_t member;
-    if (type == NULL || walk->walked[at]) {
-        return;
+static void take_reference(reaching *walk, uint32_t kind, uint32_t element, const char *type) {
+    if (kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION) {
+        reach_definition(walk, type);
+    } else if (kind == WEIVEL_STANDARD_DESCRIBED_STRUCT || element == WEIVEL_STANDARD_DESCRIBED_STRUCT) {
+        open_struct(walk, type);
     }
-    walk->walked[at] = 1;
-    for (member = 0; member < type->member_count; member++) {
-        reach_reference(walk, type->members[member].kind, type->members[member].element, type->members[member].type);
+}
+
+/** @implNote A list and no recursion, since a chain of pointers may be as long as a definition has structs. */
+static void walk_open_structs(reaching *walk) {
+    while (walk->open_count > 0) {
+        walked_struct *innermost = &walk->open[walk->open_count - 1];
+        if (innermost->member == innermost->type->member_count) {
+            walk->open_count--;
+        } else {
+            const weivel_standard_described_member *member = &innermost->type->members[innermost->member++];
+            take_reference(walk, member->kind, member->element, member->type);
+        }
     }
+}
+
+static void reach_reference(reaching *walk, uint32_t kind, uint32_t element, const char *type) {
+    take_reference(walk, kind, element, type);
+    walk_open_structs(walk);
 }
 
 static void reach_operations(reaching *walk) {
@@ -159,19 +183,22 @@ static int set_definitions(nesting *state, size_t at, const reaching *walk) {
 }
 
 static int visit_what_it_reaches(nesting *state, size_t at, unsigned depth) {
-    reaching walk = {state, state->definitions[at].description, NULL, 0, NULL};
+    reaching walk = {state, state->definitions[at].description, NULL, 0, NULL, NULL, 0};
     int visited = 0;
     walk.reached = weivel_standard_memory_allocate(state->count * sizeof *walk.reached);
     walk.walked = weivel_standard_memory_allocate_zeroed(walk.description->type_count + 1, 1);
-    if (walk.reached == NULL || walk.walked == NULL) {
+    walk.open = weivel_standard_memory_allocate((walk.description->type_count + 1) * sizeof *walk.open);
+    if (walk.reached == NULL || walk.walked == NULL || walk.open == NULL) {
         contract_text_out_of_memory(state->text);
     } else {
-        reach_struct(&walk, walk.description->definition);
+        open_struct(&walk, walk.description->definition);
+        walk_open_structs(&walk);
         reach_operations(&walk);
         visited = visit_reached(state, at, depth, &walk) && set_definitions(state, at, &walk);
     }
     weivel_standard_memory_release(walk.reached);
     weivel_standard_memory_release(walk.walked);
+    weivel_standard_memory_release(walk.open);
     return visited;
 }
 
