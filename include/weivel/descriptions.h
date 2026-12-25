@@ -6,7 +6,8 @@
  * The descriptions of the standard's definitions that a program makes for each plugin at run time, as
  * `weivel/description.h` defines a description, read from the text the standard carries. Whoever makes such a table, or
  * hands one out beside its description, takes the description from here. Each answers one that lives until the library
- * is unloaded, or NULL when memory ran out reading the text. The five are read at once, so when one is there all are,
+ * is unloaded, or NULL when memory ran out reading the text, the one way it can fail, since
+ * the tests of every build read it. The five are read at once, so when one is there all are,
  * and after a NULL the next call tries again.
  *
  * A library serving one of the standard's services carries the contract in its own text, copied whole with

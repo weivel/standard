@@ -32,6 +32,9 @@ int carried_read_file(const char *path, weivel_standard_contracts **contracts, w
  */
 int carried_open(const char *declaration, const char *library, carried_library *carried, written_text *why);
 
+/** 1 for OK; 0 for any other, `why` failed when memory ran out and saying the refusal otherwise. Releases the refusal. */
+int say_refusal(weivel_status status, weivel_standard_refusal *refusal, written_text *why);
+
 /** Whether the declaration and the text name the same contracts at the same revisions, each in the list it belongs in. */
 int carried_agrees(const carried_library *carried, written_text *why);
 

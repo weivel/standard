@@ -36,6 +36,14 @@ answered, and a text with one fault gives no set at all.
 A contract says where its table comes from: an exported function named there and nowhere else, plugins that implement
 it, or the library itself, which makes one for each plugin at run time.
 
+## What a host holds a library to
+
+Two functions hold the rules, so that every host refuses the same library for the same reason.
+`weivel_standard_library_check` compares the declaration with the text: the same contracts, each in the list its table
+belongs in, at the same revision. `weivel_standard_library_check_tables` then takes the table each service's function
+answered: it is there, its `size` is the one the text comes to, and no two services have the same. Finding the symbols is
+the host's, and one that is missing its to refuse. `weivel-library check` asks both as a host does.
+
 ## What the reader refuses
 
 A fault is refused with the number of its line. Beyond a word, kind or column it does not know, it refuses another order
@@ -65,7 +73,7 @@ clang and begun from the texts of `test/contracts`.
   declaration and the text agree, every function is exported, each table has the size the text gives it and answers one
   contract, and each contract copied from the standard says what the standard's does. A copy without its `of` line is
   refused when it is named like a contract of the standard's or of the same text.
-- `layout` prints every size and offset on this machine, of the standard's own structs ([structs.md](structs.md)) or of a
+- `layout` prints every size and offset on this machine, and every number of an enum's entry, of the standard's own structs ([structs.md](structs.md)) or of a
   library's or a text's.
 - `header` writes a C header of the contracts, which `weivel-describe` reads back as the same text when each struct
   stands in the text after those it needs. Structs that point at each other in a ring never can, and their header is

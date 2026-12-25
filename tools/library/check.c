@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "allocation.h"
 #include "contract_origins.h"
 #include "loaded.h"
 #include "record.h"
@@ -43,65 +44,40 @@ static int check_functions(const carried_library *carried, written_text *why) {
 
 /* Tables. */
 
-static const void *table_of(const carried_library *carried, const weivel_standard_contract *contract) {
-    return ((table_function)loaded_symbol(carried->module, contract->answered_by))();
-}
-
-static size_t size_in_text(const weivel_standard_description *description) {
+/** What each service's function answered, in the order of the services; 0 for a function the library does not export. */
+static int ask_for_tables(const carried_library *carried, const void **tables, written_text *why) {
+    const weivel_standard_library *declaration = &carried->declaration;
     size_t at;
-    for (at = 0; at < description->type_count; at++) {
-        if (strcmp(description->types[at].name, description->definition) == 0) {
-            return description->types[at].size;
+    for (at = 0; at < declaration->service_count; at++) {
+        const weivel_standard_contract *contract =
+            weivel_standard_contract_named(carried->contracts, declaration->services[at].id);
+        if (contract == NULL) {
+            continue;
         }
-    }
-    return 0;
-}
-
-static int check_table(const carried_library *carried, const weivel_standard_contract *contract, written_text *why) {
-    size_t expected = size_in_text(contract->description);
-    const void *table;
-    uint32_t size;
-    if (!exports(carried, contract->answered_by, why)) {
-        return 0;
-    }
-    table = table_of(carried, contract);
-    if (table == NULL) {
-        written_put(why, "`%s` answers no table for `%s`. Fix: answer the address of the table", contract->answered_by,
-                    contract->id);
-        return 0;
-    }
-    memcpy(&size, table, sizeof size);
-    if (size != expected) {
-        written_put(why, "the table of `%s` is %u bytes, and the text describes one of %lu. Fix: make the table's "
-                    "struct and the text hold the same members and functions, and set `size` to the struct's size",
-                    contract->id, (unsigned)size, (unsigned long)expected);
-        return 0;
+        if (!exports(carried, contract->answered_by, why)) {
+            return 0;
+        }
+        tables[at] = ((table_function)loaded_symbol(carried->module, contract->answered_by))();
     }
     return 1;
 }
 
 static int check_tables(const carried_library *carried, written_text *why) {
-    size_t count = 0;
-    const weivel_standard_contract *all = weivel_standard_contracts_all(carried->contracts, &count);
-    size_t at;
-    size_t before;
-    for (at = 0; at < count; at++) {
-        if (all[at].table != WEIVEL_STANDARD_CONTRACT_ANSWERED) {
-            continue;
-        }
-        if (!check_table(carried, &all[at], why)) {
-            return 0;
-        }
-        for (before = 0; before < at; before++) {
-            if (all[before].table == WEIVEL_STANDARD_CONTRACT_ANSWERED &&
-                table_of(carried, &all[before]) == table_of(carried, &all[at])) {
-                written_put(why, "`%s` and `%s` are answered by one table. Fix: answer each contract its own table",
-                            all[before].id, all[at].id);
-                return 0;
-            }
-        }
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    size_t count = carried->declaration.service_count;
+    const void **tables = weivel_standard_memory_allocate((count + 1) * sizeof *tables);
+    int is_right;
+    if (tables == NULL) {
+        why->failed = 1;
+        return 0;
     }
-    return 1;
+    memset(tables, 0, (count + 1) * sizeof *tables);
+    is_right = ask_for_tables(carried, tables, why) &&
+               say_refusal(weivel_standard_library_check_tables(&carried->declaration, carried->contracts, tables,
+                                                                count, &refusal),
+                           &refusal, why);
+    weivel_standard_memory_release((void *)tables);
+    return is_right;
 }
 
 /* Copies of the standard's contracts. */
