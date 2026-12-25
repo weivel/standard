@@ -2,6 +2,7 @@
 
 #include "allocation.h"
 #include "contract_layout.h"
+#include "contract_places.h"
 #include "contract_origins.h"
 #include "contract_reading.h"
 #include "report.h"
@@ -93,29 +94,32 @@ static int lay_out_definition(contract_reading *state, const contract_definition
 
 /* One contract. */
 
-/** The check knows no lines, so its refusal is told with the contract's id in front. */
-static int refuse_description(contract_reading *state, const char *id, const weivel_standard_refusal *found) {
+/** The check names a place by position, so its refusal is told with the number of that place's line in front. */
+static int refuse_description(contract_reading *state, size_t begins, const weivel_standard_contract *contract,
+                              const weivel_standard_refusal *found) {
+    const contract_line *line = contract_line_at(&state->text, begins, contract->description, found->path);
     weivel_standard_refusal_texts texts = {NULL, NULL, NULL};
     state->text.status = WEIVEL_STATUS_REFUSED;
     if (state->text.refusal == NULL) {
         return 0;
     }
     texts.path = weivel_standard_format_text("%s", found->path);
-    texts.detail = weivel_standard_format_text("%s: %s", id, found->detail);
+    texts.detail = weivel_standard_format_text("line %lu, in the contract `%s`: %s", (unsigned long)line->number, contract->id,
+                                               found->detail);
     texts.fix = weivel_standard_format_text("%s", found->fix);
     return weivel_standard_fill_refusal(state->text.refusal, found->code, texts)
                ? 0
                : contract_text_out_of_memory(&state->text);
 }
 
-static int check_description(contract_reading *state, const weivel_standard_contract *contract) {
+static int check_description(contract_reading *state, size_t begins, const weivel_standard_contract *contract) {
     weivel_standard_refusal found = WEIVEL_INIT(weivel_standard_refusal);
     weivel_status status = weivel_standard_description_check(contract->description, &found);
     int passed = status == WEIVEL_STATUS_OK;
     if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
         contract_text_out_of_memory(&state->text);
     } else if (!passed) {
-        refuse_description(state, contract->id, &found);
+        refuse_description(state, begins, contract, &found);
     }
     weivel_standard_refusal_release(&found);
     return passed;
@@ -196,6 +200,7 @@ static int read_definitions(contract_reading *state, contract_definition *defini
 
 static int make_descriptions(contract_reading *state, contract_definition *definitions, size_t count,
                              weivel_standard_contract *contract) {
+    size_t begins = state->at;
     size_t at;
     if (!read_definitions(state, definitions, count) ||
         !contract_nest(&state->text, definitions, count, state->take, state->context)) {
@@ -208,7 +213,7 @@ static int make_descriptions(contract_reading *state, contract_definition *defin
     }
     definitions[0].description->revision = contract->revision;
     contract->description = definitions[0].description;
-    return check_description(state, contract);
+    return check_description(state, begins - 1, contract);
 }
 
 /** The lines are counted before any is compared with those before it, which costs the square of their number. */

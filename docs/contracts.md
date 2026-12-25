@@ -46,9 +46,11 @@ the host's, and one that is missing its to refuse. `weivel-library check` asks b
 
 ## What the reader refuses
 
-A fault is refused with the number of its line. Beyond a word, kind or column it does not know, it refuses another order
-than the form's, anything given twice, one function answering two contracts, a definition that reaches itself, one
-nothing reaches, and a text without its last line, which counts the lines before it.
+A fault is refused with the number of its line. The check of a description names a place by position, such as
+`operations[1].parameters[1].release`, which stays the refusal's path; the detail puts the line it leads to in front.
+Beyond a word, kind or column it does not know, it refuses another order than the form's, anything given twice, one
+function answering two contracts, a definition that reaches itself, one nothing reaches, and a text without its last
+line, which counts the lines before it.
 
 These limits bound what a text can cost. They may rise and never fall, and a text at every one of them is read on a
 stack of 128 KiB:

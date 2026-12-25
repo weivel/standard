@@ -1,7 +1,9 @@
 #include "contract_reading.h"
 
+#include "allocation.h"
 #include "contract_words.h"
 #include "patterns.h"
+#include "report.h"
 #include "same_text.h"
 
 #include "weivel/contracts.h"
@@ -18,7 +20,25 @@ typedef weivel_standard_described_parameter parameter_t;
 typedef weivel_standard_described_cancel cancel_t;
 typedef weivel_standard_described_copy copy_t;
 
-typedef int (*word_reader)(const char *word, uint32_t *number);
+/** The words one column knows. `none` is one of them only where `with_none` names those that make sense beside it. */
+typedef struct known_words {
+    int (*read)(const char *word, uint32_t *number);
+    const char *const *words;
+    size_t count;
+    const char *with_none;
+} known_words;
+
+#define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
+
+static const known_words KINDS = {weivel_standard_kind_of_word, weivel_standard_kind_words,
+                                  COUNT_OF(weivel_standard_kind_words), NULL};
+static const known_words ELEMENTS = {weivel_standard_kind_of_word, weivel_standard_kind_words,
+                                     COUNT_OF(weivel_standard_kind_words),
+                                     "none, struct, value, u32, u64, i64, f64, size"};
+static const known_words ROLES = {weivel_standard_role_of_word, weivel_standard_role_words,
+                                  COUNT_OF(weivel_standard_role_words), NULL};
+static const known_words RETURNS = {weivel_standard_return_of_word, weivel_standard_return_words,
+                                    COUNT_OF(weivel_standard_return_words), NULL};
 
 /* The lines, and what their columns hold. */
 
@@ -79,7 +99,8 @@ int contract_refuse_misplaced(contract_reading *state) {
                                     "write the contract's definition below the line that says where its table is from");
     }
     return contract_refuse_line(state, line, "holds `%s` where the form has no place for it", line->columns[0],
-                                "write each `%s` once and in the order weivel/contracts.h gives");
+                                "write `%s` where its place is: a definition's operations first, then its structs, then "
+                                "its enums, and every other line below the one it says something of");
 }
 
 int contract_read_name(contract_reading *state, const contract_line *line, size_t column, const char **name) {
@@ -133,20 +154,24 @@ int contract_read_revision(contract_reading *state, const contract_line *line, u
                                                   "write the revision the contract is at, from 1"));
 }
 
-static int read_word(contract_reading *state, const contract_line *line, size_t column, word_reader read,
-                     uint32_t *number) {
-    return read(line->columns[column], number) ||
-           contract_refuse_line(state, line, "holds `%s`, which form 1 does not know there", line->columns[column],
-                                "write a word weivel/contracts.h lists in place of `%s`, or update the program that "
-                                "reads the text");
+static int refuse_word(contract_reading *state, const contract_line *line, size_t column, const known_words *known) {
+    char *words = known->with_none != NULL ? weivel_standard_format_text("%s", known->with_none)
+                                           : weivel_standard_words_but_none(known->words, known->count);
+    char *fix = words == NULL ? NULL
+                              : weivel_standard_format_text("write one of %s in place of `%%s`, or update the program "
+                                                            "that reads the text", words);
+    int refused = fix == NULL ? contract_text_out_of_memory(&state->text)
+                              : contract_refuse_line(state, line, "holds `%s`, which form 1 does not know there",
+                                                     line->columns[column], fix);
+    weivel_standard_memory_release(fix);
+    weivel_standard_memory_release(words);
+    return refused;
 }
 
-/** What a member or a parameter is; `none` is a word only for the element of what reaches none. */
-static int read_kind(contract_reading *state, const contract_line *line, uint32_t *kind) {
-    return read_word(state, line, 2, weivel_standard_kind_of_word, kind) &&
-           (*kind != WEIVEL_STANDARD_DESCRIBED_NONE ||
-            contract_refuse_line(state, line, "says `%s` for a kind, and everything has one", line->columns[2],
-                                 "write what it holds in place of `%s`"));
+static int read_word(contract_reading *state, const contract_line *line, size_t column, const known_words *known,
+                     uint32_t *number) {
+    int is_known = known->read(line->columns[column], number) && (known->with_none != NULL || *number != 0);
+    return is_known || refuse_word(state, line, column, known);
 }
 
 /** A part names the definition it is of, so one moved below another is found. */
@@ -215,9 +240,9 @@ static int is_seen(const seen_names *seen, const void *items, size_t stride, siz
 /* Operations. */
 
 static int read_parameter(contract_reading *state, const contract_line *line, parameter_t *parameter) {
-    return contract_read_name(state, line, 1, &parameter->name) && read_kind(state, line, &parameter->kind) &&
-           read_word(state, line, 3, weivel_standard_role_of_word, &parameter->role) &&
-           read_word(state, line, 4, weivel_standard_kind_of_word, &parameter->element) &&
+    return contract_read_name(state, line, 1, &parameter->name) && read_word(state, line, 2, &KINDS, &parameter->kind) &&
+           read_word(state, line, 3, &ROLES, &parameter->role) &&
+           read_word(state, line, 4, &ELEMENTS, &parameter->element) &&
            read_optional_name(state, line, 5, &parameter->type) &&
            read_optional_name(state, line, 6, &parameter->count) &&
            read_optional_name(state, line, 7, &parameter->release);
@@ -298,7 +323,7 @@ static int read_facts(contract_reading *state, description_t *description, const
 static int read_operation(contract_reading *state, const contract_line *line, const description_t *description,
                           const seen_names *seen, operation_t *operation) {
     if (!belongs_to(state, line, description) || !contract_read_name(state, line, 2, &operation->name) ||
-        !read_word(state, line, 3, weivel_standard_return_of_word, &operation->returns)) {
+        !read_word(state, line, 3, &RETURNS, &operation->returns)) {
         return 0;
     }
     if (is_seen(seen, description->operations, sizeof *operation, description->operation_count, operation->name)) {
@@ -337,8 +362,8 @@ static int read_operations(contract_reading *state, description_t *description) 
 /* Structs. */
 
 static int read_member(contract_reading *state, const contract_line *line, member_t *member) {
-    return contract_read_name(state, line, 1, &member->name) && read_kind(state, line, &member->kind) &&
-           read_word(state, line, 3, weivel_standard_kind_of_word, &member->element) &&
+    return contract_read_name(state, line, 1, &member->name) && read_word(state, line, 2, &KINDS, &member->kind) &&
+           read_word(state, line, 3, &ELEMENTS, &member->element) &&
            read_optional_name(state, line, 4, &member->type) && read_optional_name(state, line, 5, &member->count) &&
            read_optional_name(state, line, 6, &member->release);
 }

@@ -16,6 +16,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [contract_nesting.c](../../../src/contract_nesting.c) - which definitions of a contract nest which, in the order they are reached, circles and depths refused first
 - [contract_nesting.h](../../../src/contract_nesting.h) - a definition while its contract is read, and the walk that nests it
 - [contract_origins.h](../../../src/contract_origins.h) - the contract a nested description was copied from, for the standard's tools
+- [contract_places.c](../../../src/contract_places.c) - the line that a place named by position in a description stands in
+- [contract_places.h](../../../src/contract_places.h) - finding that line
 - [contract_reading.h](../../../src/contract_reading.h) - what the readers of a definition and of the whole text share
 - [contract_words.c](../../../src/contract_words.c) - the words the kinds, roles and returns are written with
 - [contract_words.h](../../../src/contract_words.h) - those words by number, and the numbers by word
