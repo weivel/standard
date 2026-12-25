@@ -6,18 +6,8 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "contract_words.h"
 #include "sized.h"
-
-static const char *const KINDS[] = {"none",   "u32",     "u64",        "i64",         "f64",
-                                    "size",   "text",    "texts",      "bytes",       "struct",
-                                    "pointer", "array",  "value",      "handle",      "context",
-                                    "storage", "definition", "description", "described-definition"};
-static const char *const ROLES[] = {"none", "input", "answer", "refusal"};
-static const char *const RETURNS[] = {"none", "status", "nothing"};
-
-_Static_assert(sizeof KINDS / sizeof KINDS[0] == WEIVEL_STANDARD_DESCRIBED_LAST + 1, "a kind has no word");
-_Static_assert(sizeof ROLES / sizeof ROLES[0] == WEIVEL_STANDARD_DESCRIBED_ROLE_LAST + 1, "a role has no word");
-_Static_assert(sizeof RETURNS / sizeof RETURNS[0] == WEIVEL_STANDARD_DESCRIBED_RETURN_LAST + 1, "a return has no word");
 
 void record_put(record_text *text, const char *format, ...) {
     va_list arguments;
@@ -85,11 +75,13 @@ static void put_cancels(record_text *text, const weivel_standard_description *de
 static void put_operation(record_text *text, const weivel_standard_description *description,
                           const weivel_standard_described_operation *operation) {
     size_t at;
-    record_put(text, "operation %s %s %s\n", description->definition, operation->name, RETURNS[operation->returns]);
+    record_put(text, "operation %s %s %s\n", description->definition, operation->name,
+               weivel_standard_return_words[operation->returns]);
     for (at = 0; at < operation->parameter_count; at++) {
         const weivel_standard_described_parameter *parameter = &operation->parameters[at];
-        record_put(text, "  parameter %s %s %s %s %s %s %s\n", parameter->name, KINDS[parameter->kind],
-                   ROLES[parameter->role], KINDS[parameter->element], or_dash(parameter->type),
+        record_put(text, "  parameter %s %s %s %s %s %s %s\n", parameter->name,
+                   weivel_standard_kind_words[parameter->kind], weivel_standard_role_words[parameter->role],
+                   weivel_standard_kind_words[parameter->element], or_dash(parameter->type),
                    or_dash(parameter->count), or_dash(parameter->release));
     }
     if (is_named(description->borrowing, description->borrowing_count, operation->name)) {
@@ -121,7 +113,8 @@ static void put_type(record_text *text, const char *definition, const weivel_sta
                is_sized(type) ? (unsigned)members_in_first_shape(type) : 0u);
     for (at = 0; at < type->member_count; at++) {
         const weivel_standard_described_member *member = &type->members[at];
-        record_put(text, "  member %s %s %s %s %s %s\n", member->name, KINDS[member->kind], KINDS[member->element],
+        record_put(text, "  member %s %s %s %s %s %s\n", member->name,
+                   weivel_standard_kind_words[member->kind], weivel_standard_kind_words[member->element],
                    or_dash(member->type), or_dash(member->count), or_dash(member->release));
     }
 }

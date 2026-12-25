@@ -335,3 +335,48 @@ standard_test(hmac_test hmac_test weivel_standard)
 target_include_directories(hmac_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 wire_test(wire_stack_test wire_stack_test weivel_standard)
 target_sources(wire_stack_test PRIVATE test_threads.c)
+
+# A test reading the texts of test/contracts.
+function(contracts_test name source)
+    standard_test(${name} ${source} ${ARGN})
+    target_sources(${name} PRIVATE contracts_support.c)
+    target_compile_definitions(${name} PRIVATE WEIVEL_CONTRACTS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/contracts")
+endfunction()
+contracts_test(contracts_read_test contracts_read_test weivel_standard)
+contracts_test(contracts_read_shared_test contracts_read_test weivel_standard_shared)
+contracts_test(contracts_memory_test contracts_memory_test weivel_standard_testing)
+
+# Every description the compiler lays out in this build, held against the text that says the same.
+contracts_test(contracts_described_test contracts_described_test weivel_standard weivel_standard_wire_probe
+    weivel_standard_described)
+target_sources(contracts_described_test PRIVATE describe/remote.c)
+target_include_directories(contracts_described_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/describe)
+set(headers ${PROJECT_SOURCE_DIR}/include/weivel)
+weivel_describe(contracts_described_test
+    HEADERS ${headers}/services.h ${headers}/scope.h ${headers}/host.h ${headers}/descriptions.h
+    PREFIX described_services_
+    SERVICE weivel_standard_scopes SYMBOL contracts_scopes_description
+    SERVICE weivel_standard_host SYMBOL contracts_host_description
+    DESCRIBED_ELSEWHERE weivel_standard_config weivel_standard_secrets weivel_standard_paths weivel_standard_log)
+weivel_describe(contracts_described_test
+    HEADERS describe/nested_remote.h describe/nested.h
+    PREFIX described_lender_
+    SERVICE probe_lender SYMBOL contracts_lender_description
+    DESCRIBED_ELSEWHERE probe_remote)
+weivel_describe(contracts_described_test
+    HEADERS ${headers}/services.h wire/kinds.h wire/releasing.h
+    PREFIX described_releasing_
+    SERVICE releasing SYMBOL contracts_releasing_description)
+weivel_describe(contracts_described_test
+    HEADERS ${headers}/services.h describe/every_form.h
+    PREFIX described_every_form_
+    SERVICE probe_definition SYMBOL contracts_every_form_description)
+weivel_describe(contracts_described_test
+    HEADERS describe/cancels.h
+    PREFIX described_waiter_
+    SERVICE probe_waiter SYMBOL contracts_waiter_description)
+if(NOT WIN32)
+    target_link_libraries(contracts_described_test PRIVATE ${CMAKE_THREAD_LIBS_INIT})
+endif()
+
+contracts_test(contracts_bound_test contracts_bound_test weivel_standard weivel_standard_described)

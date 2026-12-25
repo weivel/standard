@@ -1,0 +1,417 @@
+weivel-contracts 1
+contract wire.probe 1
+  provided-by-plugins
+definition probe 12
+operation probe reflect status
+  parameter context context input none - - -
+  parameter sample pointer input struct probe_sample - -
+  parameter reflection pointer answer struct probe_reflection - release_reflection
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe tree status
+  parameter context context input none - - -
+  parameter value pointer input value - - -
+  parameter tree value answer none - - release_tree
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe find status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter keys texts input none - key_count -
+  parameter key_count size input none - - -
+  parameter bytes bytes input none - length -
+  parameter length size input none - - -
+  parameter found text answer none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe scalars status
+  parameter context context input none - - -
+  parameter flags u32 input none - - -
+  parameter big u64 input none - - -
+  parameter delta i64 input none - - -
+  parameter ratio f64 input none - - -
+  parameter amount size input none - - -
+  parameter inverted u32 answer none - - -
+  parameter doubled u64 answer none - - -
+  parameter negated i64 answer none - - -
+  parameter half f64 answer none - - -
+  parameter grown size answer none - - -
+operation probe open status
+  parameter context context input none - - -
+  parameter label text input none - - -
+  parameter cursor handle answer none probe_cursor - release_cursor
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe step status
+  parameter context context input none - - -
+  parameter cursor handle input none probe_cursor - release_cursor
+  parameter points array input struct probe_point point_count -
+  parameter point_count size input none - - -
+  parameter position f64 answer none - - -
+operation probe outline status
+  parameter context context input none - - -
+  parameter node pointer input struct probe_node - -
+  parameter copy pointer answer struct probe_outline - release_outline
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe release_reflection nothing
+  parameter context context input none - - -
+  parameter reflection pointer answer struct probe_reflection - -
+operation probe release_tree nothing
+  parameter context context input none - - -
+  parameter tree value answer none - - -
+operation probe release_outline nothing
+  parameter context context input none - - -
+  parameter copy pointer answer struct probe_outline - -
+operation probe release_cursor nothing
+  parameter context context input none - - -
+  parameter cursor handle input none probe_cursor - release_cursor
+operation probe release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct probe weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct probe probe_point unsized 0
+  member label text none - - -
+  member x i64 none - - -
+  member y f64 none - - -
+struct probe probe_sample sized 19
+  member size u32 none - - -
+  member shade u32 none probe_shade - -
+  member big u64 none - - -
+  member delta i64 none - - -
+  member ratio f64 none - - -
+  member amount size none - - -
+  member label text none - - -
+  member tags texts none - tag_count -
+  member tag_count size none - - -
+  member bytes bytes none - length -
+  member length size none - - -
+  member origin struct none probe_point - -
+  member best pointer struct probe_point - -
+  member points array struct probe_point point_count -
+  member point_count size none - - -
+  member numbers array u32 - number_count -
+  member number_count size none - - -
+  member ratios array f64 - ratio_count -
+  member ratio_count size none - - -
+  member held value none - - -
+  member extra pointer value - - -
+  member values array value - value_count -
+  member value_count size none - - -
+struct probe probe_reflection sized 3
+  member size u32 none - - -
+  member sample struct none probe_sample - -
+  member storage storage none - - -
+struct probe probe_node unsized 0
+  member label text none - - -
+  member depth u32 none - - -
+  member next pointer struct probe_node - -
+  member content array struct probe_node content_count -
+  member content_count size none - - -
+struct probe probe_outline sized 3
+  member size u32 none - - -
+  member root struct none probe_node - -
+  member storage storage none - - -
+struct probe probe sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum probe probe_shade
+  entry PROBE_SHADE_LIGHT 1
+  entry PROBE_SHADE_DARK 2
+contract wire.takes-definition 1
+  provided-by-plugins
+definition takes_definition 2
+operation takes_definition subscribe status
+  parameter context context input none - - -
+  parameter topic u64 input none - - -
+  parameter heard definition input none listener - -
+  blocks
+operation takes_definition visit status
+  parameter context context input none - - -
+  parameter values u64 input none - - -
+  parameter visitor definition input none listener - -
+  borrows
+struct takes_definition takes_definition sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition listener 1
+operation listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation listener wake status
+  parameter context context input none - - -
+struct listener listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.answers-definition 1
+  provided-by-plugins
+definition answers_definition 1
+operation answers_definition lend status
+  parameter context context input none - - -
+  parameter lent definition answer none listener - -
+struct answers_definition answers_definition sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition listener 1
+operation listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation listener wake status
+  parameter context context input none - - -
+struct listener listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.carries-definition 1
+  provided-by-plugins
+definition carries_definition 2
+operation carries_definition borrow status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter answer pointer answer struct loan - release_loan
+operation carries_definition release_loan nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct loan - -
+struct carries_definition loan sized 2
+  member size u32 none - - -
+  member lent definition none listener - -
+  member amount u64 none - - -
+struct carries_definition carries_definition sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition listener 1
+operation listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation listener wake status
+  parameter context context input none - - -
+struct listener listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.carries-description 1
+  provided-by-plugins
+definition carries_description 6
+operation carries_description offer status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter answer pointer answer struct offered - release_offered
+operation carries_description offer_first status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter answer pointer answer struct offered_first - release_offered_first
+operation carries_description release_offered nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct offered - -
+operation carries_description release_offered_first nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct offered_first - -
+operation carries_description offer_many status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter answer pointer answer struct offer_list - release_offer_list
+operation carries_description release_offer_list nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct offer_list - -
+struct carries_description offered sized 3
+  member size u32 none - - -
+  member served described-definition none served_description - -
+  member served_description description none - - -
+struct carries_description offered_first sized 3
+  member size u32 none - - -
+  member served_description description none - - -
+  member served described-definition none served_description - -
+  member shade u32 none offer_shade - -
+struct carries_description offer_list sized 3
+  member size u32 none - - -
+  member offers array struct offered offer_count -
+  member offer_count size none - - -
+struct carries_description carries_description sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum carries_description offer_shade
+  entry OFFER_SHADE_PLAIN 1
+  entry OFFER_SHADE_RARE 2
+contract wire.ninefold 1
+  provided-by-plugins
+definition ninefold 9
+operation ninefold first status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold second status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold third status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold fourth status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold fifth status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold sixth status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold seventh status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold eighth status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation ninefold ninth status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+struct ninefold ninefold sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.subscriptions 1
+  provided-by-plugins
+definition subscriptions 2
+operation subscriptions subscribe status
+  parameter context context input none - - -
+  parameter heard definition input none listener - -
+  parameter answered handle answer none subscription - release_subscription
+operation subscriptions release_subscription nothing
+  parameter context context input none - - -
+  parameter answered handle input none subscription - release_subscription
+struct subscriptions subscriptions sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition listener 1
+operation listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation listener wake status
+  parameter context context input none - - -
+struct listener listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.takes-offer 1
+  provided-by-plugins
+definition takes_offer 1
+operation takes_offer accept status
+  parameter context context input none - - -
+  parameter offer pointer input struct offered - -
+struct takes_offer offered sized 3
+  member size u32 none - - -
+  member served described-definition none served_description - -
+  member served_description description none - - -
+struct takes_offer takes_offer sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.cancellable 1
+  provided-by-plugins
+definition cancellable 4
+operation cancellable wait status
+  parameter context context input none - - -
+  parameter ticket u64 input none - - -
+  blocks
+operation cancellable cancel status
+  parameter context context input none - - -
+  parameter ticket u64 input none - - -
+  cancels wait
+    copy ticket ticket
+operation cancellable handle status
+  parameter context context input none - - -
+  parameter argument pointer input struct handling_request - -
+  blocks
+operation cancellable cancel_handling status
+  parameter context context input none - - -
+  parameter argument pointer input struct handling_request - -
+  cancels handle
+    copy argument.token argument.token
+struct cancellable handling_request sized 2
+  member size u32 none - - -
+  member token u64 none - - -
+struct cancellable cancellable sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.receipt-cancellable 1
+  provided-by-plugins
+definition receipt_cancellable 3
+operation receipt_cancellable wait status
+  parameter context context input none - - -
+  parameter ticket u64 input none - - -
+  blocks
+operation receipt_cancellable cancel status
+  parameter context context input none - - -
+  parameter ticket u64 input none - - -
+  parameter receipt handle answer none cancel_receipt - release_receipt
+  cancels wait
+    copy ticket ticket
+operation receipt_cancellable release_receipt nothing
+  parameter context context input none - - -
+  parameter receipt handle input none cancel_receipt - release_receipt
+struct receipt_cancellable receipt_cancellable sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.stoppable-subscriptions 1
+  provided-by-plugins
+definition stoppable_subscriptions 2
+operation stoppable_subscriptions subscribe status
+  parameter context context input none - - -
+  parameter heard definition input none stoppable_listener - -
+  parameter answered handle answer none subscription - release_subscription
+operation stoppable_subscriptions release_subscription nothing
+  parameter context context input none - - -
+  parameter answered handle input none subscription - release_subscription
+struct stoppable_subscriptions stoppable_subscriptions sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition stoppable_listener 2
+operation stoppable_listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation stoppable_listener stop status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+  cancels hear
+    copy value value
+struct stoppable_listener stoppable_listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract wire.releasing 1
+  made-at-run-time
+definition releasing 6
+operation releasing count status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter answer pointer answer struct tally - release_tally
+operation releasing lend status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter answer pointer answer struct lease - release_lease
+operation releasing weigh status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter tree value answer none - - release_tree
+  parameter name text answer none - - -
+operation releasing release_tally nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct tally - -
+operation releasing release_lease nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct lease - -
+operation releasing release_tree nothing
+  parameter context context input none - - -
+  parameter tree value answer none - - -
+struct releasing tally unsized 0
+  member count u32 none - - -
+  member label text none - - -
+  member storage storage none - - -
+struct releasing lease sized 4
+  member size u32 none - - -
+  member lent definition none listener - -
+  member label text none - - -
+  member storage storage none - - -
+struct releasing releasing sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition listener 1
+operation listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation listener wake status
+  parameter context context input none - - -
+struct listener listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+end 416

@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "weivel/contracts.h"
 #include "weivel/description.h"
 #include "weivel/event_bus.h"
 #include "weivel/events.h"
@@ -114,6 +115,12 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library, contracts);
     FIELD(weivel_standard_library, contract_count);
     SIZE(weivel_standard_library);
+    FIELD(weivel_standard_contract, id);
+    FIELD(weivel_standard_contract, revision);
+    FIELD(weivel_standard_contract, table);
+    FIELD(weivel_standard_contract, answered_by);
+    FIELD(weivel_standard_contract, description);
+    SIZE(weivel_standard_contract);
 }
 
 static void print_service_layouts(void) {

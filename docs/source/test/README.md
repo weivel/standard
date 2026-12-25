@@ -11,6 +11,12 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [closures_forbidden_test.c](../../../test/closures_forbidden_test.c) - on Windows, a make under Arbitrary Code Guard refused with PLATFORM_REFUSED, not out of memory
 - [closures_memory_test.c](../../../test/closures_memory_test.c) - making a definition with each allocation failing in turn, and every closure freed by its release
 - [closures_test.c](../../../test/closures_test.c) - definitions made from the probe's description and a forty-operation one of twelve doubles, called through their structs, from eight threads at once
+- [contracts_bound_test.c](../../../test/contracts_bound_test.c) - a table bound through a text and called after everybody else let the set go
+- [contracts_described_test.c](../../../test/contracts_described_test.c) - every description compiled here against the text saying the same, field by field and by fingerprint
+- [contracts_memory_test.c](../../../test/contracts_memory_test.c) - reading a text with each allocation failing in turn
+- [contracts_read_test.c](../../../test/contracts_read_test.c) - the reader: what a text says, marked lines at every depth, and each fault refused at its line
+- [contracts_support.c](../../../test/contracts_support.c) - reading a text of `contracts/`, and comparing two descriptions field by field
+- [contracts_support.h](../../../test/contracts_support.h) - what the tests of the reader share
 - [describe/](describe/) - headers and scripts for the `weivel-describe` tests
 - [describe_elsewhere_test.c](../../../test/describe_elsewhere_test.c) - the description written when a definition is described elsewhere, both headers scanned
 - [describe_memory_test.c](../../../test/describe_memory_test.c) - reading and writing a description with each allocation failing in turn

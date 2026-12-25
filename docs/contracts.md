@@ -1,0 +1,50 @@
+# The text of a library's contracts
+
+A library that serves function tables carries, inside itself, a text saying what each table is: its operations, their
+parameters, the structs and enums they reach. `include/weivel/contracts.h` states the form and holds the reader, and
+`src/contracts_read.c` with the `contract_*.c` files beside it is the code. The reader makes each contract into the
+struct of [descriptions.md](descriptions.md), the same one a compiler lays out from a header, so a binding reads one
+thing whatever the library was written in.
+
+## Why a text, and why inside
+
+A generated C source needs a C compiler in every library's build. A text needs only that a language can store bytes and
+export one function, `const char *f(void)`, which every language that compiles to machine code can. No line of the form
+names a language, and nothing here lists the ones a library may be written in.
+
+The text stands in the library and not in a file beside it, since a file can be paired with another build of the
+library, and a call through the wrong table ends the program. What can still disagree is an author's own code with the
+author's own text: a different number of functions shows in the table's `size`, while two functions of equal arguments in
+each other's place show only in a test that calls them.
+
+## Offsets are computed, never written
+
+The text names members in order and says no offset and no size. The reader lays each struct out by the rule C compilers
+follow for a plain struct: members in order, each at its own alignment, a definition's functions after its members. The
+library runs in the process that reads its text, so the platform is the same and one text is right on all. That code is
+`src/natural_layout.c`, which also lays out a description received from another process ([wire.md](wire.md)).
+`test/contracts_described_test.c` holds every description this repository compiles against the text saying the same,
+field by field and by fingerprint, on every platform CI builds.
+
+## What a set is
+
+`weivel_standard_read_contracts` answers a set, each contract found by its id. A set is counted: a host holds it once
+while the library is loaded, and a table bound through one of its descriptions holds it once more, so nobody has to
+remember to keep a description alive. Every contract has passed `weivel_standard_description_check` before the set is
+answered, and a text with one fault gives no set at all.
+
+A contract says where its table comes from: an exported function named there and nowhere else, plugins that implement
+it, or the library itself, which makes one for each plugin at run time.
+
+## What the reader refuses
+
+A fault is refused with the number of its line. Beyond a word, kind or column it does not know, it refuses another order
+than the form's, anything given twice, a definition that reaches itself, one nothing reaches, and a text without its
+last line, which counts the lines before it. Three limits keep a text from costing more than it is long: 1024 contracts,
+1024 structs in one definition, and 16384 lines in one contract once a definition nested in several is counted in each.
+All lie above what crosses to another process (4096 items, 256 structs).
+
+## Kept for good
+
+The header lists the six rules by which the form grows. `test/contracts/form-1.contracts` is a text of form 1 with every
+word of it and marked lines at every depth. It is never changed, and every later reader must read it as this one does.

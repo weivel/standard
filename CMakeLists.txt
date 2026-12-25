@@ -47,6 +47,11 @@ set(WEIVEL_STANDARD_SOURCES
     src/calls.c
     src/closures.c
     src/described_paths.c
+    src/contract_definitions.c
+    src/contract_lines.c
+    src/contract_nesting.c
+    src/contract_words.c
+    src/contracts_read.c
     src/description.c
     src/event_bus.c
     src/file_names.c

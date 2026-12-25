@@ -30,6 +30,9 @@ int weivel_standard_is_reserved_topic(const char *text, size_t length);
 /** A library declaration's `services[].id`: the capability id grammar, which the two share by rule. */
 int weivel_standard_matches_service_id(const char *text, size_t length);
 
+/** A name of a library's own code or of its description: letters, digits and underscores, no digit first. */
+int weivel_standard_matches_identifier(const char *text, size_t length);
+
 /** `language`: a lowercase letter, then lowercase letters and digits, in words joined by single hyphens. */
 int weivel_standard_matches_language(const char *text, size_t length);
 
