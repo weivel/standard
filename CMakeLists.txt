@@ -53,6 +53,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/contract_lines.c
     src/contract_nesting.c
     src/contract_words.c
+    src/contract_places.c
     src/contracts_read.c
     src/description.c
     src/event_bus.c

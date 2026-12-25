@@ -246,8 +246,8 @@ static void passes_over_a_marked_line_anywhere(const char *text, const weivel_st
 
 /**
  * One edit of the kept text without its marked lines: `from`, which stands there, becomes `to`. `line` is the text of
- * the line the refusal must name after the edit, or NULL when the check of the description refuses, whose path is
- * `path`.
+ * the line the refusal must name after the edit: in its path, or in its detail when the check of the description
+ * refuses, whose path is then `path`.
  */
 typedef struct edit {
     const char *name;
@@ -409,11 +409,17 @@ static const edit EDITS[] = {
     {"a definition no part describes", "input none words_watcher - -", "input none words_listener - -",
      "definition words_watcher 1", NULL, INVALID},
     {"a struct the description does not hold", "member every array struct words_word",
-     "member every array struct words_other", NULL, "types[2].members[3].type", INVALID},
-    {"a count that is no size", "words_word every_count -", "words_word words -", NULL, "types[2].members[3].count",
+     "member every array struct words_other", "  member every array struct words_other every_count -", "types[2].members[3].type", INVALID},
+    {"a count that is no size", "words_word every_count -", "words_word words -", "  member every array struct words_word words -", "types[2].members[3].count",
      INVALID},
-    {"a release that is none", "struct words_settings - release_settings", "struct words_settings - count", NULL,
+    {"a release that is none", "struct words_settings - release_settings", "struct words_settings - count",
+     "  parameter settings pointer answer struct words_settings - count",
      "operations[3].parameters[1].release", INVALID},
+    {"an array of texts in a nested definition", "\n  parameter word text input none - - -\n",
+     "\n  parameter word array input text - - -\n", "  parameter word array input text - - -",
+     "definitions[0].operations[0].parameters[1].element", INVALID},
+    {"a cancel that copies from nothing", "copy text text", "copy text nothing", "    copy text nothing",
+     "cancels[0].copies[0].from", INVALID},
 };
 
 /** The text without its marked lines and what stands below them, its count made right. */
@@ -485,9 +491,8 @@ static void refuses_an_edit(const char *text, const edit *change) {
     weivel_status status = weivel_standard_read_contracts(made, strlen(made), &contracts, &refusal);
     int is_right = status == WEIVEL_STATUS_REFUSED && contracts == NULL && refusal.code == change->code &&
                    refusal.path != NULL &&
-                   (change->line != NULL ? names_the_line(made, refusal.path, change->line)
-                                         : strcmp(refusal.path, change->path) == 0 &&
-                                               strncmp(refusal.detail, "example.words: ", 15) == 0);
+                   names_the_line(made, change->path == NULL ? refusal.path : refusal.detail, change->line) &&
+                   (change->path == NULL || strcmp(refusal.path, change->path) == 0);
     if (!is_right) {
         fprintf(stderr, "%s: status %d, code %u, path \"%s\": %s\n", change->name, (int)status, (unsigned)refusal.code,
                 refusal.path == NULL ? "" : refusal.path, refusal.detail == NULL ? "" : refusal.detail);

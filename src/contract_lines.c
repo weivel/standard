@@ -19,14 +19,27 @@ typedef struct word_form {
     const char *word;
     unsigned depth;
     size_t columns;
+    const char *written;
 } word_form;
 
 /** Indexed by contract_word. */
 static const word_form FORMS[] = {
-    {"contract", 0, 3},   {"answered-by", 1, 2}, {"provided-by-plugins", 1, 1}, {"made-at-run-time", 1, 1},
-    {"definition", 0, 3}, {"of", 1, 3},          {"operation", 0, 4},           {"parameter", 1, 8},
-    {"borrows", 1, 1},    {"blocks", 1, 1},      {"cancels", 1, 2},             {"copy", 2, 3},
-    {"struct", 0, 5},     {"member", 1, 7},      {"enum", 0, 3},                {"entry", 1, 3}};
+    {"contract", 0, 3, "contract <id> <revision>"},
+    {"answered-by", 1, 2, "answered-by <function>"},
+    {"provided-by-plugins", 1, 1, "provided-by-plugins"},
+    {"made-at-run-time", 1, 1, "made-at-run-time"},
+    {"definition", 0, 3, "definition <table> <operations in its first shape>"},
+    {"of", 1, 3, "of <id> <revision>"},
+    {"operation", 0, 4, "operation <table> <name> status|nothing"},
+    {"parameter", 1, 8, "parameter <name> <kind> <role> <element> <type> <count> <release>"},
+    {"borrows", 1, 1, "borrows"},
+    {"blocks", 1, 1, "blocks"},
+    {"cancels", 1, 2, "cancels <operation>"},
+    {"copy", 2, 3, "copy <to> <from>"},
+    {"struct", 0, 5, "struct <table> <name> sized|unsized <members in its first shape>"},
+    {"member", 1, 7, "member <name> <kind> <element> <type> <count> <release>"},
+    {"enum", 0, 3, "enum <table> <name>"},
+    {"entry", 1, 3, "entry <name> <number>"}};
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
 
@@ -212,9 +225,8 @@ static int check_form(const splitting *state, const contract_line *line, size_t 
                            "separate the columns by one space, and write `-` for a name that is none");
     }
     if (count != form->columns) {
-        return refuse_line(state, count < form->columns ? "has too few columns for `%s`"
-                                                        : "has too many columns for `%s`",
-                           form->word, "write the columns of `%s` as weivel/contracts.h lists them");
+        return refuse_line(state, count < form->columns ? "has fewer columns than `%s`" : "has more columns than `%s`",
+                           form->written, "write the line as `%s`, with `-` for a name that is none");
     }
     return line->depth == form->depth ||
            refuse_line(state, "holds `%s` at another depth than its own", form->word,
