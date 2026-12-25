@@ -5,6 +5,7 @@
 #include "same_text.h"
 #include "utf8.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define FORMAT_WORD "weivel-contracts"
@@ -168,14 +169,18 @@ static int read_format(const splitting *state, char *line) {
 /** The last line counts the lines before it, so a text cut off, or put together from two, is found. */
 static int read_end(splitting *state, const char *const *columns, size_t count) {
     uint32_t before = 0;
+    char counted[24];
     state->ended = 1;
     if (count != 2 || !contract_number(columns[1], &before)) {
         return refuse_line(state, "is not `end` and the number of lines before it", NULL,
                            "end the text with `end` and the number of lines before that line");
     }
-    return before == state->number - 1 ||
-           refuse_line(state, "says %s lines stand before it, and another number does", columns[1],
-                       "read the text whole, or correct the number of lines before `end`");
+    if (before != state->number - 1) {
+        snprintf(counted, sizeof counted, "%lu", (unsigned long)(state->number - 1));
+        return refuse_line(state, "says another number than the %s lines that stand before it", counted,
+                           "read the text whole, or, when it is, write `end %s`");
+    }
+    return 1;
 }
 
 static int find_word(const char *word, contract_word *found) {

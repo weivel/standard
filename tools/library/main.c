@@ -10,12 +10,13 @@
 #include "beside.h"
 #include "library.h"
 #include "platform.h"
+#include "run.h"
 
 /**
  * @file
  * The weivel-library program, for whoever writes a library in any language: `check` says whether a built library and
  * what it says of itself agree, `layout` prints every size and offset on this machine, `header` a C header of its
- * contracts, and `text` the text it carries.
+ * contracts, `text` the text it carries, and `call` calls it as a file of calls says and compares its answers.
  */
 
 enum { LIBRARY_EXIT_DONE = 0, LIBRARY_EXIT_REFUSED = 1, LIBRARY_EXIT_USAGE = 2, LIBRARY_EXIT_FAILED = 3 };
@@ -34,6 +35,7 @@ static int usage(void) {
                     "       weivel-library layout [<library.json> [<library>] | <text>]\n"
                     "       weivel-library header <library.json> [<library>] | <text>\n"
                     "       weivel-library text <library.json> [<library>]\n"
+                    "       weivel-library call [--caller older|newer] <library.json> [<library>] <calls>\n"
                     "The library is the one beside its declaration when none is named, and `layout` alone prints the "
                     "standard's own structs.\n");
     return LIBRARY_EXIT_USAGE;
@@ -153,6 +155,55 @@ static int run(const char *command, char **arguments, size_t count) {
     return code;
 }
 
+static int read_age(const char *word, caller_age *age) {
+    *age = strcmp(word, "older") == 0 ? CALLER_OLDER : CALLER_NEWER;
+    return *age == CALLER_OLDER || strcmp(word, "newer") == 0;
+}
+
+static int call_library(const subject *asked, const char *declaration, const char *calls, caller_age age,
+                        written_text *why) {
+    written_text told = {NULL, 0, 0, 0};
+    calls_outcome outcome;
+    int code;
+    if (!has_text(declaration, asked, why) || !library_check(&asked->carried, why)) {
+        return fail(why);
+    }
+    outcome = library_call(&asked->carried, calls, age, stdout, &told);
+    code = outcome == CALLS_AGREE ? LIBRARY_EXIT_DONE : LIBRARY_EXIT_REFUSED;
+    if (outcome == CALLS_UNREADABLE) {
+        written_put(why, "%s: %s", calls, told.bytes == NULL ? "" : told.bytes);
+        why->failed |= told.failed;
+        code = fail(why) == LIBRARY_EXIT_FAILED ? LIBRARY_EXIT_FAILED : LIBRARY_EXIT_USAGE;
+    }
+    written_release(&told);
+    return code;
+}
+
+/** `arguments` are those after `call`: the caller's age, the declaration, the library when it is named, the calls. */
+static int run_call(char **arguments, size_t count) {
+    caller_age age = CALLER_TODAY;
+    written_text why = {NULL, 0, 0, 0};
+    subject asked;
+    int code;
+    if (count > 1 && strcmp(arguments[0], "--caller") == 0) {
+        if (!read_age(arguments[1], &age)) {
+            return usage();
+        }
+        arguments += 2;
+        count -= 2;
+    }
+    if (count < 2 || count > 3) {
+        return usage();
+    }
+    memset(&asked, 0, sizeof asked);
+    code = open_library(arguments[0], count == 3 ? arguments[1] : NULL, &asked, &why)
+               ? call_library(&asked, arguments[0], arguments[count - 1], age, &why)
+               : fail(&why);
+    close_subject(&asked);
+    written_release(&why);
+    return code;
+}
+
 static int is_command(const char *text) {
     return strcmp(text, "check") == 0 || strcmp(text, "layout") == 0 || strcmp(text, "header") == 0 ||
            strcmp(text, "text") == 0;
@@ -168,6 +219,8 @@ int main(int argc, char **argv) {
     }
     if (count == 2 && strcmp(arguments[1], "layout") == 0) {
         code = run_standards();
+    } else if (count > 1 && strcmp(arguments[1], "call") == 0) {
+        code = run_call(arguments + 2, count - 2);
     } else if (count < 3 || count > 4 || !is_command(arguments[1])) {
         code = usage();
     } else {
