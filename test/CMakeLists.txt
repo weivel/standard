@@ -168,6 +168,7 @@ set_target_properties(weivel_standard_wire_probe PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
 own_standard(weivel_standard_wire_probe)
 text_descriptions(weivel_standard_wire_probe contracts/wire.contracts EXPORT WIRE_PROBE_API INCLUDE wire/probe.h
+    TEXT wire_contracts
     wire.probe wire_probe_description
     wire.takes-definition wire_takes_definition_description
     wire.answers-definition wire_answers_definition_description
@@ -179,6 +180,9 @@ text_descriptions(weivel_standard_wire_probe contracts/wire.contracts EXPORT WIR
     wire.cancellable wire_cancellable_description
     wire.receipt-cancellable wire_receipt_cancellable_description
     wire.stoppable-subscriptions wire_stoppable_subscriptions_description)
+add_test(NAME wire_probe_declares_what_its_text_holds
+    COMMAND weivel-library check ${CMAKE_CURRENT_SOURCE_DIR}/wire/library.json $<TARGET_FILE:weivel_standard_wire_probe>)
+set_tests_properties(wire_probe_declares_what_its_text_holds PROPERTIES TIMEOUT 60)
 
 function(wire_test name source)
     standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)

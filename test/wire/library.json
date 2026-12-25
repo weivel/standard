@@ -1,0 +1,21 @@
+{
+  "importName": "wire-contracts",
+  "version": "1.0.0",
+  "describedBy": "wire_contracts",
+  "contracts": [
+    { "capability": "wire.probe", "revision": 1 },
+    { "capability": "wire.takes-definition", "revision": 1 },
+    { "capability": "wire.answers-definition", "revision": 1 },
+    { "capability": "wire.carries-definition", "revision": 1 },
+    { "capability": "wire.carries-description", "revision": 1 },
+    { "capability": "wire.ninefold", "revision": 1 },
+    { "capability": "wire.subscriptions", "revision": 1 },
+    { "capability": "wire.takes-offer", "revision": 1 },
+    { "capability": "wire.cancellable", "revision": 1 },
+    { "capability": "wire.receipt-cancellable", "revision": 1 },
+    { "capability": "wire.stoppable-subscriptions", "revision": 1 }
+  ],
+  "madeAtRunTime": [
+    { "id": "wire.releasing", "revision": 1 }
+  ]
+}

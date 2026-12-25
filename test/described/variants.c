@@ -84,6 +84,16 @@ const char *described_published_contracts(void) {
     return made.bytes;
 }
 
+const char *described_both_published_contracts(void) {
+    static variant made;
+    if (begin(&made)) {
+        pass_over(strstr(made.bytes, "contract described-mirror"), strstr(made.bytes, "contract described-walker"));
+        replace(&made, "contract described-walker", "contract described.walking");
+        replace(&made, "answered-by described_walker_definition", "provided-by-plugins");
+    }
+    return made.bytes;
+}
+
 const char *described_swapped_contracts(void) {
     static variant made;
     if (begin(&made)) {

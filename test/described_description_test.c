@@ -552,6 +552,16 @@ static void publishes_one_contract_alone(described_library library) {
     weivel_standard_contracts_release(contracts);
 }
 
+static void publishes_both_for_plugins(described_library library) {
+    weivel_standard_contracts *contracts =
+        read_text(library, "described_both_published_contracts", WEIVEL_STATUS_OK, NULL);
+    size_t count = 0;
+    const weivel_standard_contract *all = weivel_standard_contracts_all(contracts, &count);
+    CHECK(count == 2 && strcmp(all[0].id, "described.walking") == 0 && strcmp(all[1].id, "described.mirroring") == 0);
+    CHECK(count == 2 && all[0].table == WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS);
+    weivel_standard_contracts_release(contracts);
+}
+
 static void has_one_address_for_two_contracts(described_library library) {
     weivel_standard_contracts *contracts =
         read_text(library, "described_one_address_contracts", WEIVEL_STATUS_OK, NULL);
@@ -595,6 +605,7 @@ int main(int argument_count, char **arguments) {
     refuses_a_broken_text(library, "described_cut_off_contracts", "end");
     refuses_a_broken_text(library, "described_newer_contracts", "form 2");
     publishes_one_contract_alone(library);
+    publishes_both_for_plugins(library);
     has_one_address_for_two_contracts(library);
     declares_what_its_text_holds(library, "library.json", "described_contracts");
     declares_what_its_text_holds(library, "library-broken-count.json", "described_broken_count_contracts");
