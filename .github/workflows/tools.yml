@@ -18,18 +18,20 @@ jobs:
       draft: true
       submodules: 'false'
       configure: >-
-        fetch() { commit=$(jq -r --arg path "siblings/$1" '.dependencies[] | select(.path == $path).commit' repo.json |
-        tr -d '\r') && git init -q "siblings/$1" &&
-        git -C "siblings/$1" fetch -q --depth 1 "https://github.com/$2" "${commit:?repo.json names no commit of $1}" &&
-        git -C "siblings/$1" checkout -q FETCH_HEAD; } &&
-        fetch core weivel/core && fetch libffi libffi/libffi &&
+        jq -r '.dependencies[] | [.path, (.at[0] | ltrimstr("github:")), .commit] | @tsv' repo.json | tr -d '\r' > pins.tsv &&
+        [ -s pins.tsv ] &&
+        while read -r path repository commit; do
+        url=$(curl -fsSL -H "$(git config http.https://github.com/.extraheader)"
+        "https://api.github.com/repositories/$repository" | jq -r .clone_url | tr -d '\r') &&
+        git init -q "$path" && git -C "$path" fetch -q --depth 1 "${url:?}" "${commit:?}" &&
+        git -C "$path" checkout -q FETCH_HEAD || exit 1; done < pins.tsv &&
         cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       build: >-
         cmake --build build --config Release --target weivel-library weivel-describe &&
-        mkdir -p tools && cp build/bin/weivel-library* build/bin/weivel-describe* LICENSE tools/ &&
-        cp siblings/libffi/LICENSE tools/LICENSE-libffi &&
-        cd tools && cmake -E tar czf ../weivel-tools.tar.gz weivel-library weivel-describe LICENSE LICENSE-libffi
-      check: ./tools/weivel-library layout test/contracts/form-1.contracts
+        mkdir -p weivel-tools && cp build/bin/weivel-library build/bin/weivel-describe LICENSE weivel-tools &&
+        cp siblings/libffi/LICENSE weivel-tools/LICENSE-libffi &&
+        cmake -E tar czf weivel-tools.tar.gz weivel-tools
+      check: ./weivel-tools/weivel-library layout test/contracts/form-1.contracts
       finalize: cd "$ASSET_DIR" && sha256sum * > SHA256SUMS
       cells: |
         [
@@ -37,8 +39,8 @@ jobs:
             "runner": "windows-latest",
             "binary": "weivel-tools.zip",
             "asset_name": "weivel-tools-windows-x64.zip",
-            "build": "cmake --build build --config Release --target weivel-library weivel-describe && mkdir -p tools && cp build/bin/Release/weivel-library.exe build/bin/Release/weivel-describe.exe LICENSE tools/ && cp siblings/libffi/LICENSE tools/LICENSE-libffi && cd tools && cmake -E tar cf ../weivel-tools.zip --format=zip weivel-library.exe weivel-describe.exe LICENSE LICENSE-libffi",
-            "check": "./tools/weivel-library.exe layout test/contracts/form-1.contracts"
+            "build": "cmake --build build --config Release --target weivel-library weivel-describe && mkdir -p weivel-tools && cp build/bin/Release/weivel-library.exe build/bin/Release/weivel-describe.exe LICENSE weivel-tools && cp siblings/libffi/LICENSE weivel-tools/LICENSE-libffi && cmake -E tar cf weivel-tools.zip --format=zip weivel-tools",
+            "check": "./weivel-tools/weivel-library.exe layout test/contracts/form-1.contracts"
           },
           {
             "runner": "ubuntu-24.04",
