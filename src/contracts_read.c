@@ -104,8 +104,8 @@ static int refuse_description(contract_reading *state, size_t begins, const weiv
         return 0;
     }
     texts.path = weivel_standard_format_text("%s", found->path);
-    texts.detail = weivel_standard_format_text("line %lu, in the contract `%s`: %s", (unsigned long)line->number, contract->id,
-                                               found->detail);
+    texts.detail = weivel_standard_format_text("line %lu, in the contract `%s`: %s", (unsigned long)line->number,
+                                               contract->id, found->detail);
     texts.fix = weivel_standard_format_text("%s", found->fix);
     return weivel_standard_fill_refusal(state->text.refusal, found->code, texts)
                ? 0

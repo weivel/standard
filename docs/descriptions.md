@@ -20,10 +20,10 @@ it.
 Two things a binding needs beyond layout. An operation that may block is named in `blocking`, so a binding whose callers
 must not wait calls it away from its calling thread. A header marks such an operation with the `@blocking` tag
 ([weivel-describe](#weivel-describe)); among the standard's own services every operation of config and of secrets but
-a release carries it, and the host's `tick` ([services.md](services.md#config-secrets-paths-and-log)). What a language does with
-`blocking` is its own, stated in each language implementation's own docs and gathered in one table in weivel's `docs/languages/reaching-c.md`. A member or a parameter that holds a definition names the
-definition's own description, nested whole inside this one, so an answer can carry a definition and the binding binds it
-in the same pass.
+a release carries it, and the host's `tick` ([services.md](services.md#config-secrets-paths-and-log)). What a language
+does with `blocking` is its own, stated in each language implementation's own docs and gathered in one table in weivel's
+`docs/languages/reaching-c.md`. A member or a parameter that holds a definition names the definition's own description,
+nested whole inside this one, so an answer can carry a definition and the binding binds it in the same pass.
 
 A parameter may also hand a definition in: an input of kind DEFINITION is one the caller made in its own language, as
 a plugin hands `weivel.events` the listener it wants called (`weivel/events.h`). The provider copies what it keeps of
@@ -70,10 +70,10 @@ An answer whose operation names no release for it, a text, or a struct or a tree
 provider's, and stays valid until the definition that answered it is released; a definition answered so lives as
 long. An answer that must live less declares a release, which is what releases are for. The release of a struct or of a
 value's tree empties it, keeps the `size` its caller set, and does nothing for an empty one or for NULL, whatever
-library it is in; the release of a handle is called once for each time the handle was answered, and never with NULL. A scalar is copied and has
-no life of its own. A binding that copies such an answer, out of another binding's memory or out of bytes as a mirror
-does, keeps its copy as long, and may keep one copy of every equal answer of the same parameter of the same
-operation, so an operation polled again and again does not grow it.
+library it is in; the release of a handle is called once for each time the handle was answered, and never with NULL. A
+scalar is copied and has no life of its own. A binding that copies such an answer, out of another binding's memory or
+out of bytes as a mirror does, keeps its copy as long, and may keep one copy of every equal answer of the same parameter
+of the same operation, so an operation polled again and again does not grow it.
 
 ## What a dropped connection cancels
 
@@ -93,10 +93,10 @@ The cancelling operation is no release and does not block, answers a STATUS, and
 and POINTERs to structs of them, never an ARRAY, a VALUE, a HANDLE or a DEFINITION, which would hand the running call's
 holdings to a second call. Its inputs reach each struct once: a struct reaching itself, or reached by two pointers, is
 refused, which keeps the check and every cancel the engine builds linear in the description, and one more than 64
-pointers deep is refused, which keeps the walk within a small stack. It may answer and refuse: the engine supplies empty answers and releases what they hold.
-Each scalar and TEXT it takes is copied from exactly one of the cancelled operation's inputs, of the same kind and, for
-a U32, the same enum. An operation cancels at most one other, never itself, and a running call is cancelled by one
-operation at most.
+pointers deep is refused, which keeps the walk within a small stack. It may answer and refuse: the engine supplies empty
+answers and releases what they hold. Each scalar and TEXT it takes is copied from exactly one of the cancelled
+operation's inputs, of the same kind and, for a U32, the same enum. An operation cancels at most one other, never
+itself, and a running call is cancelled by one operation at most.
 
 ## What a provider must expect of a definition handed to it
 
@@ -115,11 +115,12 @@ A binding calls `weivel_standard_description_check` before it reads anything els
 of one the check refuses. The check is the one place the rules of a well-formed description live: every name is set
 and none repeats, every offset lies inside its struct with the size its kind has, every count names a size beside it,
 every release names an operation that answers nothing, the definition's struct begins with its `size` (a U32 at
-offset 0, which a definition made at run time is written into), every operation takes the context first, every `borrowing`
-name is an operation handed a definition, every cancel follows the rules of
-[What a dropped connection cancels](#what-a-dropped-connection-cancels), no refusal reaches a definition, and nested descriptions are checked as a
-whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only, and stops at the first fault, whose path it gives (as `types[2].members[1].count` or `cancels[0].copies[1].from`). Putting
-the rules here once means no language implementation has to rediscover them, and a malformed description from a
+offset 0, which a definition made at run time is written into), every operation takes the context first, every
+`borrowing` name is an operation handed a definition, every cancel follows the rules of [What a dropped connection
+cancels](#what-a-dropped-connection-cancels), no refusal reaches a definition, and nested descriptions are checked as a
+whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only,
+and stops at the first fault, whose path it gives (as `types[2].members[1].count` or `cancels[0].copies[1].from`).
+Putting the rules here once means no language implementation has to rediscover them, and a malformed description from a
 library cannot reach a binding as a wrong pointer arithmetic.
 
 ## Which table: the size and the address
@@ -156,7 +157,8 @@ stale file never outlives a run that could not replace it.
 
 Nothing is chosen silently where two sources disagree. A nested contract the headers declare as well must stand there at
 the revision and with the content the given text has, since the library is compiled with the header. Two texts that say
-different things of one definition, and two versions of one definition meeting in what a contract nests, are refused too.
+different things of one definition, and two versions of one definition meeting in what a contract nests, are refused
+too.
 
 A preprocessor line that may move a struct's members refuses the header: a `#pragma` not known to be
 harmless, `_Pragma`, `__pragma` or an include of `pshpack*.h`. A header of the project's own that packs what follows its
@@ -170,15 +172,16 @@ one struct name the other by its place in an array instead of pointing at it.
 ## In a build
 
 `cmake/weivel_describe.cmake` provides the two functions a library in C is built with: `weivel_contract` adds one
-contract to the text a target will carry, written from its headers at build time, and `weivel_carry_contracts` joins them
-and gives the target the bytes and the exported function answering them. `weivel_test_contracts`
+contract to the text a target will carry, written from its headers at build time, and `weivel_carry_contracts` joins
+them and gives the target the bytes and the exported function answering them. `weivel_test_contracts`
 ([revisions.md](revisions.md)) has the build itself run `weivel-library check` over the library once it is linked, so a
-misspelt function stops an author who runs no test, and adds the tests: that check once more, the record, and the offsets
-and the numbers of enums the compiler chose against those of the text. `weivel_check_contracts` adds the check alone. The programs run on the build machine, so a cross-compiled library cannot be described.
+misspelt function stops an author who runs no test, and adds the tests: that check once more, the record, and the
+offsets and the numbers of enums the compiler chose against those of the text. `weivel_check_contracts` adds the check
+alone. The programs run on the build machine, so a cross-compiled library cannot be described.
 
 The standard carries its own text the same way, answered by `weivel_standard_own_contracts` and declared in
-`contracts/library.json`: `weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log` and `weivel.events`, all made at
-run time. `include/weivel/descriptions.h` answers the description of each, for whoever makes such a table or hands one
-out beside its description. A library serving one of the standard's services, as `weivel.scope`, carries that contract in
-its own text, written from the standard's header with its own function in `ANSWERED_BY` and the standard's text in
-`TEXT_OF`.
+`contracts/library.json`: `weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log` and `weivel.events`, all made
+at run time. `include/weivel/descriptions.h` answers the description of each, for whoever makes such a table or hands
+one out beside its description. A library serving one of the standard's services, as `weivel.scope`, carries that
+contract in its own text, written from the standard's header with its own function in `ANSWERED_BY` and the standard's
+text in `TEXT_OF`.
