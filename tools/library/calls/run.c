@@ -94,6 +94,8 @@ typedef struct answer_walk {
     const prepared_call *call;
     /** Whether a kept name stands for something in the answer walked. */
     int is_kept;
+    /** Whether the answer is walked for the first time, so what is wrong with it is told once. */
+    int is_first;
 } answer_walk;
 
 typedef void (*visit_field)(answer_walk *walk, const field *visited, const weivel_json_value *json);
@@ -121,6 +123,20 @@ static void walk_struct(answer_walk *walk, const field_list *fields, const field
     }
 }
 
+/** A count no memory could hold is told, and its list left alone. */
+static int counts_too_far(answer_walk *walk, const field_list *fields, const field *walked) {
+    size_t size = walked->kind == WEIVEL_STANDARD_DESCRIBED_ARRAY
+                      ? element_size(fields->description, walked->element, walked->type)
+                      : 1;
+    if (walked->count == NULL || field_count_of(fields, walked) <= SIZE_MAX / 2 / size) {
+        return 0;
+    }
+    if (walk->is_first) {
+        add_fault(walk->state, walked->name, "counts more items than any memory holds");
+    }
+    return 1;
+}
+
 static void walk_list(answer_walk *walk, const field_list *fields, const field *walked, const weivel_json_value *json,
                       visit_field visit) {
     size_t count = field_count_of(fields, walked);
@@ -137,11 +153,15 @@ static void walk_list(answer_walk *walk, const field_list *fields, const field *
 static void walk_field(answer_walk *walk, const field_list *fields, const field *walked, const weivel_json_value *json,
                        visit_field visit) {
     void *pointer;
+    if (counts_too_far(walk, fields, walked)) {
+        return;
+    }
     if (walked->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE || walked->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION) {
         visit(walk, walked, json);
     } else if (walked->kind == WEIVEL_STANDARD_DESCRIBED_STRUCT) {
         walk_struct(walk, fields, walked, walked->place, json, visit);
-    } else if (walked->element == WEIVEL_STANDARD_DESCRIBED_STRUCT) {
+    } else if (walked->element == WEIVEL_STANDARD_DESCRIBED_STRUCT &&
+               type_leads_to_a_reference(walk->state->from, fields->description, walked->type)) {
         if (walked->kind == WEIVEL_STANDARD_DESCRIBED_ARRAY) {
             walk_list(walk, fields, walked, json, visit);
         } else {
@@ -197,10 +217,11 @@ static void take_reference(answer_walk *walk, const field *visited, const weivel
 }
 
 /** A struct holding what a name stands for lives as long as the name, so it is held before what it holds. */
-static void take_answer(running *state, const prepared_call *call, size_t at, const weivel_json_value *answers) {
+static void take_answer(running *state, const prepared_call *call, size_t at, const weivel_json_value *answers,
+                        int is_miscounted) {
     const field *answer = &call->given.fields.fields[at];
     const weivel_json_value *json = weivel_json_object_get(answers, answer->name);
-    answer_walk walk = {state, call, 0};
+    answer_walk walk = {state, call, 0, 1};
     int is_struct = call_frame_struct(&call->given, at) != NULL;
     if (call->given.handed[at] == NULL) {
         return;
@@ -210,7 +231,14 @@ static void take_answer(running *state, const prepared_call *call, size_t at, co
         add_fault(state, answer->name, "was written past the `size` the caller set");
         return;
     }
+    if (is_miscounted) {
+        if (is_struct && answer->release != NULL) {
+            release_struct(state, call, at, answer->release);
+        }
+        return;
+    }
     walk_field(&walk, &call->given.fields, answer, json, find_kept);
+    walk.is_first = 0;
     if (is_struct && answer->release != NULL && walk.is_kept) {
         held_answer held = {NULL, call, at, NULL, answer->release};
         hold(state, &held);
@@ -256,12 +284,13 @@ static void tell_status(running *state, const prepared_call *call, weivel_status
 
 /** Compares, then lets go of all the line was answered and nothing stands for. */
 static void take_answers(running *state, const prepared_call *call, weivel_status answered) {
-    comparing comparing = {state->from, &state->told};
+    comparing comparing = {state->from, &state->told, call->given.age, 0, 0};
     size_t at;
     if (answered == call->line->status && call->line->answers != NULL) {
         compare_fields(&comparing, &call->given.fields, &call->expected.fields, call->line->answers, "");
         if (answered == WEIVEL_STATUS_OK) {
             covered_note(state->from, call->table, call->operation, &call->given.fields, call->line->answers);
+            call->table->operations[call->operation].is_compared |= comparing.compared > 0;
         }
     } else if (answered != call->line->status) {
         tell_status(state, call, answered);
@@ -272,7 +301,8 @@ static void take_answers(running *state, const prepared_call *call, weivel_statu
             continue;
         }
         if (is_filled_by(answer, answered)) {
-            take_answer(state, call, at, answered == call->line->status ? call->line->answers : NULL);
+            take_answer(state, call, at, answered == call->line->status ? call->line->answers : NULL,
+                        comparing.is_miscounted);
         } else if (!call_frame_is_untouched(&call->given, at)) {
             add_fault(state, answer->name, answer->role == WEIVEL_STANDARD_DESCRIBED_ANSWER
                                                ? "was filled, and an answer is filled on ok alone"
@@ -339,6 +369,9 @@ static void end_tables(running *state) {
 
 static void tell_left_out(running *state, caller_age age) {
     written_text left_out = {NULL, 0, 0, 0};
+    if (state->file->calls == NULL) {
+        written_put(&left_out, "no line calls anything, so nothing was tested. Fix: write a line for each operation\n");
+    }
     covered_finish(state->file->tables, age, &left_out, state->out);
     state->from->failed |= left_out.failed;
     if (left_out.length > 0 && !state->from->failed) {

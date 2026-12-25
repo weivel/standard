@@ -61,8 +61,9 @@ void covered_note(arena *from, covered_table *table, size_t operation, const fie
         const char *name = weivel_json_object_key_at(compared, at);
         const weivel_json_value *value = weivel_json_object_value_at(compared, at);
         const field *answer = field_named(answers, name);
-        table->operations[operation].is_compared = 1;
-        note(from, table, operation, name);
+        if (weivel_json_kind_of(value) != WEIVEL_JSON_OBJECT || weivel_json_object_size(value) > 0) {
+            note(from, table, operation, name);
+        }
         for (member = 0; answer->kind == WEIVEL_STANDARD_DESCRIBED_POINTER && member < weivel_json_object_size(value);
              member++) {
             note(from, table, operation, arena_join(from, name, weivel_json_object_key_at(value, member)));
@@ -99,7 +100,7 @@ static void find_left_out(const covered_table *table, caller_age age, written_te
         if (!covered->is_called) {
             add_fault(faults, table, operation,
                       "was never called. Fix: call it, or say why not in a line `uncalled`");
-        } else if (!covered->is_compared && !covered->is_skipped && has_answers(operation)) {
+        } else if (age != CALLER_OLDER && !covered->is_compared && has_answers(operation)) {
             add_fault(faults, table, operation,
                       "answers something, and no line that ends `ok` compares it. Fix: write an answer to compare");
         }

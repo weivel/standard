@@ -1,6 +1,10 @@
 `weivel-library call`: a file of calls ([the form](../../../../calls.md)) read, made ready and run. Every line becomes memory before the first call is made, what it hands in and what it expects by the same code, so running only calls and compares memory. All it makes stands in one arena.
 
 <!-- generated: source-children -->
+- [apart.c](../../../../../tools/library/calls/apart.c) - what is told when the library ends its process or hangs
+- [apart.h](../../../../../tools/library/calls/apart.h) - a library run in a process of its own
+- [apart_posix.c](../../../../../tools/library/calls/apart_posix.c) - the process and its watch on POSIX
+- [apart_windows.c](../../../../../tools/library/calls/apart_windows.c) - the process and its watch on Windows
 - [arena.c](../../../../../tools/library/calls/arena.c) - blocks freed all at once, and the paths of values
 - [arena.h](../../../../../tools/library/calls/arena.h) - the memory a run stands in
 - [compare.c](../../../../../tools/library/calls/compare.c) - comparing two pieces of memory of one description, and telling each difference

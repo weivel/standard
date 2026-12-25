@@ -104,6 +104,16 @@ static weivel_status shelve(void *context, const called_book *book, called_shelv
     own.size = (uint32_t)sizeof own;
     own.shelf = make_shelf();
     own.storage = malloc(1);
+    if (has_fault("says-a-small-size")) {
+        own.book.size = 0;
+        own.book.weight = 99;
+    }
+    if (has_fault("counts-too-far")) {
+        own.book.place_count = SIZE_MAX;
+    }
+    if (has_fault("counts-too-far-unnamed")) {
+        own.book.author_count = SIZE_MAX;
+    }
     write_sized(answer, &own, sizeof own);
     return WEIVEL_STATUS_OK;
 }
@@ -244,6 +254,8 @@ static weivel_status later(void *context, uint32_t *answer) {
     (void)context;
     if (has_fault("ends-the-program")) {
         _Exit(9);
+    }
+    while (has_fault("never-comes-back")) {
     }
     *answer = 11;
     return WEIVEL_STATUS_OK;

@@ -19,6 +19,7 @@ struct heard_table {
     const weivel_standard_description *description;
     const char *path;
     size_t line;
+    caller_age age;
     heard_step *steps;
     size_t count;
     /** Held for all below, since a library may call a table from any thread. */
@@ -47,7 +48,7 @@ static void tell_unexpected(heard_table *table, const char *operation) {
 
 static weivel_status hear_locked(heard_table *table, size_t operation, void **arguments) {
     const heard_step *step = table->heard < table->count ? &table->steps[table->heard] : NULL;
-    comparing state = {&table->from, &table->told};
+    comparing state = {&table->from, &table->told, table->age, 0, 0};
     field_list answered;
     if (table->is_over || step == NULL || step->operation != operation) {
         tell_unexpected(table, table->description->operations[operation].name);
@@ -176,6 +177,7 @@ int heard_table_make(giving *state, const weivel_standard_description *descripti
     table->description = description;
     table->path = path;
     table->line = state->line;
+    table->age = state->age;
     table->steps = arena_take(state->from, weivel_json_array_length(calls), sizeof *table->steps);
     for (at = 0; table->steps != NULL && at < weivel_json_array_length(calls); at++) {
         heard_step *step = &table->steps[table->count];

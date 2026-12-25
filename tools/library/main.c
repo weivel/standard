@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
@@ -7,6 +8,7 @@
 #endif
 
 #include "allocation.h"
+#include "apart.h"
 #include "beside.h"
 #include "library.h"
 #include "platform.h"
@@ -23,6 +25,10 @@ enum { LIBRARY_EXIT_DONE = 0, LIBRARY_EXIT_REFUSED = 1, LIBRARY_EXIT_USAGE = 2, 
 
 #define FIRST_LINE "weivel-contracts "
 
+/** How long a library may be silent before it counts as hanging, when `--wait` says nothing else. */
+#define WAIT_SECONDS 10u
+#define MOST_WAIT_SECONDS 3600u
+
 /** What a command works on: a library as it was built, or a text of contracts in a file. */
 typedef struct subject {
     carried_library carried;
@@ -35,7 +41,7 @@ static int usage(void) {
                     "       weivel-library layout [<library.json> [<library>] | <text>]\n"
                     "       weivel-library header <library.json> [<library>] | <text>\n"
                     "       weivel-library text <library.json> [<library>]\n"
-                    "       weivel-library call [--caller older|newer] <library.json> [<library>] <calls>\n"
+                    "       weivel-library call [--caller older|newer] [--wait <seconds>] <library.json> [<library>] <calls>\n"
                     "The library is the one beside its declaration when none is named, and `layout` alone prints the "
                     "standard's own structs.\n");
     return LIBRARY_EXIT_USAGE;
@@ -179,29 +185,57 @@ static int call_library(const subject *asked, const char *declaration, const cha
     return code;
 }
 
-/** `arguments` are those after `call`: the caller's age, the declaration, the library when it is named, the calls. */
-static int run_call(char **arguments, size_t count) {
-    caller_age age = CALLER_TODAY;
+typedef struct call_request {
+    char **arguments;
+    size_t count;
+    caller_age age;
+    unsigned wait_seconds;
+} call_request;
+
+static int read_seconds(const char *word, unsigned *seconds) {
+    char *end;
+    unsigned long read = strtoul(word, &end, 10);
+    *seconds = (unsigned)read;
+    return word[0] >= '0' && word[0] <= '9' && *end == '\0' && read > 0 && read <= MOST_WAIT_SECONDS;
+}
+
+/** Takes the options before the declaration off the request. */
+static int read_options(call_request *request) {
+    while (request->count > 1 && strncmp(request->arguments[0], "--", 2) == 0) {
+        const char *option = request->arguments[0];
+        const char *value = request->arguments[1];
+        if (strcmp(option, "--caller") == 0 ? !read_age(value, &request->age)
+                                            : strcmp(option, "--wait") != 0 ||
+                                                  !read_seconds(value, &request->wait_seconds)) {
+            return 0;
+        }
+        request->arguments += 2;
+        request->count -= 2;
+    }
+    return request->count == 2 || request->count == 3;
+}
+
+static int call_here(void *context) {
+    const call_request *request = context;
     written_text why = {NULL, 0, 0, 0};
     subject asked;
     int code;
-    if (count > 1 && strcmp(arguments[0], "--caller") == 0) {
-        if (!read_age(arguments[1], &age)) {
-            return usage();
-        }
-        arguments += 2;
-        count -= 2;
-    }
-    if (count < 2 || count > 3) {
-        return usage();
-    }
     memset(&asked, 0, sizeof asked);
-    code = open_library(arguments[0], count == 3 ? arguments[1] : NULL, &asked, &why)
-               ? call_library(&asked, arguments[0], arguments[count - 1], age, &why)
+    code = open_library(request->arguments[0], request->count == 3 ? request->arguments[1] : NULL, &asked, &why)
+               ? call_library(&asked, request->arguments[0], request->arguments[request->count - 1], request->age, &why)
                : fail(&why);
     close_subject(&asked);
     written_release(&why);
     return code;
+}
+
+/** `arguments` are those after `call`: options, the declaration, the library when it is named, the file of calls. */
+static int run_call(char **arguments, size_t count) {
+    call_request request = {arguments, count, CALLER_TODAY, WAIT_SECONDS};
+    if (!read_options(&request)) {
+        return usage();
+    }
+    return run_apart(call_here, &request, request.wait_seconds, LIBRARY_EXIT_REFUSED);
 }
 
 static int is_command(const char *text) {

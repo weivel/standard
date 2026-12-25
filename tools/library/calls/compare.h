@@ -15,6 +15,12 @@
 typedef struct comparing {
     arena *from;
     written_text *told;
+    /** The caller the answer was made for, which says what may be missing in it. */
+    caller_age age;
+    /** How many values were compared, a struct counting for nothing by itself. */
+    size_t compared;
+    /** Whether a list held another number of items than expected, so nobody trusts its count. */
+    int is_miscounted;
 } comparing;
 
 /** `object` is the JSON `expected` was made of, which says what is to be compared. */

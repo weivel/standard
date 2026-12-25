@@ -52,6 +52,7 @@ static void tell_texts(comparing *state, const char *path, const char *answered,
 }
 
 static void tell_counts(comparing *state, const char *path, size_t answered, size_t expected) {
+    state->is_miscounted = 1;
     begin_difference(state, path);
     written_put(state->told, "holds %lu items, and %lu were expected", (unsigned long)answered,
                 (unsigned long)expected);
@@ -206,12 +207,18 @@ static void compare_nodes(comparing *state, const weivel_standard_value *one, co
 
 /* Structs and lists. */
 
-/** A struct is read as far as the `size` it states: an older caller's holds less, and so may a library's own. */
-static void leave_out_what_is_past(const weivel_standard_described_type *type, const void *base, field_list *fields) {
+/** A struct is read as far as the `size` it states, which never ends before its first shape. */
+static void leave_out_what_is_past(comparing *state, const weivel_standard_described_type *type, const void *base,
+                                   field_list *fields, const char *path) {
     uint32_t size = (uint32_t)type->size;
     size_t at;
     if (struct_is_sized(type)) {
         memcpy(&size, base, sizeof size);
+    }
+    if (size < type->first_shape) {
+        begin_difference(state, path);
+        written_put(state->told, "states a `size` of %lu, and its first shape ends at %lu", (unsigned long)size,
+                    (unsigned long)type->first_shape);
     }
     for (at = 0; at < type->member_count; at++) {
         fields->fields[at].is_past = type->members[at].offset + type->members[at].size > size;
@@ -223,8 +230,8 @@ static void compare_structs(comparing *state, const pair *both, void *answered, 
     field_list one;
     field_list other;
     if (fields_of_struct(state->from, both->answered->description, type, answered, CALLER_TODAY, &one) &&
-        fields_of_struct(state->from, both->answered->description, type, expected, CALLER_TODAY, &other)) {
-        leave_out_what_is_past(type, answered, &one);
+        fields_of_struct(state->from, both->answered->description, type, expected, CALLER_OLDER, &other)) {
+        leave_out_what_is_past(state, type, answered, &one, both->path);
         compare_fields(state, &one, &other, both->json, both->path);
     }
 }
@@ -279,7 +286,15 @@ static void compare_lists(comparing *state, const pair *both) {
     }
 }
 
+static int holds_others(const pair *both) {
+    return both->one->kind == WEIVEL_STANDARD_DESCRIBED_STRUCT ||
+           (both->one->kind == WEIVEL_STANDARD_DESCRIBED_POINTER &&
+            both->one->element == WEIVEL_STANDARD_DESCRIBED_STRUCT &&
+            weivel_json_kind_of(both->json) == WEIVEL_JSON_OBJECT);
+}
+
 static void compare_pair(comparing *state, const pair *both) {
+    state->compared += !holds_others(both);
     switch (both->one->kind) {
     case WEIVEL_STANDARD_DESCRIBED_TEXT:
         compare_texts(state, both->path, pointer_at(both->one), pointer_at(both->other));
@@ -307,6 +322,16 @@ static void compare_pair(comparing *state, const pair *both) {
     }
 }
 
+/**
+ * A member the answer's `size` does not reach. Only an older caller's may lack one, and only one past the first shape,
+ * as which the expected struct's fields are marked.
+ */
+static void compare_missing(comparing *state, const pair *both) {
+    if (state->age != CALLER_OLDER || !both->other->is_past) {
+        tell(state, both->path, "lies past the `size` the answered struct states");
+    }
+}
+
 void compare_fields(comparing *state, const field_list *answered, const field_list *expected,
                     const weivel_json_value *object, const char *path) {
     size_t at;
@@ -314,7 +339,9 @@ void compare_fields(comparing *state, const field_list *answered, const field_li
         const char *name = weivel_json_object_key_at(object, at);
         pair both = {answered, expected, field_named(answered, name), field_named(expected, name),
                      weivel_json_object_value_at(object, at), arena_join(state->from, path, name)};
-        if (!both.one->is_past) {
+        if (both.one->is_past) {
+            compare_missing(state, &both);
+        } else {
             compare_pair(state, &both);
         }
     }

@@ -71,8 +71,8 @@ clang and begun from the texts of `test/contracts`.
   stands in the text after those it needs. Structs that point at each other in a ring never can, and their header is
   valid C that `weivel-describe` refuses. A name C keeps for itself, and one name for two things, is refused.
 - `text` prints the text a library carries.
-- `call [--caller older|newer] <library.json> [<library>] <calls>` checks the library as `check` does, then calls it
-  through its own text as [a file of calls](calls.md) says and compares every answer.
+- `call [--caller older|newer] [--wait <seconds>] <library.json> [<library>] <calls>` checks the library as `check` does,
+  then calls it through its own text as [a file of calls](calls.md) says and compares every answer.
 
 A text may be written by hand, by a generator of the library's language, or by `weivel-describe --text` from a C header
 ([descriptions.md](descriptions.md)). Two things only its author can keep true:
