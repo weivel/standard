@@ -57,19 +57,29 @@ const char *described_broken_count_contracts(void) {
     return made.bytes;
 }
 
-/** @implNote The nested definition's lines become ones a reader passes over, so the last line still counts right. */
-const char *described_broken_definition_contracts(void) {
-    static variant made;
-    char *line;
-    char *next;
-    if (!begin(&made)) {
-        return made.bytes;
-    }
-    line = strstr(made.bytes, "definition described_counter");
-    for (; line != NULL && strncmp(line, "contract ", 9) != 0 && strncmp(line, "end ", 4) != 0; line = next) {
-        next = strchr(line, '\n') + 1;
+/** Makes every line from `line` on one a reader passes over, up to `end`, so the last line still counts right. */
+static void pass_over(char *line, const char *end) {
+    while (line < end) {
+        char *next = strchr(line, '\n') + 1;
         memset(line, 'x', (size_t)(next - line - 1));
         memcpy(line, "? ", 2);
+        line = next;
+    }
+}
+
+const char *described_broken_definition_contracts(void) {
+    static variant made;
+    if (begin(&made)) {
+        char *counter = strstr(made.bytes, "definition described_counter");
+        pass_over(counter, strstr(counter, "\ncontract ") + 1);
+    }
+    return made.bytes;
+}
+
+const char *described_published_contracts(void) {
+    static variant made;
+    if (begin(&made)) {
+        pass_over(strstr(made.bytes, "contract described-mirror"), strstr(made.bytes, "contract described.mirroring"));
     }
     return made.bytes;
 }
