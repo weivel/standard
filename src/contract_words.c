@@ -1,6 +1,6 @@
 #include "contract_words.h"
 
-#include <string.h>
+#include "same_text.h"
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
 
@@ -18,7 +18,7 @@ _Static_assert(COUNT_OF(weivel_standard_return_words) == WEIVEL_STANDARD_DESCRIB
 static int number_of(const char *const *words, size_t count, const char *word, uint32_t *number) {
     size_t at;
     for (at = 0; at < count; at++) {
-        if (strcmp(words[at], word) == 0) {
+        if (same_text(words[at], word)) {
             *number = (uint32_t)at;
             return 1;
         }

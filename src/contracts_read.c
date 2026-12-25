@@ -9,12 +9,23 @@
 
 #include <string.h>
 
-/** A block a set handed out, freed with it: the link, then what was taken, aligned for all a description holds. */
-typedef union taken_block {
-    union taken_block *next;
+/** Aligned for all a description holds. */
+typedef union aligned_unit {
+    void *pointer;
     double number;
     uint64_t whole;
+} aligned_unit;
+
+/** Zeroed memory a set hands out piece by piece and frees with itself, since a text makes thousands of small pieces. */
+typedef struct taken_block {
+    struct taken_block *next;
+    /** The units not yet handed out, of those that follow the block, which begin on a unit of their own. */
+    size_t left;
+    aligned_unit aligned;
 } taken_block;
+
+/** How much a block holds at least, in units: 32 KiB. */
+#define BLOCK_UNITS 4096u
 
 /** A nested description copied from the contract `id`. */
 typedef struct nested_origin {
@@ -36,13 +47,20 @@ struct weivel_standard_contracts {
 
 static void *take(void *context, size_t count, size_t size) {
     weivel_standard_contracts *set = context;
-    taken_block *block = weivel_standard_memory_allocate_zeroed(1, sizeof *block + count * size);
-    if (block == NULL) {
-        return NULL;
+    size_t units = (count * size + sizeof(aligned_unit) - 1) / sizeof(aligned_unit);
+    taken_block *block = set->taken;
+    if (block == NULL || block->left < units) {
+        size_t held = units > BLOCK_UNITS ? units : BLOCK_UNITS;
+        block = weivel_standard_memory_allocate_zeroed(1, sizeof *block + held * sizeof(aligned_unit));
+        if (block == NULL) {
+            return NULL;
+        }
+        block->left = held;
+        block->next = set->taken;
+        set->taken = block;
     }
-    block->next = set->taken;
-    set->taken = block;
-    return block + 1;
+    block->left -= units;
+    return (aligned_unit *)(void *)(block + 1) + block->left;
 }
 
 static int note_origin(contract_reading *state, weivel_standard_contracts *set, const contract_definition *nested) {

@@ -6,6 +6,8 @@
 
 #include <stdlib.h>
 
+#include <time.h>
+
 #include "check.h"
 #include "contracts_support.h"
 
@@ -150,6 +152,46 @@ static void refuses_a_struct_past_the_largest(void) {
     reads_on_a_small_stack("a struct past 1 MiB", &text, "larger than 1 MiB");
 }
 
+/** What a text at its limits may take: far more than it needs, and far less than a walk for every operation did. */
+#define LONGEST_SECONDS 5.0
+
+/** 2900 operations, each lending a definition that stands behind 1000 structs, each pointing at the next. */
+static built_text lends_behind_a_chain(int is_reversed) {
+    built_text text = built_begin(BEGINNING "definition a 1\n");
+    unsigned at;
+    for (at = 0; at < 2900; at++) {
+        built_add(&text, "operation a o%u status\n" CONTEXT
+                         "  parameter first pointer input struct s0 - -\n  borrows\n", at);
+    }
+    for (at = 0; at < 1000; at++) {
+        unsigned number = is_reversed ? 999 - at : at;
+        built_add(&text, "struct a s%u unsized 0\n", number);
+        if (number < 999) {
+            built_add(&text, "  member next pointer struct s%u - -\n", number + 1);
+        } else {
+            built_add(&text, "  member lent definition none b - -\n");
+        }
+    }
+    built_add(&text, "struct a a sized 2\n" OWN_STRUCT "definition b 1\noperation b go status\n" CONTEXT
+                     "struct b b sized 2\n" OWN_STRUCT);
+    return text;
+}
+
+static void reads_a_long_chain_quickly(void) {
+    int is_reversed;
+    for (is_reversed = 0; is_reversed < 2; is_reversed++) {
+        built_text text = lends_behind_a_chain(is_reversed);
+        clock_t begun = clock();
+        double seconds;
+        reads_on_a_small_stack("definitions behind a chain", &text, NULL);
+        seconds = (double)(clock() - begun) / CLOCKS_PER_SEC;
+        if (seconds > LONGEST_SECONDS) {
+            fprintf(stderr, "definitions behind a chain: read in %.1f seconds\n", seconds);
+            check_failures++;
+        }
+    }
+}
+
 /* Lines. */
 
 #define LINES_BESIDE_ENTRIES 5u
@@ -201,6 +243,7 @@ int main(void) {
     walks_every_struct_an_operation_reaches();
     copies_as_deep_as_a_cancel_may();
     refuses_a_struct_past_the_largest();
+    reads_a_long_chain_quickly();
     bounds_the_lines_of_a_contract();
     counts_the_lines_of_nested_definitions();
     return check_summary("contracts_limits_test");

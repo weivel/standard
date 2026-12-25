@@ -46,6 +46,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/c_locale.c
     src/calls.c
     src/closures.c
+    src/definition_reach.c
     src/described_paths.c
     src/contract_definitions.c
     src/contract_layout.c
@@ -63,6 +64,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/library.c
     src/manifest.c
     src/mirrors.c
+    src/named_index.c
     src/natural_layout.c
     src/patterns.c
     src/report.c

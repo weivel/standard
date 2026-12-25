@@ -700,7 +700,11 @@ static int lay_out_type(laying_out *state, size_t at) {
 static int settle(laying_out *state, const description_t *received, const description_t **made) {
     const description_t *local = state->reader->contract == NULL ? NULL : state->reader->contract->description;
     known_definition search;
-    if (weivel_standard_description_check(received, NULL) != WEIVEL_STATUS_OK) {
+    weivel_status status = weivel_standard_description_check(received, NULL);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return weivel_standard_wire_fail_memory(&state->reader->failure);
+    }
+    if (status != WEIVEL_STATUS_OK) {
         return fail_layout(state, "a received description fails its check once laid out");
     }
     search.received = received;

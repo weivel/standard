@@ -2,6 +2,7 @@
 
 #include "contract_words.h"
 #include "patterns.h"
+#include "same_text.h"
 
 #include "weivel/contracts.h"
 
@@ -90,7 +91,7 @@ int contract_read_name(contract_reading *state, const contract_line *line, size_
 
 /** A name that may be none, written `-`. */
 static int read_optional_name(contract_reading *state, const contract_line *line, size_t column, const char **name) {
-    if (strcmp(line->columns[column], "-") == 0) {
+    if (same_text(line->columns[column], "-")) {
         *name = NULL;
         return 1;
     }
@@ -155,11 +156,56 @@ static int belongs_to(contract_reading *state, const contract_line *line, const 
                                 "move the line below the definition `%s`");
 }
 
-/** Whether one of the `count` items before, each beginning with its name, has `name`. */
-static int is_named_before(const void *items, size_t stride, size_t count, const char *name) {
+/** A longer list of names is looked up by a hash of each, since comparing every two costs a text of many names dear. */
+#define COMPARED_ONE_BY_ONE 16u
+
+/** The names a list held so far: `slots`, a power of two of them, for a long list, and none for a short one. */
+typedef struct seen_names {
+    const char **slots;
+    size_t slot_count;
+} seen_names;
+
+static int see_names(contract_reading *state, size_t count, seen_names *seen) {
+    void *slots = NULL;
+    seen->slots = NULL;
+    seen->slot_count = 1;
+    if (count <= COMPARED_ONE_BY_ONE) {
+        return 1;
+    }
+    while (seen->slot_count < 2 * count) {
+        seen->slot_count *= 2;
+    }
+    if (!contract_take_items(state, seen->slot_count, sizeof *seen->slots, &slots)) {
+        return 0;
+    }
+    seen->slots = slots;
+    return 1;
+}
+
+static size_t hash_of(const char *name) {
+    uint32_t hash = 2166136261u;
+    for (; *name != '\0'; name++) {
+        hash = (hash ^ (unsigned char)*name) * 16777619u;
+    }
+    return hash ^ (hash >> 15);
+}
+
+/** Whether one of the `count` items before, each beginning with its name, has `name`, which is seen from now on. */
+static int is_seen(const seen_names *seen, const void *items, size_t stride, size_t count, const char *name) {
     size_t at;
+    if (seen->slots != NULL) {
+        at = hash_of(name) & (seen->slot_count - 1);
+        while (seen->slots[at] != NULL) {
+            if (strcmp(seen->slots[at], name) == 0) {
+                return 1;
+            }
+            at = (at + 1) & (seen->slot_count - 1);
+        }
+        seen->slots[at] = name;
+        return 0;
+    }
     for (at = 0; at < count; at++) {
-        if (strcmp(*(const char *const *)(const void *)((const char *)items + at * stride), name) == 0) {
+        if (same_text(*(const char *const *)(const void *)((const char *)items + at * stride), name)) {
             return 1;
         }
     }
@@ -181,7 +227,9 @@ static int read_parameters(contract_reading *state, operation_t *operation) {
     void *items = NULL;
     parameter_t *parameters;
     const contract_line *line;
-    if (!contract_take_items(state, count_below(state, CONTRACT_WORD_PARAMETER), sizeof *parameters, &items)) {
+    size_t count = count_below(state, CONTRACT_WORD_PARAMETER);
+    seen_names seen;
+    if (!contract_take_items(state, count, sizeof *parameters, &items) || !see_names(state, count, &seen)) {
         return 0;
     }
     parameters = items;
@@ -191,7 +239,7 @@ static int read_parameters(contract_reading *state, operation_t *operation) {
         if (!read_parameter(state, line, parameter)) {
             return 0;
         }
-        if (is_named_before(parameters, sizeof *parameters, operation->parameter_count, parameter->name)) {
+        if (is_seen(&seen, parameters, sizeof *parameters, operation->parameter_count, parameter->name)) {
             return contract_refuse_twice(state, line, parameter->name);
         }
         operation->parameter_count++;
@@ -248,12 +296,12 @@ static int read_facts(contract_reading *state, description_t *description, const
 }
 
 static int read_operation(contract_reading *state, const contract_line *line, const description_t *description,
-                          operation_t *operation) {
+                          const seen_names *seen, operation_t *operation) {
     if (!belongs_to(state, line, description) || !contract_read_name(state, line, 2, &operation->name) ||
         !read_word(state, line, 3, weivel_standard_return_of_word, &operation->returns)) {
         return 0;
     }
-    if (is_named_before(description->operations, sizeof *operation, description->operation_count, operation->name)) {
+    if (is_seen(seen, description->operations, sizeof *operation, description->operation_count, operation->name)) {
         return contract_refuse_twice(state, line, operation->name);
     }
     return read_parameters(state, operation);
@@ -262,8 +310,10 @@ static int read_operation(contract_reading *state, const contract_line *line, co
 static int read_operations(contract_reading *state, description_t *description) {
     void *operations = NULL;
     operation_facts facts = {NULL, NULL, NULL};
+    seen_names seen;
     const contract_line *line;
-    if (!take_facts(state, CONTRACT_WORD_OPERATION, sizeof(operation_t), &operations) ||
+    if (!see_names(state, count_through(state, CONTRACT_WORD_OPERATION, CONTRACT_WORD_OPERATION), &seen) ||
+        !take_facts(state, CONTRACT_WORD_OPERATION, sizeof(operation_t), &operations) ||
         !take_facts(state, CONTRACT_WORD_BORROWS, sizeof(const char *), &facts.borrowing) ||
         !take_facts(state, CONTRACT_WORD_BLOCKS, sizeof(const char *), &facts.blocking) ||
         !take_facts(state, CONTRACT_WORD_CANCELS, sizeof(cancel_t), &facts.cancels)) {
@@ -275,7 +325,7 @@ static int read_operations(contract_reading *state, description_t *description) 
     description->cancels = facts.cancels;
     while ((line = contract_take_line(state, CONTRACT_WORD_OPERATION)) != NULL) {
         operation_t *operation = (operation_t *)operations + description->operation_count;
-        if (!read_operation(state, line, description, operation) ||
+        if (!read_operation(state, line, description, &seen, operation) ||
             !read_facts(state, description, &facts, operation->name)) {
             return 0;
         }
@@ -297,7 +347,9 @@ static int read_members(contract_reading *state, type_t *type) {
     void *items = NULL;
     member_t *members;
     const contract_line *line;
-    if (!contract_take_items(state, count_below(state, CONTRACT_WORD_MEMBER), sizeof *members, &items)) {
+    size_t count = count_below(state, CONTRACT_WORD_MEMBER);
+    seen_names seen;
+    if (!contract_take_items(state, count, sizeof *members, &items) || !see_names(state, count, &seen)) {
         return 0;
     }
     members = items;
@@ -307,7 +359,7 @@ static int read_members(contract_reading *state, type_t *type) {
         if (!read_member(state, line, member)) {
             return 0;
         }
-        if (is_named_before(members, sizeof *members, type->member_count, member->name)) {
+        if (is_seen(&seen, members, sizeof *members, type->member_count, member->name)) {
             return contract_refuse_twice(state, line, member->name);
         }
         type->member_count++;
@@ -354,11 +406,11 @@ static int ends_here(contract_reading *state) {
 }
 
 static int read_struct(contract_reading *state, const contract_line *line, const description_t *description,
-                       type_t *type) {
+                       const seen_names *seen, type_t *type) {
     if (!belongs_to(state, line, description) || !contract_read_name(state, line, 2, &type->name)) {
         return 0;
     }
-    if (is_named_before(description->types, sizeof *type, description->type_count, type->name)) {
+    if (is_seen(seen, description->types, sizeof *type, description->type_count, type->name)) {
         return contract_refuse_twice(state, line, type->name);
     }
     return read_members(state, type) && ends_here(state) && read_first_shape(state, line, type);
@@ -367,17 +419,18 @@ static int read_struct(contract_reading *state, const contract_line *line, const
 static int read_structs(contract_reading *state, description_t *description) {
     size_t count = count_through(state, CONTRACT_WORD_STRUCT, CONTRACT_WORD_STRUCT);
     void *types = NULL;
+    seen_names seen;
     const contract_line *line;
     if (count > WEIVEL_STANDARD_CONTRACT_STRUCT_LIMIT) {
         return contract_refuse_line(state, contract_next_line(state), "begins more structs than a definition may hold",
                                     NULL, "split the contract into several");
     }
-    if (!contract_take_items(state, count, sizeof(type_t), &types)) {
+    if (!contract_take_items(state, count, sizeof(type_t), &types) || !see_names(state, count, &seen)) {
         return 0;
     }
     description->types = types;
     while ((line = contract_take_line(state, CONTRACT_WORD_STRUCT)) != NULL) {
-        if (!read_struct(state, line, description, (type_t *)types + description->type_count)) {
+        if (!read_struct(state, line, description, &seen, (type_t *)types + description->type_count)) {
             return 0;
         }
         description->type_count++;
@@ -391,7 +444,9 @@ static int read_entries(contract_reading *state, enum_t *described) {
     void *items = NULL;
     entry_t *entries;
     const contract_line *line;
-    if (!contract_take_items(state, count_below(state, CONTRACT_WORD_ENTRY), sizeof *entries, &items)) {
+    size_t count = count_below(state, CONTRACT_WORD_ENTRY);
+    seen_names seen;
+    if (!contract_take_items(state, count, sizeof *entries, &items) || !see_names(state, count, &seen)) {
         return 0;
     }
     entries = items;
@@ -401,7 +456,7 @@ static int read_entries(contract_reading *state, enum_t *described) {
         if (!contract_read_name(state, line, 1, &entry->name) || !read_number(state, line, 2, &entry->number)) {
             return 0;
         }
-        if (is_named_before(entries, sizeof *entries, described->entry_count, entry->name)) {
+        if (is_seen(&seen, entries, sizeof *entries, described->entry_count, entry->name)) {
             return contract_refuse_twice(state, line, entry->name);
         }
         described->entry_count++;
@@ -410,26 +465,27 @@ static int read_entries(contract_reading *state, enum_t *described) {
 }
 
 static int read_enum(contract_reading *state, const contract_line *line, const description_t *description,
-                     enum_t *described) {
+                     const seen_names *seen, enum_t *described) {
     if (!belongs_to(state, line, description) || !contract_read_name(state, line, 2, &described->name)) {
         return 0;
     }
-    if (is_named_before(description->enums, sizeof *described, description->enum_count, described->name)) {
+    if (is_seen(seen, description->enums, sizeof *described, description->enum_count, described->name)) {
         return contract_refuse_twice(state, line, described->name);
     }
     return read_entries(state, described);
 }
 
 static int read_enums(contract_reading *state, description_t *description) {
+    size_t count = count_through(state, CONTRACT_WORD_ENUM, CONTRACT_WORD_ENUM);
     void *enums = NULL;
+    seen_names seen;
     const contract_line *line;
-    if (!contract_take_items(state, count_through(state, CONTRACT_WORD_ENUM, CONTRACT_WORD_ENUM), sizeof(enum_t),
-                             &enums)) {
+    if (!contract_take_items(state, count, sizeof(enum_t), &enums) || !see_names(state, count, &seen)) {
         return 0;
     }
     description->enums = enums;
     while ((line = contract_take_line(state, CONTRACT_WORD_ENUM)) != NULL) {
-        if (!read_enum(state, line, description, (enum_t *)enums + description->enum_count)) {
+        if (!read_enum(state, line, description, &seen, (enum_t *)enums + description->enum_count)) {
             return 0;
         }
         description->enum_count++;
