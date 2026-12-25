@@ -26,16 +26,13 @@ typedef const weivel_standard_description *(*record_describe)(void *context, con
 
 /**
  * What a library holds now: its declaration, its described contracts, and the text it carries, NULL for one that answers
- * compiled descriptions, whose text is written from them. `origin` names the contracts nested ones were copied from and
- * may be NULL.
+ * compiled descriptions, whose text is written from them.
  */
 typedef struct record_source {
     const weivel_standard_library *library;
     const weivel_standard_contract *contracts;
     size_t contract_count;
     const char *carried;
-    written_origin origin;
-    void *context;
 } record_source;
 
 typedef enum record_verdict {
@@ -56,8 +53,8 @@ typedef enum record_verdict {
 record_verdict record_read_declared(const weivel_standard_library *library, record_describe describe, void *context,
                                     weivel_standard_contract *contracts, size_t *count, written_text *why);
 
-/** Writes the record of `source` into the empty `text`: SAME, or UNREADABLE with `why` filled, or OUT_OF_MEMORY. */
-record_verdict record_render(const record_source *source, written_text *text, written_text *why);
+/** Writes the record of `source` into the empty `text`; 0 when memory ran out. */
+int record_render(const record_source *source, written_text *text);
 
 /**
  * Compares what was recorded with what `source` holds now, rendered as `current`. BREAKS fills `why` with the first

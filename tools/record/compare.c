@@ -467,14 +467,30 @@ static int is_answering(const char *line, const char *end) {
     return word_is(word_at(line, end, 0), "answered-by");
 }
 
-/** Whether both say the same but for the function answering the table, which only the library's own text names. */
+/** Whether `second` begins with the contract a nested definition was copied from, which `first` does not say. */
+static int gains_an_origin(span first, span second) {
+    return second.start < second.end && word_is(word_of(second, 0), "of") &&
+           !(first.start < first.end && word_is(word_of(first, 0), "of"));
+}
+
+/**
+ * Whether both say the same but for what only the library's own text says: the function answering the table, and which
+ * contract a nested definition is.
+ */
 static int says_the_same(span first, span second) {
     while (first.start < first.end && second.start < second.end) {
+        if (gains_an_origin(first, second)) {
+            second.start = next_line(second.start, second.end);
+            continue;
+        }
         if (!(is_answering(first.start, first.end) && is_answering(second.start, second.end)) &&
             !lines_equal(first.start, first.end, second.start, second.end)) {
             return 0;
         }
         first.start = next_line(first.start, first.end);
+        second.start = next_line(second.start, second.end);
+    }
+    if (gains_an_origin(first, second)) {
         second.start = next_line(second.start, second.end);
     }
     return first.start >= first.end && second.start >= second.end;
