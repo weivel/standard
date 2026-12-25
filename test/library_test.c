@@ -88,7 +88,8 @@ static void reads_a_declaration_described_by_a_text(void) {
     const char *json = json_of(DESCRIBED_BY(
         TEXT_NAMED, "'release': 'echo_release', 'services': [{'id': 'echo', 'revision': 2, 'kind': 'definition',"
                     " 'hostOnly': true}, {'id': 'twice', 'revision': 1, 'functions': [{'name': 'twice', 'symbol':"
-                    " 'echo_twice', 'kind': 'bytes'}]}], 'contracts': [{'capability': 'echo.heard', 'revision': 3}]"));
+                    " 'echo_twice', 'kind': 'bytes'}]}], 'contracts': [{'capability': 'echo.heard', 'revision': 3}],"
+                    " 'madeAtRunTime': [{'id': 'echo.scope', 'revision': 4}]"));
     CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
     check_text(library.described_by, "echo_contracts", "describedBy");
     CHECK(library.service_count == 2 && library.contract_count == 1);
@@ -99,15 +100,21 @@ static void reads_a_declaration_described_by_a_text(void) {
         check_text(library.contracts[0].capability, "echo.heard", "contracts[0].capability");
         CHECK(library.contracts[0].description == NULL && library.contracts[0].revision == 3);
     }
+    CHECK(library.made_at_run_time_count == 1);
+    if (library.made_at_run_time_count == 1) {
+        check_text(library.made_at_run_time[0].id, "echo.scope", "madeAtRunTime[0].id");
+        CHECK(library.made_at_run_time[0].revision == 4);
+    }
     weivel_standard_library_release(&library);
-    CHECK(library.described_by == NULL);
+    CHECK(library.described_by == NULL && library.made_at_run_time == NULL && library.made_at_run_time_count == 0);
 }
 
 /** A library of tables alone frees nothing, and one that only publishes contracts still carries a text. */
 static void reads_a_text_of_tables_or_contracts_alone(void) {
     static const char *const DECLARATIONS[] = {
         DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}]"),
-        DESCRIBED_BY(TEXT_NAMED, "'contracts': [{'capability': 'echo.heard', 'revision': 1}]")};
+        DESCRIBED_BY(TEXT_NAMED, "'contracts': [{'capability': 'echo.heard', 'revision': 1}]"),
+        DESCRIBED_BY(TEXT_NAMED, "'madeAtRunTime': [{'id': 'echo.scope', 'revision': 1}]")};
     size_t at;
     for (at = 0; at < sizeof DECLARATIONS / sizeof DECLARATIONS[0]; at++) {
         weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
@@ -164,6 +171,43 @@ static const refused_case REFUSED[] = {
     {"a text named by a number",
      DESCRIBED_BY("'describedBy': 7, ", "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}]"),
      WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "describedBy"},
+    {"a contract made at run time without a text",
+     DESCRIBED_BY("", "'madeAtRunTime': [{'id': 'echo.scope', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "describedBy"},
+    {"an empty list of contracts made at run time",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}],"
+                              " 'madeAtRunTime': []"),
+     WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "madeAtRunTime"},
+    {"contracts made at run time that are no list",
+     DESCRIBED_BY(TEXT_NAMED, "'madeAtRunTime': 'echo.scope'"), WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "madeAtRunTime"},
+    {"a contract made at run time without a revision",
+     DESCRIBED_BY(TEXT_NAMED, "'madeAtRunTime': [{'id': 'echo.scope'}]"), WEIVEL_STANDARD_REFUSAL_MISSING_FIELD,
+     "madeAtRunTime[0].revision"},
+    {"a contract made at run time with a capital",
+     DESCRIBED_BY(TEXT_NAMED, "'madeAtRunTime': [{'id': 'Echo', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "madeAtRunTime[0].id"},
+    {"a contract made at run time with a description",
+     DESCRIBED_BY(TEXT_NAMED, "'madeAtRunTime': [{'id': 'echo', 'revision': 1, 'description': 'd'}]"),
+     WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "madeAtRunTime[0].description"},
+    {"an id served and made at run time",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}],"
+                              " 'madeAtRunTime': [{'id': 'other', 'revision': 1}, {'id': 'echo', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_DUPLICATE, "madeAtRunTime[1].id"},
+    {"an id published and made at run time",
+     DESCRIBED_BY(TEXT_NAMED, "'contracts': [{'capability': 'echo', 'revision': 1}],"
+                              " 'madeAtRunTime': [{'id': 'echo', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_DUPLICATE, "madeAtRunTime[0].id"},
+    {"an id served and published",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}],"
+                              " 'contracts': [{'capability': 'echo', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_DUPLICATE, "contracts[0].capability"},
+    {"an id served twice",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'},"
+                              " {'id': 'echo', 'revision': 1, 'kind': 'definition'}]"),
+     WEIVEL_STANDARD_REFUSAL_DUPLICATE, "services[1].id"},
+    {"an id made at run time twice",
+     DESCRIBED_BY(TEXT_NAMED, "'madeAtRunTime': [{'id': 'echo', 'revision': 1}, {'id': 'echo', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_DUPLICATE, "madeAtRunTime[1].id"},
     {"a table with a function",
      DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition', 'functions': []}]"),
      WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions"},

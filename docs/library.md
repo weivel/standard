@@ -43,9 +43,13 @@ function is not compared.
 
 A library that carries its contracts as [a text](contracts.md) names the function answering it in `describedBy`, and
 the declaration then says nothing the text says: a service of one table states `"kind": "definition"` and lists no
-functions, a contract states its capability and revision alone, and a `description` anywhere is refused. A service of
+functions, a contract states its capability and revision alone, and a `description` anywhere is refused. A contract
+whose tables are made for each plugin while a host runs, as `weivel.events`' are, stands in a third list,
+`madeAtRunTime`, with its `id` and `revision`: a host compares it with the text and offers it to nobody, since whoever
+opens a plugin's scope does. The three lists are the text's three answers to where a table comes from, so an id stands
+in one of them, once. A service of
 bytes functions lists them as before, since no text describes bytes. `describedBy` is required as soon as a service
-states its kind, and refused in a library of bytes functions only, which has nothing to describe.
+states its kind or a contract is listed, and refused in a library of bytes functions only, which has nothing to describe.
 
 Every service and every contract states its `revision`, a whole number from 1: which revision of its contract the
 library serves, as its header says it ([revisions.md](revisions.md)).
