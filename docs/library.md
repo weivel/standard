@@ -1,6 +1,6 @@
 # The library declaration
 
-A C library that plugins call declares itself in a JSON file, and `weivel_standard_read_library` reads and checks it.
+A library that plugins call declares itself in a JSON file, and `weivel_standard_read_library` reads and checks it.
 The struct and its parts are in `include/weivel/library.h`; the code is `src/library.c`.
 
 ## What it declares
