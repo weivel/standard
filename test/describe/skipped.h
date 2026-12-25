@@ -11,6 +11,11 @@
     ((a) + /* inside */   \
      (b))
 
+#pragma once
+#pragma warning(disable : 4820)
+#pragma GCC diagnostic ignored "-Wpadded" /* _Pragma in a comment says nothing */
+#pragma clang diagnostic push
+
 #if defined(_WIN32)
 #define PROBE_API __declspec(dllexport)
 #else
