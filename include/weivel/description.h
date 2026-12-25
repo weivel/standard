@@ -335,6 +335,9 @@ typedef struct weivel_standard_description {
 /** How deep `definitions` may nest below the description checked: a description nested deeper is refused. */
 #define WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT 8
 
+/** How many structs, each pointed at by the one before, a cancelling operation's input may lead through. */
+#define WEIVEL_STANDARD_DESCRIPTION_CANCEL_DEPTH_LIMIT 64
+
 /**
  * Checks that a description can be bound as it says: it reaches its first shape; every name it requires is set, and
  * none repeats among the types, the enums, the operations, a type's members, an enum's entries or an operation's
@@ -349,8 +352,9 @@ typedef struct weivel_standard_description {
  * every DEFINITION's `type` is the `definition` of one of them; every `borrowing` name is set, names an operation
  * that is no release and takes a DEFINITION input, directly or in a struct an input points at, and is listed once;
  * every cancel names an `operation` that is no release, is not `blocking` and takes as inputs only scalars, TEXTs and
- * POINTERs to structs whose members are scalars, TEXTs or such POINTERs, no struct reaching itself, and a `cancelled`
- * that is no release; no two cancels name the same `operation` or the same `cancelled`; and every copy's `to` is a
+ * POINTERs to structs whose members are scalars, TEXTs or such POINTERs, no struct reaching itself and none more than
+ * WEIVEL_STANDARD_DESCRIPTION_CANCEL_DEPTH_LIMIT deep, and a `cancelled` that is no release; no two cancels name the
+ * same `operation` or the same `cancelled`; and every copy's `to` is a
  * scalar or TEXT the operation takes, a struct's leading `size` aside, named by one copy alone, so the copies name
  * every one, and its `from` a scalar or TEXT of the cancelled operation's inputs, of the same kind and, for a U32, the
  * same `type`.
