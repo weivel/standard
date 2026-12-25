@@ -67,7 +67,9 @@ until the definition is released.
 An answer is the consumer's while a release is named for it: it lives until the consumer hands it to that release.
 An answer whose operation names no release for it, a text, or a struct or a tree answered without one, is the
 provider's, and stays valid until the definition that answered it is released; a definition answered so lives as
-long. An answer that must live less declares a release, which is what releases are for. A scalar is copied and has
+long. An answer that must live less declares a release, which is what releases are for. The release of a struct or of a
+value's tree empties it, keeps the `size` its caller set, and does nothing for an empty one or for NULL, whatever
+library it is in; the release of a handle is called once for each time the handle was answered, and never with NULL. A scalar is copied and has
 no life of its own. A binding that copies such an answer, out of another binding's memory or out of bytes as a mirror
 does, keeps its copy as long, and may keep one copy of every equal answer of the same parameter of the same
 operation, so an operation polled again and again does not grow it.

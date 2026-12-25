@@ -3,6 +3,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../test/CMakeLists.txt) - every test target, the fixtures' compile definitions and the scripted scenarios
 - [abi_test.c](../../../test/abi_test.c) - every public struct against a caller compiled before and after a field was appended
+- [called/](called/) - a shared library that takes and answers every kind a file of calls can write
 - [calls_memory_test.c](../../../test/calls_memory_test.c) - preparing calls with each allocation failing in turn, and a wide invoke that cannot gather its arguments calling nothing
 - [calls_test.c](../../../test/calls_test.c) - native operations of up to sixteen parameters and closure-made ones of seventy called through their description, the probe called natively and forwarded through closures, and each refusal
 - [carried/](carried/) - a shared library that carries its contracts as a text
@@ -53,6 +54,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [layouts/](layouts/) - the program that prints every struct's layout and the scripts that check it
 - [libffi_test.c](../../../test/libffi_test.c) - libffi built from source: mixed calls, a struct by value and a closure
 - [library/](library/) - `weivel-library` run as an author runs it
+- [library_call_memory_test.c](../../../test/library_call_memory_test.c) - a file of calls run with each allocation failing in turn
 - [library_header_memory_test.c](../../../test/library_header_memory_test.c) - making a header and a layout with each allocation failing in turn
 - [library_header_test.c](../../../test/library_header_test.c) - a header made of each text of `contracts/` read back as the same text, the order of its structs, and each refusal
 - [library_memory_test.c](../../../test/library_memory_test.c) - reading a library declaration with each allocation failing in turn

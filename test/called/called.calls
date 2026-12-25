@@ -1,0 +1,25 @@
+weivel-calls 1
+# One line at least for each way a calls file writes a value.
+called.shelves shelve {"book": {"place": {"row": "-9007199254740993", "colour": "CALLED_BLUE"}, "weight": 1.5, "authors": ["Ada", "Bo{b"], "cover": [0, 255], "places": [{"row": 1, "colour": 1}, {"row": -2}], "extra": {"deep": [true, null, "text", {"n": 0.5}]}, "below": {"weight": "inf", "extra": {"$none": true}}}} ok {"answer": {"book": {"place": {"row": "-9007199254740993", "colour": "CALLED_BLUE"}, "weight": 1.5, "authors": ["Ada", "Bo{b"], "cover": [0, 255], "places": [{"row": 1, "colour": "CALLED_RED"}, {"row": -2, "colour": 0}], "extra": {"deep": [true, null, "text", {"n": 0.5}]}, "below": {"weight": "inf", "extra": {"$none": true}, "below": null}}}}
+called.shelves shelve {"book": {"weight": "nan"}} ok {"answer": {"book": {"weight": "nan", "authors": [], "cover": null}, "shelf": "$held"}}
+called.shelves shelve {"book": {}} refused {"refusal": {"detail": "the book weighs nothing"}}
+called.shelves shelve {"book": null} malformed
+
+# The shelf of the first line was let go at once, the second one waits for the end.
+called.shelves open {} ok {"shelf": "$opened"}
+called.shelves living {"shelf": "$opened"} ok {"count": 2}
+called.shelves release_shelf {"shelf": "$opened"} nothing
+called.shelves living {"shelf": "$held"} ok {"count": 1}
+called.shelves living {"shelf": null} malformed
+
+called.shelves read {"shelf": "$held"} ok {"reader": "$reader"}
+$reader count {} ok {"count": 1}
+
+called.shelves echo {"value": {"a": [1, false, "b"], "c": null}} ok {"answer": {"c": null, "a": [1, false, "b"]}}
+called.shelves echo {"value": null} ok {"answer": null}
+called.shelves echo {"value": {"$none": true}} none
+uncalled called.shelves judge "it asks its judge for an answer"
+
+# What an older caller cannot make stands last, since no line may need what a skipped one did.
+called.shelves shelve {"book": {"weight": 1, "note": "$not a name"}} ok {"answer": {"book": {"note": "$not a name"}}}
+called.shelves later {} ok {"answer": 11}

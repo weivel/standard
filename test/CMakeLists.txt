@@ -409,7 +409,7 @@ contracts_test(library_header_memory_test library_header_memory_test weivel_libr
 
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c
     COMMAND ${CMAKE_COMMAND} -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.txt
-        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/carried_text.c -P ${CMAKE_CURRENT_SOURCE_DIR}/carried/embed.cmake
+        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/carried_text.c -DNAME=carried_text -P ${CMAKE_CURRENT_SOURCE_DIR}/carried/embed.cmake
     DEPENDS carried/carried.txt carried/embed.cmake VERBATIM)
 add_library(weivel_standard_carried SHARED carried/carried.c ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c)
 target_link_libraries(weivel_standard_carried PRIVATE weivel_standard)
@@ -425,5 +425,24 @@ add_test(NAME library_layout
         -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.txt
         -DDECLARATION=${CMAKE_CURRENT_SOURCE_DIR}/carried/library.json -DDOC=${PROJECT_SOURCE_DIR}/docs/structs.md
         -DPOINTER=${CMAKE_SIZEOF_VOID_P} -P ${CMAKE_CURRENT_SOURCE_DIR}/library/layout_check.cmake)
+
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/called_text.c
+    COMMAND ${CMAKE_COMMAND} -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/called/called.contracts
+        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/called_text.c -DNAME=called_text
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/carried/embed.cmake
+    DEPENDS called/called.contracts carried/embed.cmake VERBATIM)
+add_library(weivel_standard_called SHARED called/called.c ${CMAKE_CURRENT_BINARY_DIR}/called_text.c)
+target_link_libraries(weivel_standard_called PRIVATE weivel_standard)
+standard_strict_warnings(weivel_standard_called)
+add_test(NAME library_call
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DLIBRARY=$<TARGET_FILE:weivel_standard_called>
+        -DCALLED=${CMAKE_CURRENT_SOURCE_DIR}/called -DWORK=${CMAKE_CURRENT_BINARY_DIR}/library-call
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/called/call_check.cmake)
+add_executable(library_call_memory_test library_call_memory_test.c)
+target_link_libraries(library_call_memory_test PRIVATE weivel_library_testing)
+target_compile_definitions(library_call_memory_test PRIVATE CALLED_FILE="${CMAKE_CURRENT_SOURCE_DIR}/called/called.calls"
+    CALLED_DECLARATION="${CMAKE_CURRENT_SOURCE_DIR}/called/library.json")
+standard_strict_warnings(library_call_memory_test)
+add_test(NAME library_call_memory_test COMMAND library_call_memory_test $<TARGET_FILE:weivel_standard_called>)
 
 contracts_test(contracts_bound_test contracts_bound_test weivel_standard_testing weivel_standard_described)
