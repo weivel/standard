@@ -204,7 +204,7 @@ static const weivel_standard_description scanned_description = {
     .borrowing_count = 0,
     .cancels = NULL,
     .cancel_count = 0,
-    .revision = 0u};
+    .revision = 1u};
 
 
 #if defined(_WIN32)

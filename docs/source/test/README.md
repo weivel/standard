@@ -25,6 +25,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [describe_program_memory_test.c](../../../test/describe_program_memory_test.c) - the program run in its own process with each allocation failing in turn
 - [describe_services_test.c](../../../test/describe_services_test.c) - every description the standard ships, the events' among them with the listener it nests, and the scopes and host described as a library serving them describes them, member by member, against hand-written expectations
 - [describe_test.c](../../../test/describe_test.c) - the reader: every form it accepts and every header it refuses, with the exact refusal
+- [describe_text_test.c](../../../test/describe_text_test.c) - the text written of each header, line by line against the texts of `contracts/`, joined texts, and each refusal
 - [describe_write_test.c](../../../test/describe_write_test.c) - the writer: each golden source written and compared byte for byte
 - [described/](described/) - a described shared library bound as a host binds it
 - [described_calls_test.c](../../../test/described_calls_test.c) - calling the described library through its descriptions, member kind by member kind

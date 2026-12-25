@@ -10,6 +10,7 @@
 #include "described/described.h"
 #include "weivel/descriptions.h"
 #include "weivel/wire.h"
+#include "nested_remote.h"
 #include "wire/kinds.h"
 #include "wire/probe.h"
 
@@ -42,13 +43,6 @@ static weivel_standard_contracts *read_fixture(const char *file) {
     return contracts;
 }
 
-/** A header without `@revision` compiles to 0, and a contract's text cannot say 0, so the first revision stands in. */
-static weivel_standard_description at_a_revision(const weivel_standard_description *compiled) {
-    weivel_standard_description own = *compiled;
-    own.revision = own.revision == 0 ? 1 : own.revision;
-    return own;
-}
-
 static void has_the_same_fingerprint(const char *id, const weivel_standard_description *read,
                                      const weivel_standard_description *compiled) {
     uint8_t of_read[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES] = {0};
@@ -64,12 +58,12 @@ static void has_the_same_fingerprint(const char *id, const weivel_standard_descr
 static void says_what_the_compiler_laid_out(const described_contract *expected) {
     weivel_standard_contracts *contracts = read_fixture(expected->file);
     const weivel_standard_contract *contract = weivel_standard_contract_named(contracts, expected->id);
-    weivel_standard_description compiled = at_a_revision(expected->compiled());
+    const weivel_standard_description *compiled = expected->compiled();
     CHECK(contract != NULL);
     if (contract != NULL) {
-        CHECK(contracts_same_description(expected->id, contract->description, &compiled));
-        CHECK(contract->revision == compiled.revision);
-        has_the_same_fingerprint(expected->id, contract->description, &compiled);
+        CHECK(contracts_same_description(expected->id, contract->description, compiled));
+        CHECK(contract->revision == compiled->revision);
+        has_the_same_fingerprint(expected->id, contract->description, compiled);
     }
     weivel_standard_contracts_release(contracts);
 }
@@ -102,6 +96,7 @@ int main(void) {
         {"services.txt", "weivel.scope", contracts_scopes_description},
         {"services.txt", "weivel.host", contracts_host_description},
         {"forms.txt", "probe.every-form", contracts_every_form_description},
+        {"forms.txt", "probe.remote", probe_remote_description},
         {"forms.txt", "probe.lender", contracts_lender_description},
         {"forms.txt", "probe.waiter", contracts_waiter_description},
         {"described.txt", "described-mirror", described_mirror_description},

@@ -4,7 +4,7 @@
 /**
  * @file
  * A built library as a host meets it: its declaration, the opened module, and the text it carries with the contracts read
- * from it. Each function answers 1, or 0 with `why` saying what is wrong and what to do.
+ * from it. Each function answers 1, or 0 with `why` saying what is wrong and what to do, or `failed` when memory ran out.
  */
 
 #include "weivel/contracts.h"

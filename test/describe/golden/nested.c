@@ -203,7 +203,7 @@ static const weivel_standard_description nested_description = {
     .borrowing_count = 0,
     .cancels = NULL,
     .cancel_count = 0,
-    .revision = 0u};
+    .revision = 1u};
 
 const weivel_standard_description *probe_remote_description(void);
 

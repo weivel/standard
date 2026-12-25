@@ -18,19 +18,31 @@ typedef struct declared_contract {
 /** Indexed by weivel_standard_contract_table. */
 static const char *const LISTS[] = {"none", "services", "contracts", "madeAtRunTime"};
 
-static int say_refusal(const char *path, weivel_standard_refusal *refusal, written_text *why) {
-    written_put(why, "%s: %s. Fix: %s", path, refusal->detail == NULL ? "out of memory" : refusal->detail,
-                refusal->fix == NULL ? "free some memory" : refusal->fix);
+/** 1 for OK; 0 for any other, `why` failed when memory ran out and saying the refusal otherwise. */
+static int say_status(weivel_status status, const char *path, weivel_standard_refusal *refusal, written_text *why) {
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        why->failed = 1;
+    } else if (status != WEIVEL_STATUS_OK) {
+        written_put(why, "%s: %s. Fix: %s", path, refusal->detail, refusal->fix);
+    }
     weivel_standard_refusal_release(refusal);
-    return 0;
+    return status == WEIVEL_STATUS_OK;
 }
 
 static int read_file(const char *path, char **bytes, size_t *length, written_text *why) {
-    if (weivel_standard_files_read(path, bytes, length) == WEIVEL_STANDARD_FILES_DONE) {
+    switch (weivel_standard_files_read(path, bytes, length)) {
+    case WEIVEL_STANDARD_FILES_DONE:
         return 1;
+    case WEIVEL_STANDARD_FILES_OUT_OF_MEMORY:
+        why->failed = 1;
+        return 0;
+    case WEIVEL_STANDARD_FILES_TOO_LARGE:
+        written_put(why, "%s: it is larger than 1 MiB. Fix: name the file meant, which is far smaller", path);
+        return 0;
+    default:
+        written_put(why, "%s: it cannot be read. Fix: name a file that is there and can be read", path);
+        return 0;
     }
-    written_put(why, "%s: it cannot be read. Fix: name a file that is there and can be read", path);
-    return 0;
 }
 
 int carried_read_declaration(const char *path, weivel_standard_library *declaration, written_text *why) {
@@ -43,14 +55,13 @@ int carried_read_declaration(const char *path, weivel_standard_library *declarat
     }
     status = weivel_standard_read_library(bytes, length, declaration, &refusal);
     weivel_standard_memory_release(bytes);
-    return status == WEIVEL_STATUS_OK || say_refusal(path, &refusal, why);
+    return say_status(status, path, &refusal, why);
 }
 
 static int read_contracts(const char *path, const char *text, size_t length, weivel_standard_contracts **contracts,
                           written_text *why) {
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
-    return weivel_standard_read_contracts(text, length, contracts, &refusal) == WEIVEL_STATUS_OK ||
-           say_refusal(path, &refusal, why);
+    return say_status(weivel_standard_read_contracts(text, length, contracts, &refusal), path, &refusal, why);
 }
 
 int carried_read_file(const char *path, weivel_standard_contracts **contracts, written_text *why) {

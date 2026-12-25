@@ -29,7 +29,7 @@ typedef struct lease {
     void *storage;
 } lease;
 
-/** First shape ends at `release_tree`. */
+/** First shape ends at `release_tree`. @revision 1 */
 typedef struct releasing {
     uint32_t size;
     void *context;

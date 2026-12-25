@@ -15,8 +15,8 @@ function(describe_reader target standard)
     standard_strict_warnings(${target})
 endfunction()
 
-describe_reader(weivel_describe_reader weivel_standard_undescribed)
-describe_reader(weivel_describe_reader_testing weivel_standard_testing EXCLUDE_FROM_ALL)
+describe_reader(weivel_describe_reader weivel_contracts)
+describe_reader(weivel_describe_reader_testing weivel_contracts_testing EXCLUDE_FROM_ALL)
 
 if(WIN32)
     set(WEIVEL_DESCRIBE_PLATFORM_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/platform_windows.c)
@@ -26,6 +26,8 @@ endif()
 
 function(describe_writer target reader)
     add_library(${target} STATIC ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/writer.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/contract.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/output.c ${CMAKE_CURRENT_SOURCE_DIR}/text_program.c
         ${CMAKE_CURRENT_SOURCE_DIR}/program.c ${WEIVEL_DESCRIBE_PLATFORM_SOURCE})
     target_link_libraries(${target} PUBLIC ${reader})
     if(WIN32)

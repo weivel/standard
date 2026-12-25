@@ -4,7 +4,7 @@ typedef struct probe_echo {
     const probe_ping *ping;
 } probe_echo;
 
-/** First shape ends at `again`. */
+/** First shape ends at `again`. @revision 1 */
 typedef struct probe_ping {
     uint32_t size;
     void *context;
