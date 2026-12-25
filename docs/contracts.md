@@ -48,6 +48,23 @@ several is counted in each. They may rise and never fall, and a text at every on
 `test/fuzz/contracts_read_fuzz.c` is a libFuzzer harness for the reader, built with `-DWEIVEL_STANDARD_FUZZ=ON` under
 clang and begun from the texts of `test/contracts`.
 
+## For an author
+
+`weivel-library` is for whoever writes a library in any language:
+
+- `check <library.json> [<library>]` loads the library beside the declaration, or the one named, and says whether the
+  declaration and the text agree, every function is exported, each table has the size the text gives it and answers one
+  contract, and each contract copied from the standard says what the standard's does. An older revision passes when all
+  it says still stands.
+- `layout` prints every size and offset on this machine, of the standard's own structs ([structs.md](structs.md)) or of a
+  library's or a text's.
+- `header` writes a C header of the contracts, which `weivel-describe` reads back as the same text when each struct
+  stands in the text after those it needs. A name C keeps for itself, and one name for two things, is refused.
+- `text` prints the text a library carries.
+
+A text may be written by hand, by a generator of the library's language, or by `weivel-describe --text` from a C header
+([descriptions.md](descriptions.md)).
+
 ## Kept for good
 
 The header lists the six rules by which the form grows. `test/contracts/form-1.txt` is a text of form 1 with every

@@ -5,6 +5,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [abi_test.c](../../../test/abi_test.c) - every public struct against a caller compiled before and after a field was appended
 - [calls_memory_test.c](../../../test/calls_memory_test.c) - preparing calls with each allocation failing in turn, and a wide invoke that cannot gather its arguments calling nothing
 - [calls_test.c](../../../test/calls_test.c) - native operations of up to sixteen parameters and closure-made ones of seventy called through their description, the probe called natively and forwarded through closures, and each refusal
+- [carried/](carried/) - a shared library that carries its contracts as a text
 - [case_deadline.c](../../../test/case_deadline.c) - running a test case by name under a watchdog that ends the process when it outlives its deadline
 - [case_deadline.h](../../../test/case_deadline.h) - `run_case` and the `RUN_CASE` macro
 - [check.h](../../../test/check.h) - the `CHECK` macro and the summary every test ends with
@@ -51,6 +52,9 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [layout_test.c](../../../test/layout_test.c) - discovery: order, failures, duplicates, links and entries
 - [layouts/](layouts/) - the program that prints every struct's layout and the scripts that check it
 - [libffi_test.c](../../../test/libffi_test.c) - libffi built from source: mixed calls, a struct by value and a closure
+- [library/](library/) - `weivel-library` run as an author runs it
+- [library_header_memory_test.c](../../../test/library_header_memory_test.c) - making a header and a layout with each allocation failing in turn
+- [library_header_test.c](../../../test/library_header_test.c) - a header made of each text of `contracts/` read back as the same text, the order of its structs, and each refusal
 - [library_memory_test.c](../../../test/library_memory_test.c) - reading a library declaration with each allocation failing in turn
 - [library_test.c](../../../test/library_test.c) - the library declaration: every accepted shape and every refusal
 - [manifest_memory_test.c](../../../test/manifest_memory_test.c) - reading a manifest with each allocation failing in turn

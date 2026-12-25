@@ -14,4 +14,6 @@ function(contracts_library target standard)
 endfunction()
 
 contracts_library(weivel_contracts weivel_standard_undescribed)
+# weivel-library compares a library with what the standard describes, so it is built on the standard with its descriptions.
+contracts_library(weivel_contracts_described weivel_standard)
 contracts_library(weivel_contracts_testing weivel_standard_testing EXCLUDE_FROM_ALL)

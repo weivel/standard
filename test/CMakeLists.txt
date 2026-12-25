@@ -401,4 +401,29 @@ foreach(scenario written joined unchanged refused usage)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/text_check.cmake)
 endforeach()
 
+# weivel-library: a header made from each text read back, and a library carrying its text checked as its author does.
+contracts_test(library_header_test library_header_test weivel_describe_writer weivel_library)
+target_compile_definitions(library_header_test PRIVATE WEIVEL_STANDARD_HEADERS="${PROJECT_SOURCE_DIR}/include/weivel")
+
+contracts_test(library_header_memory_test library_header_memory_test weivel_library_testing)
+
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c
+    COMMAND ${CMAKE_COMMAND} -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.txt
+        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/carried_text.c -P ${CMAKE_CURRENT_SOURCE_DIR}/carried/embed.cmake
+    DEPENDS carried/carried.txt carried/embed.cmake VERBATIM)
+add_library(weivel_standard_carried SHARED carried/carried.c ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c)
+target_link_libraries(weivel_standard_carried PRIVATE weivel_standard)
+standard_strict_warnings(weivel_standard_carried)
+
+weivel_record_contracts(weivel_standard_carried DECLARATION carried/library.json RECORD carried/recorded.txt)
+add_test(NAME library_check
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DLIBRARY=$<TARGET_FILE:weivel_standard_carried>
+        -DCARRIED=${CMAKE_CURRENT_SOURCE_DIR}/carried -DWORK=${CMAKE_CURRENT_BINARY_DIR}/library-check
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/library/check_check.cmake)
+add_test(NAME library_layout
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DLIBRARY=$<TARGET_FILE:weivel_standard_carried>
+        -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.txt
+        -DDECLARATION=${CMAKE_CURRENT_SOURCE_DIR}/carried/library.json -DDOC=${PROJECT_SOURCE_DIR}/docs/structs.md
+        -DPOINTER=${CMAKE_SIZEOF_VOID_P} -P ${CMAKE_CURRENT_SOURCE_DIR}/library/layout_check.cmake)
+
 contracts_test(contracts_bound_test contracts_bound_test weivel_standard_testing weivel_standard_described)

@@ -6,6 +6,8 @@ function(record_library target standard)
 endfunction()
 
 record_library(weivel_record weivel_contracts)
+record_library(weivel_record_described weivel_contracts_described)
+record_library(weivel_record_testing weivel_contracts_testing EXCLUDE_FROM_ALL)
 
 if(WIN32)
     set(record_platform ${PROJECT_SOURCE_DIR}/tools/describe/platform_windows.c)
