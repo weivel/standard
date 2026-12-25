@@ -81,7 +81,7 @@ typedef struct weivel_standard_library_made {
 } weivel_standard_library_made;
 
 /**
- * A C library's declaration: the name plugins import it by, its version, the symbol that frees what its bytes
+ * A library's declaration: the name plugins import it by, its version, the symbol that frees what its bytes
  * functions return, NULL when it declares none and no service lists functions, the services it offers, and the
  * contracts it publishes for plugins to implement. It declares at least one service or one contract, so a library that
  * only publishes contracts has no service, and `services` is NULL and `service_count` 0. Everything it points at lives in `storage`, private to the standard, until
