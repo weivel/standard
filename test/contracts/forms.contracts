@@ -1,0 +1,163 @@
+weivel-contracts 1
+contract probe.every-form 1
+  answered-by probe_definition_of
+definition probe_definition 9
+operation probe_definition run status
+  parameter context context input none - - -
+  parameter input pointer input struct probe_input - -
+  parameter answer pointer answer struct probe_answer - release_answer
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe_definition get status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter bytes bytes input none - length -
+  parameter length size input none - - -
+  parameter directory text answer none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe_definition read status
+  parameter context context input none - - -
+  parameter query pointer input value - - -
+  parameter tree value answer none - - release_tree
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe_definition open status
+  parameter context context input none - - -
+  parameter items array input struct probe_item item_count -
+  parameter item_count size input none - - -
+  parameter walk handle answer none probe_handle - release_walk
+  parameter total u64 answer none - - -
+operation probe_definition step status
+  parameter context context input none - - -
+  parameter walk handle input none probe_handle - release_walk
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation probe_definition release_answer nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct probe_answer - -
+operation probe_definition release_tree nothing
+  parameter context context input none - - -
+  parameter tree value answer none - - -
+operation probe_definition release_walk nothing
+  parameter context context input none - - -
+  parameter walk handle input none probe_handle - release_walk
+operation probe_definition release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct probe_definition weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct probe_definition probe_item unsized 0
+  member label text none - - -
+  member weight u64 none - - -
+struct probe_definition probe_input sized 17
+  member size u32 none - - -
+  member mode u32 none probe_mode - -
+  member delta i64 none - - -
+  member ratio f64 none - - -
+  member label text none - - -
+  member tags texts none - tag_count -
+  member tag_count size none - - -
+  member bytes bytes none - length -
+  member length size none - - -
+  member first struct none probe_item - -
+  member best pointer struct probe_item - -
+  member items array struct probe_item item_count -
+  member item_count size none - - -
+  member numbers array u32 - number_count -
+  member number_count size none - - -
+  member extra pointer value - - -
+  member previous value none - - -
+struct probe_definition probe_answer sized 3
+  member size u32 none - - -
+  member walk handle none probe_handle - release_walk
+  member storage storage none - - -
+struct probe_definition probe_definition sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum probe_definition probe_mode
+  entry PROBE_FAST 1
+  entry PROBE_SLOW 2
+contract probe.remote 1
+  provided-by-plugins
+definition probe_remote 1
+operation probe_remote ping status
+  parameter context context input none - - -
+  parameter pong u64 answer none - - -
+struct probe_remote probe_remote sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract probe.lender 1
+  provided-by-plugins
+definition probe_lender 2
+operation probe_lender lend status
+  parameter context context input none - - -
+  parameter lease pointer answer struct probe_lease - -
+  blocks
+operation probe_lender borrow status
+  parameter context context input none - - -
+  parameter counter definition answer none probe_counter - -
+struct probe_lender probe_lease sized 3
+  member size u32 none - - -
+  member counter definition none probe_counter - -
+  member remote definition none probe_remote - -
+struct probe_lender probe_lender sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition probe_counter 1
+operation probe_counter add status
+  parameter context context input none - - -
+  parameter amount u64 input none - - -
+  parameter total u64 answer none - - -
+struct probe_counter probe_counter sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition probe_remote 1
+  of probe.remote 1
+operation probe_remote ping status
+  parameter context context input none - - -
+  parameter pong u64 answer none - - -
+struct probe_remote probe_remote sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract probe.waiter 4
+  made-at-run-time
+definition probe_waiter 4
+operation probe_waiter wait status
+  parameter context context input none - - -
+  parameter ticket u64 input none - - -
+  blocks
+operation probe_waiter cancel status
+  parameter context context input none - - -
+  parameter ticket u64 input none - - -
+  cancels wait
+    copy ticket ticket
+operation probe_waiter handle status
+  parameter context context input none - - -
+  parameter argument pointer input struct probe_request - -
+  blocks
+operation probe_waiter cancel_handling status
+  parameter context context input none - - -
+  parameter argument pointer input struct probe_request - -
+  parameter receipt u64 input none - - -
+  cancels handle
+    copy argument.token argument.token
+    copy argument.note.token argument.note.token
+    copy argument.note.label argument.note.label
+    copy argument.note.volume argument.note.volume
+    copy receipt argument.token
+struct probe_waiter probe_note sized 4
+  member size u32 none - - -
+  member token u64 none - - -
+  member label text none - - -
+  member volume u32 none probe_volume - -
+struct probe_waiter probe_request sized 3
+  member size u32 none - - -
+  member token u64 none - - -
+  member note pointer struct probe_note - -
+struct probe_waiter probe_waiter sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum probe_waiter probe_volume
+  entry PROBE_QUIET 1
+  entry PROBE_LOUD 2
+end 162

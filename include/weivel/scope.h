@@ -44,7 +44,7 @@ typedef struct weivel_standard_scope_service {
  * `service_count`), and a program built against the standard's version 2 or later reads it. The list, its ids and its
  * descriptions live until the scope is released, and each further service is held to the Threads rule of
  * `weivel/services.h` as every definition is. A host program offers each to that plugin alone under its `id`, once
- * weivel_standard_description_check passed its `description` (its `answered_by` is not read), and refuses the plugin,
+ * weivel_standard_description_check passed its `description`, and refuses the plugin,
  * withdrawing every offer already made, when an id is NULL, empty, one of the standard's own services, given twice,
  * declared for plugins by a loaded library or provided by the manifest of another plugin of the plan; when a
  * definition is NULL; when a service has no description or the check refuses it; and when `services` is NULL beside a

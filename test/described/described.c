@@ -880,3 +880,7 @@ const void *described_walker_definition(void) {
 const void *described_mirror_without_halve_definition(void) {
     return &mirror_without_halve;
 }
+
+const void *described_mirror_again(void) {
+    return described_mirror_definition();
+}

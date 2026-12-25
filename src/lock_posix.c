@@ -49,3 +49,13 @@ void weivel_standard_lock_wait(weivel_standard_lock *lock) {
 void weivel_standard_lock_wake_waiters(weivel_standard_lock *lock) {
     pthread_cond_broadcast(&lock->condition);
 }
+
+static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+
+void weivel_standard_once_acquire(void) {
+    pthread_mutex_lock(&once);
+}
+
+void weivel_standard_once_release(void) {
+    pthread_mutex_unlock(&once);
+}

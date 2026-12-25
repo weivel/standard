@@ -8,8 +8,9 @@
  *
  * Read and skipped: block and line comments (a `/` `**` comment documents the declaration that follows it, and a
  * preprocessor line between them drops it), preprocessor lines with their continuations (every branch of a
- * conditional is read), `extern "C" {` and its `}`, and a function declaration `<identifiers and *> name(...);`,
- * export macros included. At the top level nothing else is read but:
+ * conditional is read; one that may move a struct's members, a `#pragma` not known to be harmless, `_Pragma`, `__pragma`
+ * or an include of `pshpack*.h`, is refused), `extern "C" {` and its `}`, and a function declaration
+ * `<identifiers and *> name(...);`, export macros included. At the top level nothing else is read but:
  *
  * - `typedef struct <name> <name>;`, an opaque handle unless the same name is given a body, which is refused;
  * - `typedef struct <name> { <members> } <name>;`;

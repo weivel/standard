@@ -12,7 +12,7 @@
 #include "weivel/description.h"
 #include "weivel/standard.h"
 
-/** First shape ends at `ping`. */
+/** First shape ends at `ping`. @revision 1 */
 typedef struct probe_remote {
     uint32_t size;
     void *context;

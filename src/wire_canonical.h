@@ -25,9 +25,8 @@ typedef enum wire_canonical_fault {
 } wire_canonical_fault;
 
 /**
- * Writes the canonical form of a description the check passed: everything but offsets, sizes, first shapes and
- * `answered_by`, `blocking` and `cancels` only `for_serving`, nested descriptions in order: both decide what the
- * serving side does, never what the bytes mean, so a fingerprint leaves them out. Each description is read within its
+ * Writes the canonical form of a description the check passed: everything but offsets, sizes and first shapes,
+ * `blocking` and `cancels` only `for_serving`, nested descriptions in order: both decide what the serving side does, never what the bytes mean, so a fingerprint leaves them out. Each description is read within its
  * own `size`.
  */
 wire_canonical_fault weivel_standard_wire_canonical_emit(const weivel_standard_description *description,

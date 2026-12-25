@@ -1,8 +1,7 @@
 #include "wire_described.h"
 
+#include "natural_layout.h"
 #include "sized.h"
-
-#include "weivel/value.h"
 
 #include <string.h>
 
@@ -16,9 +15,6 @@ typedef weivel_standard_described_parameter parameter_t;
 typedef weivel_standard_described_cancel cancel_t;
 typedef weivel_standard_described_copy copy_t;
 
-/** The largest struct a received description may lay out, far past any a definition holds, so sizes never overflow. */
-#define LAID_OUT_STRUCT_LIMIT ((size_t)1024u * 1024u)
-
 /** The fewest bytes each item takes on the wire, so a count is checked against what is left before it is taken. */
 #define SMALLEST_TYPE 5u
 #define SMALLEST_MEMBER 12u
@@ -30,35 +26,6 @@ typedef weivel_standard_described_copy copy_t;
 #define SMALLEST_CANCEL 6u
 #define SMALLEST_COPY 2u
 #define SMALLEST_DESCRIPTION 29u
-
-typedef struct aligned_u32 {
-    char before;
-    uint32_t value;
-} aligned_u32;
-typedef struct aligned_u64 {
-    char before;
-    uint64_t value;
-} aligned_u64;
-typedef struct aligned_double {
-    char before;
-    double value;
-} aligned_double;
-typedef struct aligned_size {
-    char before;
-    size_t value;
-} aligned_size;
-typedef struct aligned_pointer {
-    char before;
-    void *value;
-} aligned_pointer;
-typedef struct aligned_function {
-    char before;
-    void (*value)(void);
-} aligned_function;
-typedef struct aligned_value {
-    char before;
-    weivel_standard_value value;
-} aligned_value;
 
 /** One description being read, and how many nodes it has counted. */
 typedef struct describing {
@@ -629,10 +596,6 @@ static int defines_locally(const description_t *local, const char *name, unsigne
     return 0;
 }
 
-static size_t round_up(size_t value, size_t alignment) {
-    return alignment <= 1 ? value : (value + alignment - 1) / alignment * alignment;
-}
-
 typedef struct laying_out {
     wire_reader *reader;
     type_t *types;
@@ -647,120 +610,10 @@ typedef struct laying_out {
 #define LAYING_OUT 1u
 #define LAID_OUT 2u
 
-/** The alignment of a member of a kind held by value but a struct. */
-static size_t kind_alignment(uint32_t kind) {
-    switch (kind) {
-    case WEIVEL_STANDARD_DESCRIBED_U32:
-        return offsetof(aligned_u32, value);
-    case WEIVEL_STANDARD_DESCRIBED_U64:
-    case WEIVEL_STANDARD_DESCRIBED_I64:
-        return offsetof(aligned_u64, value);
-    case WEIVEL_STANDARD_DESCRIBED_F64:
-        return offsetof(aligned_double, value);
-    case WEIVEL_STANDARD_DESCRIBED_SIZE:
-        return offsetof(aligned_size, value);
-    case WEIVEL_STANDARD_DESCRIBED_VALUE:
-        return offsetof(aligned_value, value);
-    default:
-        return offsetof(aligned_pointer, value);
-    }
-}
-
 static int lay_out_type(laying_out *state, size_t at);
-
-static int kind_layout(laying_out *state, const member_t *member, size_t *size, size_t *alignment) {
-    size_t held = 0;
-    *alignment = kind_alignment(member->kind);
-    switch (member->kind) {
-    case WEIVEL_STANDARD_DESCRIBED_U32:
-        *size = sizeof(uint32_t);
-        return 1;
-    case WEIVEL_STANDARD_DESCRIBED_U64:
-    case WEIVEL_STANDARD_DESCRIBED_I64:
-        *size = sizeof(uint64_t);
-        return 1;
-    case WEIVEL_STANDARD_DESCRIBED_F64:
-        *size = sizeof(double);
-        return 1;
-    case WEIVEL_STANDARD_DESCRIBED_SIZE:
-        *size = sizeof(size_t);
-        return 1;
-    case WEIVEL_STANDARD_DESCRIBED_VALUE:
-        *size = sizeof(weivel_standard_value);
-        return 1;
-    case WEIVEL_STANDARD_DESCRIBED_STRUCT:
-        if (type_named(state->description, member->type, &held) == NULL) {
-            *size = 0;
-            *alignment = 1;
-            return 1;
-        }
-        if (!lay_out_type(state, held)) {
-            return 0;
-        }
-        *size = state->types[held].size;
-        *alignment = state->scratch.alignments[held];
-        return 1;
-    default:
-        *size = sizeof(void *);
-        return 1;
-    }
-}
 
 static int fail_layout(laying_out *state, const char *reason) {
     return weivel_standard_wire_fail(&state->reader->failure, state->path, reason);
-}
-
-static int is_definition_struct(const laying_out *state, size_t at) {
-    return state->description->definition != NULL &&
-           strcmp(state->types[at].name, state->description->definition) == 0;
-}
-
-/** Places the definition's function pointers after its members, in operation order. */
-static size_t place_operations(laying_out *state, size_t end, size_t *alignment) {
-    size_t pointer_alignment = offsetof(aligned_function, value);
-    size_t at;
-    operation_t *operations = (operation_t *)(void *)state->description->operations;
-    *alignment = pointer_alignment > *alignment ? pointer_alignment : *alignment;
-    for (at = 0; at < state->description->operation_count; at++) {
-        end = round_up(end, pointer_alignment);
-        operations[at].offset = end;
-        end += sizeof(void (*)(void));
-    }
-    return end;
-}
-
-/** Lays the struct out by this platform's C rules: members in order, each at its alignment. */
-static int lay_out_naturally(laying_out *state, size_t at) {
-    type_t *type = &state->types[at];
-    member_t *members = (member_t *)(void *)type->members;
-    size_t end = 0;
-    size_t alignment = 1;
-    size_t member;
-    if (type->member_count == 0) {
-        return fail_layout(state, "a received struct holds no member");
-    }
-    for (member = 0; member < type->member_count; member++) {
-        size_t size = 0;
-        size_t member_alignment = 1;
-        if (!kind_layout(state, &members[member], &size, &member_alignment)) {
-            return 0;
-        }
-        end = round_up(end, member_alignment);
-        members[member].offset = end;
-        members[member].size = size;
-        end += size;
-        alignment = member_alignment > alignment ? member_alignment : alignment;
-        if (end > LAID_OUT_STRUCT_LIMIT) {
-            return fail_layout(state, "a received struct lays out larger than the wire allows");
-        }
-    }
-    if (is_definition_struct(state, at)) {
-        end = place_operations(state, end, &alignment);
-    }
-    type->size = round_up(end, alignment);
-    type->first_shape = type->size;
-    state->scratch.alignments[at] = alignment;
-    return 1;
 }
 
 /** The alignment of a local struct: its members' greatest, a struct held by value counted by its own. */
@@ -770,7 +623,7 @@ static size_t local_alignment(const description_t *local, const type_t *type, un
     for (member = 0; member < type->member_count && depth <= WEIVEL_STANDARD_WIRE_DESCRIPTION_TYPE_LIMIT;
          member++) {
         const member_t *held = &type->members[member];
-        size_t member_alignment = kind_alignment(held->kind);
+        size_t member_alignment = weivel_standard_kind_alignment(held->kind);
         if (held->kind == WEIVEL_STANDARD_DESCRIBED_STRUCT) {
             const type_t *inner = type_named(local, held->type, NULL);
             member_alignment = inner == NULL ? 1 : local_alignment(local, inner, depth + 1);
@@ -795,6 +648,20 @@ static int lay_out_as_known(laying_out *state, size_t at, const description_t *l
     return 1;
 }
 
+static int lay_out_held(void *context, size_t at) {
+    return lay_out_type(context, at);
+}
+
+/** Lays the struct out by this platform's C rules, its first shape the whole of it. */
+static int lay_out_by_rule(laying_out *state, size_t at) {
+    natural_layout layout = {state->description, state->scratch.alignments, lay_out_held, state, NULL};
+    if (!weivel_standard_lay_out_naturally(&layout, at)) {
+        return layout.refused != NULL && fail_layout(state, layout.refused);
+    }
+    state->types[at].first_shape = state->types[at].size;
+    return 1;
+}
+
 static int lay_out_type(laying_out *state, size_t at) {
     const description_t *local = state->reader->contract == NULL ? NULL : state->reader->contract->description;
     known_struct search;
@@ -809,7 +676,7 @@ static int lay_out_type(laying_out *state, size_t at) {
     search.received = state->description;
     search.at = at;
     search_local_types(local, 0, &search);
-    if (is_definition_struct(state, at)) {
+    if (weivel_standard_is_definition_struct(state->description, at)) {
         if (search.match != NOT_KNOWN && !defines_locally(local, state->types[at].name, 0)) {
             return fail_layout(state, "a received definition's struct is named like a struct this program knows");
         }
@@ -819,7 +686,7 @@ static int lay_out_type(laying_out *state, size_t at) {
         return fail_layout(state, "a received struct is named like one this program knows and has another form");
     }
     if (search.match == KNOWN_ALIKE ? !lay_out_as_known(state, at, &search.owner, search.known)
-                                    : !lay_out_naturally(state, at)) {
+                                    : !lay_out_by_rule(state, at)) {
         return 0;
     }
     state->scratch.marks[at] = LAID_OUT;
@@ -833,7 +700,11 @@ static int lay_out_type(laying_out *state, size_t at) {
 static int settle(laying_out *state, const description_t *received, const description_t **made) {
     const description_t *local = state->reader->contract == NULL ? NULL : state->reader->contract->description;
     known_definition search;
-    if (weivel_standard_description_check(received, NULL) != WEIVEL_STATUS_OK) {
+    weivel_status status = weivel_standard_description_check(received, NULL);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return weivel_standard_wire_fail_memory(&state->reader->failure);
+    }
+    if (status != WEIVEL_STATUS_OK) {
         return fail_layout(state, "a received description fails its check once laid out");
     }
     search.received = received;

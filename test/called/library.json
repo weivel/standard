@@ -1,0 +1,7 @@
+{
+  "importName": "called",
+  "version": "1.0.0",
+  "describedBy": "called_contracts",
+  "services": [{ "id": "called.shelves", "revision": 1, "kind": "definition" }],
+  "contracts": [{ "capability": "called.heard", "revision": 1 }]
+}

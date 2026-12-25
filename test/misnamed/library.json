@@ -1,0 +1,6 @@
+{
+  "importName": "misnamed",
+  "version": "1.0.0",
+  "describedBy": "misnamed_contracts",
+  "services": [{ "id": "misnamed.table", "revision": 1, "kind": "definition" }]
+}

@@ -1,18 +1,10 @@
 {
   "importName": "described",
   "version": "1.0.0",
+  "describedBy": "described_broken_definition_contracts",
   "services": [
-    {
-      "id": "described-mirror",
-      "revision": 1,
-      "description": "described_mirror_description",
-      "functions": [{ "name": "definition", "symbol": "described_mirror_definition", "kind": "definition" }]
-    },
-    {
-      "id": "described-walker",
-      "revision": 1,
-      "description": "described_broken_definition_description",
-      "functions": [{ "name": "definition", "symbol": "described_walker_definition", "kind": "definition" }]
-    }
-  ]
+    { "id": "described-mirror", "revision": 1, "kind": "definition" },
+    { "id": "described-walker", "revision": 1, "kind": "definition" }
+  ],
+  "contracts": [{ "capability": "described.mirroring", "revision": 1 }]
 }

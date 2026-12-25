@@ -6,7 +6,7 @@
 #include "described/described.h"
 #include "described/loader.h"
 #include "files.h"
-#include "weivel/descriptions.h"
+#include "weivel/contracts.h"
 #include "weivel/library.h"
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
@@ -454,14 +454,24 @@ static void check_mirror_enums(const weivel_standard_description *mirror) {
     check_entry(&mirror->enums[1], 1, "DESCRIBED_TIER_HIGH", DESCRIBED_TIER_HIGH);
 }
 
-static const weivel_standard_description *resolve(described_library library, const char *symbol) {
-    described_description_symbol describe = described_library_description(library, symbol);
-    if (describe == NULL) {
+/** The contracts of the text the function `symbol` answers, as `status` says of it. */
+static weivel_standard_contracts *read_text(described_library library, const char *symbol, weivel_status expected,
+                                            weivel_standard_refusal *refusal) {
+    described_text_symbol answer = described_library_text(library, symbol);
+    weivel_standard_contracts *contracts = NULL;
+    if (answer == NULL) {
         fprintf(stderr, "the library exports no %s\n", symbol);
         check_failures++;
         return NULL;
     }
-    return describe();
+    CHECK(weivel_standard_read_contracts(answer(), strlen(answer()), &contracts, refusal) == expected);
+    return contracts;
+}
+
+static const weivel_standard_description *described_as(const weivel_standard_contracts *contracts, const char *id) {
+    const weivel_standard_contract *contract = weivel_standard_contract_named(contracts, id);
+    CHECK(contract != NULL);
+    return contract == NULL ? NULL : contract->description;
 }
 
 static void describes_both_services_as_the_header_declares_them(described_library library) {
@@ -489,215 +499,100 @@ static void describes_both_services_as_the_header_declares_them(described_librar
                                                 .blocking_count = COUNT_OF(walker_blocking),
                                                 .definitions = walker_definitions,
                                                 .definition_count = COUNT_OF(walker_definitions)};
-    const weivel_standard_description *mirror_description = resolve(library, "described_mirror_description");
-    const weivel_standard_description *without_halve_description =
-        resolve(library, "described_mirror_without_halve_description");
-    const weivel_standard_description *walker_description = resolve(library, "described_walker_description");
-    if (mirror_description != NULL) {
+    weivel_standard_contracts *contracts = read_text(library, "described_contracts", WEIVEL_STATUS_OK, NULL);
+    const weivel_standard_description *mirror_description = described_as(contracts, "described-mirror");
+    const weivel_standard_description *published = described_as(contracts, "described.mirroring");
+    const weivel_standard_description *walker_description = described_as(contracts, "described-walker");
+    if (mirror_description != NULL && published != NULL && walker_description != NULL) {
         check_description(mirror_description, &mirror);
         check_mirror_enums(mirror_description);
-    }
-    if (without_halve_description != NULL) {
-        check_description(without_halve_description, &mirror);
-        check_mirror_enums(without_halve_description);
-    }
-    if (walker_description != NULL) {
+        check_description(published, &mirror);
         check_description(walker_description, &walker);
-        CHECK(walker_description->enums == NULL);
-        CHECK(walker_description->definition_count == 1 && walker_description->definitions[0]->answered_by == NULL);
+        CHECK(walker_description->enums == NULL && walker_description->definition_count == 1);
+        CHECK(mirror_description->revision == 1 && walker_description->revision == 1);
     }
+    weivel_standard_contracts_release(contracts);
 }
 
-static const weivel_standard_described_member *visit_member(const weivel_standard_description *description,
-                                                            const char *name) {
-    size_t type;
-    size_t member;
-    for (type = 0; type < description->type_count; type++) {
-        if (strcmp(description->types[type].name, "described_visit") != 0) {
-            continue;
-        }
-        for (member = 0; member < description->types[type].member_count; member++) {
-            if (strcmp(description->types[type].members[member].name, name) == 0) {
-                return &description->types[type].members[member];
-            }
-        }
-    }
-    return NULL;
-}
-
-/** The check cannot see where a member really is, so the offset fault passes it and only the layout finds it. */
-static void checks_an_offset_fault_only_against_the_layout(const weivel_standard_description *broken) {
-    const weivel_standard_described_member *skip;
-    CHECK(weivel_standard_description_check(broken, NULL) == WEIVEL_STATUS_OK);
-    skip = visit_member(broken, "skip");
-    CHECK(skip != NULL && skip->offset != offsetof(described_visit, skip));
-}
-
-static void refuses_a_definition_no_nested_description_defines(const weivel_standard_description *broken) {
-    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
-    CHECK(weivel_standard_description_check(broken, &refusal) == WEIVEL_STATUS_MALFORMED);
-    check_text(refusal.path, "types[2].members[1].type", "the definition fault's path");
-    weivel_standard_refusal_release(&refusal);
-}
-
-static void refuses_a_count_naming_no_member(const weivel_standard_description *broken) {
-    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
-    CHECK(weivel_standard_description_check(broken, &refusal) == WEIVEL_STATUS_MALFORMED);
-    check_text(refusal.path, "types[1].members[3].count", "the count fault's path");
-    weivel_standard_refusal_release(&refusal);
-}
-
-static int read_declaration(const char *name, weivel_standard_library *declaration) {
-    char path[512];
-    char *bytes = NULL;
-    size_t length = 0;
-    weivel_status status;
-    snprintf(path, sizeof path, "%s/%s", WEIVEL_DESCRIBED_DIRECTORY, name);
-    CHECK(weivel_standard_files_read(path, &bytes, &length) == WEIVEL_STANDARD_FILES_DONE);
-    if (bytes == NULL) {
-        return 0;
-    }
-    status = weivel_standard_read_library(bytes, length, declaration, NULL);
-    weivel_standard_memory_release(bytes);
-    CHECK(status == WEIVEL_STATUS_OK);
-    return status == WEIVEL_STATUS_OK;
-}
-
-static void check_service(const weivel_standard_library *declaration, size_t at, const char *id,
-                          const char *definition, const char *description) {
-    const weivel_standard_library_service *service = &declaration->services[at];
-    check_name(service->id, id, "a service's id");
-    CHECK(service->function_count == 1);
-    if (service->function_count == 1) {
-        check_name(service->functions[0].symbol, definition, id);
-        CHECK(service->functions[0].kind == WEIVEL_STANDARD_FUNCTION_DEFINITION);
-    }
-    check_name(declaration->descriptions[at], description, id);
-    CHECK(service->revision == 1);
-}
-
-/** The header's `@revision` reaches the description, a nested definition's own included, and the declaration. */
-static void every_description_states_its_revision(described_library library) {
-    static const char *const described[] = {"described_mirror_description", "described_walker_description"};
-    const weivel_standard_description *const standards[] = {
-        weivel_standard_config_description(), weivel_standard_secrets_description(),
-        weivel_standard_paths_description(), weivel_standard_log_description(), weivel_standard_events_description()};
+/** The size a table states and the one its text gives are the same for each table, and swapped for a swapped text. */
+static void answers_each_table_at_its_size(described_library library, const char *symbol, int is_right) {
+    static const char *const SERVICES[] = {"described-mirror", "described-walker"};
+    weivel_standard_contracts *contracts = read_text(library, symbol, WEIVEL_STATUS_OK, NULL);
     size_t at;
-    for (at = 0; at < sizeof described / sizeof described[0]; at++) {
-        const weivel_standard_description *description = resolve(library, described[at]);
-        CHECK(description != NULL && description->revision == 1);
+    for (at = 0; at < COUNT_OF(SERVICES); at++) {
+        const weivel_standard_contract *contract = weivel_standard_contract_named(contracts, SERVICES[at]);
+        described_definition_symbol answer =
+            contract == NULL ? NULL : described_library_definition(library, contract->answered_by);
+        CHECK(answer != NULL);
+        if (answer != NULL) {
+            const weivel_standard_description *description = contract->description;
+            uint32_t size;
+            memcpy(&size, answer(), sizeof size);
+            CHECK((size == description->types[description->type_count - 1].size) == is_right);
+        }
     }
-    for (at = 0; at < sizeof standards / sizeof standards[0]; at++) {
-        CHECK(standards[at]->revision == 1);
-    }
+    weivel_standard_contracts_release(contracts);
 }
 
-/** Whether the description `description` names, by its `answered_by`, what the symbol `definition` answers. */
-static weivel_status compares_answers(described_library library, const char *description, const char *definition,
-                                      weivel_standard_refusal *refusal) {
-    const weivel_standard_description *described = resolve(library, description);
-    described_definition_symbol answer = described_library_definition(library, definition);
-    CHECK(described != NULL && answer != NULL);
-    if (described == NULL || answer == NULL) {
-        return WEIVEL_STATUS_MALFORMED;
-    }
-    return weivel_standard_description_answers(described, answer(), refusal);
-}
-
-static void answers_its_own_definition(described_library library, const char *description, const char *definition) {
+static void refuses_a_broken_text(described_library library, const char *symbol, const char *wanted) {
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
-    if (compares_answers(library, description, definition, &refusal) != WEIVEL_STATUS_OK) {
-        fprintf(stderr, "%s does not answer %s: %s\n", description, definition,
-                refusal.detail == NULL ? "(no refusal)" : refusal.detail);
+    CHECK(read_text(library, symbol, WEIVEL_STATUS_REFUSED, &refusal) == NULL);
+    if (refusal.detail == NULL || strstr(refusal.detail, wanted) == NULL) {
+        fprintf(stderr, "%s: said \"%s\", wanted \"%s\"\n", symbol, refusal.detail == NULL ? "" : refusal.detail, wanted);
         check_failures++;
     }
     weivel_standard_refusal_release(&refusal);
 }
 
-/** Two definitions of one struct pass every other check under each other's description; only the answer differs. */
-static void refuses_a_description_of_another_definition(described_library library, const char *description,
-                                                        const char *definition) {
-    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
-    CHECK(compares_answers(library, description, definition, &refusal) == WEIVEL_STATUS_MALFORMED);
-    CHECK(refusal.code == WEIVEL_STANDARD_REFUSAL_INVALID_VALUE);
-    check_name(refusal.path, "answered_by", description);
-    weivel_standard_refusal_release(&refusal);
+static void publishes_one_contract_alone(described_library library) {
+    weivel_standard_contracts *contracts = read_text(library, "described_published_contracts", WEIVEL_STATUS_OK, NULL);
+    size_t count = 0;
+    const weivel_standard_contract *all = weivel_standard_contracts_all(contracts, &count);
+    CHECK(count == 1 && strcmp(all[0].id, "described.mirroring") == 0);
+    weivel_standard_contracts_release(contracts);
 }
 
-static void names_the_function_answering_each_definition(described_library library) {
-    answers_its_own_definition(library, "described_mirror_description", "described_mirror_definition");
-    answers_its_own_definition(library, "described_mirror_without_halve_description",
-                               "described_mirror_without_halve_definition");
-    answers_its_own_definition(library, "described_walker_description", "described_walker_definition");
-    answers_its_own_definition(library, "described_broken_offset_description", "described_walker_definition");
-    answers_its_own_definition(library, "described_broken_count_description", "described_walker_definition");
-    answers_its_own_definition(library, "described_broken_definition_description", "described_walker_definition");
-    refuses_a_description_of_another_definition(library, "described_mirror_without_halve_description",
-                                                "described_mirror_definition");
-    refuses_a_description_of_another_definition(library, "described_mirror_description",
-                                                "described_mirror_without_halve_definition");
-    refuses_a_description_of_another_definition(library, "described_walker_description", "described_mirror_definition");
+static void publishes_both_for_plugins(described_library library) {
+    weivel_standard_contracts *contracts =
+        read_text(library, "described_both_published_contracts", WEIVEL_STATUS_OK, NULL);
+    size_t count = 0;
+    const weivel_standard_contract *all = weivel_standard_contracts_all(contracts, &count);
+    CHECK(count == 2 && strcmp(all[0].id, "described.walking") == 0 && strcmp(all[1].id, "described.mirroring") == 0);
+    CHECK(count == 2 && all[0].table == WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS);
+    weivel_standard_contracts_release(contracts);
 }
 
-/** Reads a declaration and answers the description its walker names, after checking every symbol it names exists. */
-static const weivel_standard_description *walker_declared_by(described_library library, const char *name,
-                                                             const char *walker_description) {
+static void names_a_function_it_does_not_export(described_library library) {
+    weivel_standard_contracts *contracts = read_text(library, "described_misnamed_contracts", WEIVEL_STATUS_OK, NULL);
+    const weivel_standard_contract *walker = weivel_standard_contract_named(contracts, "described-walker");
+    CHECK(walker != NULL && described_library_definition(library, walker->answered_by) == NULL);
+    weivel_standard_contracts_release(contracts);
+}
+
+static void has_one_address_for_two_contracts(described_library library) {
+    weivel_standard_contracts *contracts =
+        read_text(library, "described_one_address_contracts", WEIVEL_STATUS_OK, NULL);
+    const weivel_standard_contract *again = weivel_standard_contract_named(contracts, "described.mirroring");
+    CHECK(again != NULL && again->table == WEIVEL_STANDARD_CONTRACT_ANSWERED);
+    CHECK(described_library_definition(library, "described_mirror_again")() ==
+          described_library_definition(library, "described_mirror_definition")());
+    weivel_standard_contracts_release(contracts);
+}
+
+/** Every declaration beside the library names a text it exports and lists what that text holds. */
+static void declares_what_its_text_holds(described_library library, const char *name, const char *text) {
+    char path[512];
+    char *bytes = NULL;
+    size_t length = 0;
     weivel_standard_library declaration = WEIVEL_INIT(weivel_standard_library);
-    const weivel_standard_description *walker = NULL;
-    if (!read_declaration(name, &declaration)) {
-        return NULL;
-    }
-    check_name(declaration.import_name, "described", name);
-    CHECK(declaration.release == NULL);
-    CHECK(declaration.service_count == 2 && declaration.descriptions != NULL);
-    if (declaration.service_count == 2 && declaration.descriptions != NULL) {
-        check_service(&declaration, 0, "described-mirror", "described_mirror_definition",
-                      "described_mirror_description");
-        check_service(&declaration, 1, "described-walker", "described_walker_definition", walker_description);
-        CHECK(described_library_definition(library, declaration.services[0].functions[0].symbol) != NULL);
-        CHECK(described_library_definition(library, declaration.services[1].functions[0].symbol) != NULL);
-        walker = resolve(library, declaration.descriptions[1]);
-    }
+    snprintf(path, sizeof path, "%s/%s", WEIVEL_DESCRIBED_DIRECTORY, name);
+    CHECK(weivel_standard_files_read(path, &bytes, &length) == WEIVEL_STANDARD_FILES_DONE);
+    CHECK(bytes != NULL && weivel_standard_read_library(bytes, length, &declaration, NULL) == WEIVEL_STATUS_OK);
+    weivel_standard_memory_release(bytes);
+    check_name(declaration.described_by, text, name);
+    CHECK(described_library_text(library, text) != NULL);
+    CHECK(declaration.service_count == 2 && declaration.contract_count == 1);
     weivel_standard_library_release(&declaration);
-    return walker;
-}
-
-/** A contract's description is exported like a service's, and a plugin implementing the capability binds it. */
-static void declares_a_contract_it_describes(described_library library) {
-    weivel_standard_library declaration = WEIVEL_INIT(weivel_standard_library);
-    const weivel_standard_description *contract = NULL;
-    if (!read_declaration("library.json", &declaration)) {
-        return;
-    }
-    CHECK(declaration.contract_count == 1 && declaration.contracts != NULL);
-    if (declaration.contract_count == 1 && declaration.contracts != NULL) {
-        check_name(declaration.contracts[0].capability, "described.mirroring", "a contract's capability");
-        check_name(declaration.contracts[0].description, "described_mirror_description", "a contract's description");
-        contract = resolve(library, declaration.contracts[0].description);
-    }
-    CHECK(contract != NULL && weivel_standard_description_check(contract, NULL) == WEIVEL_STATUS_OK);
-    weivel_standard_library_release(&declaration);
-}
-
-static void declares_both_services_and_each_broken_variant(described_library library) {
-    const weivel_standard_description *walker =
-        walker_declared_by(library, "library.json", "described_walker_description");
-    const weivel_standard_description *offset_fault =
-        walker_declared_by(library, "library-broken-offset.json", "described_broken_offset_description");
-    const weivel_standard_description *count_fault =
-        walker_declared_by(library, "library-broken-count.json", "described_broken_count_description");
-    const weivel_standard_description *definition_fault =
-        walker_declared_by(library, "library-broken-definition.json", "described_broken_definition_description");
-    CHECK(walker != NULL && weivel_standard_description_check(walker, NULL) == WEIVEL_STATUS_OK);
-    if (offset_fault != NULL) {
-        checks_an_offset_fault_only_against_the_layout(offset_fault);
-    }
-    if (count_fault != NULL) {
-        refuses_a_count_naming_no_member(count_fault);
-    }
-    if (definition_fault != NULL) {
-        refuses_a_definition_no_nested_description_defines(definition_fault);
-    }
 }
 
 int main(int argument_count, char **arguments) {
@@ -708,10 +603,21 @@ int main(int argument_count, char **arguments) {
         return 1;
     }
     describes_both_services_as_the_header_declares_them(library);
-    declares_both_services_and_each_broken_variant(library);
-    declares_a_contract_it_describes(library);
-    every_description_states_its_revision(library);
-    names_the_function_answering_each_definition(library);
+    answers_each_table_at_its_size(library, "described_contracts", 1);
+    answers_each_table_at_its_size(library, "described_without_halve_contracts", 1);
+    answers_each_table_at_its_size(library, "described_swapped_contracts", 0);
+    names_a_function_it_does_not_export(library);
+    refuses_a_broken_text(library, "described_broken_count_contracts", "count");
+    refuses_a_broken_text(library, "described_broken_definition_contracts",
+                          "names a definition no description of `definitions` defines");
+    refuses_a_broken_text(library, "described_cut_off_contracts", "end");
+    refuses_a_broken_text(library, "described_newer_contracts", "form 2");
+    publishes_one_contract_alone(library);
+    publishes_both_for_plugins(library);
+    has_one_address_for_two_contracts(library);
+    declares_what_its_text_holds(library, "library.json", "described_contracts");
+    declares_what_its_text_holds(library, "library-broken-count.json", "described_broken_count_contracts");
+    declares_what_its_text_holds(library, "library-broken-definition.json", "described_broken_definition_contracts");
     CHECK(described_library_close(library));
     return check_summary("described_description_test");
 }

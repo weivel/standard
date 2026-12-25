@@ -1,4 +1,4 @@
-The implementation of the library, one file per part and a few helpers they share. The parts are the JSON reader (`json.c`), the manifest read from it (`manifest.c`) and validated (`validate.c`) with the pattern matchers the schema needs (`patterns.c`), repository identities (`identity.c`), discovery (`layout.c`), the library declaration (`library.c`), the description check (`description.c`), the definitions made from a description (`closures.c`) and the calls of their operations (`calls.c`), the mirror list (`mirrors.c`), SHA-256 (`sha256.c`), the service ids (`services.c`) and the event bus (`event_bus.c`), with the value copy it keeps payloads by. The helpers are the single allocator, the refusal builders, the sized-struct copy, the C-locale number reader, and the file module and the lock, each with one implementation per platform. Why each part behaves as it does is in the descent docs: [manifests](../../manifests.md), [identity](../../identity.md), [layout](../../layout.md), [library](../../library.md), [descriptions](../../descriptions.md), [mirrors](../../mirrors.md), [services](../../services.md) and [conventions](../../conventions.md). `files.h` is the library's only reach into the file system, and a link is never followed through it.
+The implementation of the library, one file per part and a few helpers they share. The parts are the JSON reader (`json.c`), the manifest read from it (`manifest.c`) and validated (`validate.c`) with the pattern matchers the schema needs (`patterns.c`), repository identities (`identity.c`), discovery (`layout.c`), the library declaration (`library.c`), the text a library carries its contracts in (`contracts_read.c` with the `contract_*` files), the description check (`description.c`), the definitions made from a description (`closures.c`) and the calls of their operations (`calls.c`), the mirror list (`mirrors.c`), SHA-256 (`sha256.c`), the service ids (`services.c`) and the event bus (`event_bus.c`), with the value copy it keeps payloads by. The helpers are the single allocator, the refusal builders, the sized-struct copy, the C-locale number reader, and the file module and the lock, each with one implementation per platform. Why each part behaves as it does is in the descent docs: [manifests](../../manifests.md), [identity](../../identity.md), [layout](../../layout.md), [library](../../library.md), [descriptions](../../descriptions.md), [mirrors](../../mirrors.md), [services](../../services.md) and [conventions](../../conventions.md). `files.h` is the library's only reach into the file system, and a link is never followed through it.
 
 <!-- generated: source-children -->
 - [allocation.c](../../../src/allocation.c) - the one allocator, and in the testing build its block count and failure injection
@@ -8,6 +8,20 @@ The implementation of the library, one file per part and a few helpers they shar
 - [calls.c](../../../src/calls.c) - calling an operation of a described definition: the operations a definition offers, its context and the libffi call
 - [closures.c](../../../src/closures.c) - a definition made from a description: each operation's libffi signature, its closure and the struct holding them
 - [closures_internal.h](../../../src/closures_internal.h) - the signatures, the lay-out and the call the wire engine shares with the public calls
+- [contract_definitions.c](../../../src/contract_definitions.c) - reading one definition of a contract text: its operations, structs and enums, each fault at its line
+- [contract_layout.c](../../../src/contract_layout.c) - laying out a definition's structs, each held one first and 32 deep at most, and ending each first shape
+- [contract_layout.h](../../../src/contract_layout.h) - the layout the reader and `weivel-describe` share
+- [contract_lines.c](../../../src/contract_lines.c) - taking a contract text apart into lines: the first and the last checked, marked lines passed over, each word at its depth with its columns
+- [contract_lines.h](../../../src/contract_lines.h) - a line of a contract text and the refusal that names it
+- [contract_nesting.c](../../../src/contract_nesting.c) - which definitions of a contract nest which, in the order they are reached, circles and depths refused first
+- [contract_nesting.h](../../../src/contract_nesting.h) - a definition while its contract is read, and the walk that nests it
+- [contract_origins.h](../../../src/contract_origins.h) - the contract a nested description was copied from, for the standard's tools
+- [contract_reading.h](../../../src/contract_reading.h) - what the readers of a definition and of the whole text share
+- [contract_words.c](../../../src/contract_words.c) - the words the kinds, roles and returns are written with
+- [contract_words.h](../../../src/contract_words.h) - those words by number, and the numbers by word
+- [contracts_read.c](../../../src/contracts_read.c) - the reader of a contract text: each contract laid out and checked, and the counted set
+- [definition_reach.c](../../../src/definition_reach.c) - which structs reach a definition, found for all of them by one walk from the holders of one
+- [definition_reach.h](../../../src/definition_reach.h) - the walk's answer, and room for it on the stack
 - [described_paths.c](../../../src/described_paths.c) - the paths a cancel's copies name, resolved against a description and followed through a call's inputs
 - [described_paths.h](../../../src/described_paths.h) - resolving a path and finding what it names in a call's arguments
 - [description.c](../../../src/description.c) - the description check: every rule a binding relies on, applied in order, stopping at the first fault
@@ -23,15 +37,22 @@ The implementation of the library, one file per part and a few helpers they shar
 - [json_equality.h](../../../src/json_equality.h) - equality of two JSON values as `uniqueItems` counts it
 - [layout.c](../../../src/layout.c) - discovery: scanning a directory, loading manifests and identity files, ordering and refusing duplicates
 - [library.c](../../../src/library.c) - reading a library declaration and checking it field by field
+- [library_check.c](../../../src/library_check.c) - what a host holds a library to: its declaration against its text, and each table against both
 - [lock.h](../../../src/lock.h) - one lock with one condition to wait on, and the spelling of thread storage
 - [lock_posix.c](../../../src/lock_posix.c) - the lock on POSIX
 - [lock_windows.c](../../../src/lock_windows.c) - the lock on Windows
 - [manifest.c](../../../src/manifest.c) - converting a JSON manifest into the core's manifest structure
 - [mirrors.c](../../../src/mirrors.c) - reading and loading a mirror list, and expanding a template
+- [named_index.c](../../../src/named_index.c) - a list of named items sorted by name, to find one or a name listed twice
+- [named_index.h](../../../src/named_index.h) - the index, allocated or in a place given
+- [natural_layout.c](../../../src/natural_layout.c) - the offsets and sizes of a description's structs by this platform's C rules
+- [natural_layout.h](../../../src/natural_layout.h) - laying one struct out, a held one first
+- [own_descriptions.c](../../../src/own_descriptions.c) - the descriptions of the standard's own contracts, read once from the text it carries
 - [patterns.c](../../../src/patterns.c) - the hand-written matchers for the schema's `pattern` strings, the capability id's shared with the library declaration, whose service ids use the same grammar
 - [patterns.h](../../../src/patterns.h) - the matchers' declarations and what each decides
 - [report.c](../../../src/report.c) - building refusals: field paths, formatted texts and the filled refusal
 - [report.h](../../../src/report.h) - the refusal builders and the field path they write from
+- [same_text.h](../../../src/same_text.h) - whether two texts are the same, most that differ told apart by one byte
 - [services.c](../../../src/services.c) - the service ids as functions
 - [sha256.c](../../../src/sha256.c) - SHA-256 and the download check
 - [sized.c](../../../src/sized.c) - copying a caller's sized struct into the library's full copy and back

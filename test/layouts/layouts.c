@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "weivel/contracts.h"
 #include "weivel/description.h"
 #include "weivel/event_bus.h"
 #include "weivel/events.h"
@@ -100,9 +101,11 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library_service, host_only);
     SIZE(weivel_standard_library_service);
     FIELD(weivel_standard_library_contract, capability);
-    FIELD(weivel_standard_library_contract, description);
     FIELD(weivel_standard_library_contract, revision);
     SIZE(weivel_standard_library_contract);
+    FIELD(weivel_standard_library_made, id);
+    FIELD(weivel_standard_library_made, revision);
+    SIZE(weivel_standard_library_made);
     FIELD(weivel_standard_library, size);
     FIELD(weivel_standard_library, import_name);
     FIELD(weivel_standard_library, version);
@@ -110,10 +113,18 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library, services);
     FIELD(weivel_standard_library, service_count);
     FIELD(weivel_standard_library, storage);
-    FIELD(weivel_standard_library, descriptions);
     FIELD(weivel_standard_library, contracts);
     FIELD(weivel_standard_library, contract_count);
+    FIELD(weivel_standard_library, described_by);
+    FIELD(weivel_standard_library, made_at_run_time);
+    FIELD(weivel_standard_library, made_at_run_time_count);
     SIZE(weivel_standard_library);
+    FIELD(weivel_standard_contract, id);
+    FIELD(weivel_standard_contract, revision);
+    FIELD(weivel_standard_contract, table);
+    FIELD(weivel_standard_contract, answered_by);
+    FIELD(weivel_standard_contract, description);
+    SIZE(weivel_standard_contract);
 }
 
 static void print_service_layouts(void) {
@@ -563,7 +574,6 @@ static void print_description_layouts(void) {
     FIELD(weivel_standard_description, blocking_count);
     FIELD(weivel_standard_description, definitions);
     FIELD(weivel_standard_description, definition_count);
-    FIELD(weivel_standard_description, answered_by);
     FIELD(weivel_standard_description, borrowing);
     FIELD(weivel_standard_description, borrowing_count);
     FIELD(weivel_standard_description, cancels);

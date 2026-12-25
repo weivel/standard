@@ -35,7 +35,7 @@ typedef struct probe_lease {
     const probe_remote *remote;
 } probe_lease;
 
-/** The lender. First shape ends at `borrow`. */
+/** The lender. First shape ends at `borrow`. @revision 1 */
 typedef struct probe_lender {
     uint32_t size;
     void *context;

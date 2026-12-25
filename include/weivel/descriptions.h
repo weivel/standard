@@ -3,17 +3,15 @@
 
 /**
  * @file
- * The descriptions of the standard's definitions that other definitions nest, as `weivel/description.h` defines a
- * description, generated from the standard's headers in its own build. A library describing a definition that carries
- * one nests it by its symbol, naming the definition as described elsewhere, and never describes it again. Each answers
- * a static, read-only description that lives until the library is unloaded, and names no answering function, since it
- * is only ever nested.
+ * The descriptions of the standard's definitions that a program makes for each plugin at run time, as
+ * `weivel/description.h` defines a description, read from the text the standard carries. Whoever makes such a table, or
+ * hands one out beside its description, takes the description from here. Each answers one that lives until the library
+ * is unloaded, or NULL when memory ran out reading the text, the one way it can fail, since
+ * the tests of every build read it. The five are read at once, so when one is there all are,
+ * and after a NULL the next call tries again.
  *
- * A library serving one of the standard's services describes it itself: a description names the one function that
- * answers its definition, so one shared by every library serving the service could name none of them. It runs
- * weivel_describe over the standard's header for that definition, with ANSWERED_BY its own function and
- * DESCRIBED_ELSEWHERE for the definitions it nests. The bytes are generated from the same header by `offsetof` and
- * `sizeof`, so the copy cannot drift.
+ * A library serving one of the standard's services carries the contract in its own text, copied whole with
+ * weivel-describe from the standard's header.
  */
 
 #include "weivel/description.h"
@@ -29,8 +27,7 @@ WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_paths_des
 WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_log_description(void);
 /**
  * weivel_standard_events, `weivel/events.h`, nesting the listener a plugin hands in. The event bus serves every
- * plugin's events (`weivel/event_bus.h`), so this one is the standard's own, and names no answering function since
- * each plugin's definition is made at run time.
+ * plugin's events (`weivel/event_bus.h`), and makes each plugin's definition at run time.
  */
 WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_events_description(void);
 

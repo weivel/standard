@@ -3,29 +3,39 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../test/CMakeLists.txt) - every test target, the fixtures' compile definitions and the scripted scenarios
 - [abi_test.c](../../../test/abi_test.c) - every public struct against a caller compiled before and after a field was appended
+- [called/](called/) - a shared library that takes and answers every kind a file of calls can write
 - [calls_memory_test.c](../../../test/calls_memory_test.c) - preparing calls with each allocation failing in turn, and a wide invoke that cannot gather its arguments calling nothing
 - [calls_test.c](../../../test/calls_test.c) - native operations of up to sixteen parameters and closure-made ones of seventy called through their description, the probe called natively and forwarded through closures, and each refusal
+- [carried/](carried/) - a shared library that carries its contracts as a text
 - [case_deadline.c](../../../test/case_deadline.c) - running a test case by name under a watchdog that ends the process when it outlives its deadline
 - [case_deadline.h](../../../test/case_deadline.h) - `run_case` and the `RUN_CASE` macro
 - [check.h](../../../test/check.h) - the `CHECK` macro and the summary every test ends with
 - [closures_forbidden_test.c](../../../test/closures_forbidden_test.c) - on Windows, a make under Arbitrary Code Guard refused with PLATFORM_REFUSED, not out of memory
 - [closures_memory_test.c](../../../test/closures_memory_test.c) - making a definition with each allocation failing in turn, and every closure freed by its release
 - [closures_test.c](../../../test/closures_test.c) - definitions made from the probe's description and a forty-operation one of twelve doubles, called through their structs, from eight threads at once
+- [contracts_fingerprints_test.c](../../../test/contracts_fingerprints_test.c) - the fingerprint of every contract of `contracts/` against the one recorded
+- [contracts_limits_test.c](../../../test/contracts_limits_test.c) - each limit of the reader reached and passed by one, on a small stack
+- [contracts_memory_test.c](../../../test/contracts_memory_test.c) - reading a text with each allocation failing in turn
+- [contracts_read_test.c](../../../test/contracts_read_test.c) - the reader: what a text says, marked lines at every depth, and each fault refused at its line
+- [contracts_support.c](../../../test/contracts_support.c) - reading a text of `contracts/`, and comparing two descriptions field by field
+- [contracts_support.h](../../../test/contracts_support.h) - what the tests of the reader share
 - [describe/](describe/) - headers and scripts for the `weivel-describe` tests
-- [describe_elsewhere_test.c](../../../test/describe_elsewhere_test.c) - the description written when a definition is described elsewhere, both headers scanned
-- [describe_memory_test.c](../../../test/describe_memory_test.c) - reading and writing a description with each allocation failing in turn
+- [describe_memory_test.c](../../../test/describe_memory_test.c) - reading headers with each allocation failing in turn
 - [describe_program_memory_test.c](../../../test/describe_program_memory_test.c) - the program run in its own process with each allocation failing in turn
 - [describe_services_test.c](../../../test/describe_services_test.c) - every description the standard ships, the events' among them with the listener it nests, and the scopes and host described as a library serving them describes them, member by member, against hand-written expectations
 - [describe_test.c](../../../test/describe_test.c) - the reader: every form it accepts and every header it refuses, with the exact refusal
-- [describe_write_test.c](../../../test/describe_write_test.c) - the writer: each golden source written and compared byte for byte
+- [describe_text_test.c](../../../test/describe_text_test.c) - the text written of each header, line by line against the texts of `contracts/`, joined texts, and each refusal
 - [described/](described/) - a described shared library bound as a host binds it
 - [described_calls_test.c](../../../test/described_calls_test.c) - calling the described library through its descriptions, member kind by member kind
-- [described_description_test.c](../../../test/described_description_test.c) - checking the described library's descriptions and refusing the broken ones
+- [described_description_test.c](../../../test/described_description_test.c) - the described library's text: what it says, each table at its size, and each faulty variant refused
 - [description_cancels_test.c](../../../test/description_cancels_test.c) - the check of `cancels`: both forms of cancel accepted and each fault refused at its path
 - [description_fixture.c](../../../test/description_fixture.c) - a description written by hand, covering every kind, for the check's tests
 - [description_fixture.h](../../../test/description_fixture.h) - the fixture's types and the faults the tests plant
 - [description_memory_test.c](../../../test/description_memory_test.c) - the description check with each allocation failing in turn
 - [description_test.c](../../../test/description_test.c) - the description check: what it accepts and each fault it refuses
+- [echo/](echo/) - a library of bytes functions and tables, whole and faulty, that a host is proven against
+- [echo_test.c](../../../test/echo_test.c) - the echo library's functions and tables, and each table's size against its text
+- [echo_unload_test.c](../../../test/echo_unload_test.c) - the echo library counting when its binary closes
 - [event_bus_memory_test.c](../../../test/event_bus_memory_test.c) - a bus made, used and destroyed with each allocation failing in turn
 - [event_bus_stress_test.c](../../../test/event_bus_stress_test.c) - one bus driven from many threads at once, publishing, delivering, subscribing and releasing, for a thread sanitizer to watch
 - [event_bus_test.c](../../../test/event_bus_test.c) - the event bus: the declaration refusals, the publisher it fills, order, the dropped count, release from every thread, close, and a payload that outlives the publisher's tree
@@ -42,21 +52,29 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [layout_test.c](../../../test/layout_test.c) - discovery: order, failures, duplicates, links and entries
 - [layouts/](layouts/) - the program that prints every struct's layout and the scripts that check it
 - [libffi_test.c](../../../test/libffi_test.c) - libffi built from source: mixed calls, a struct by value and a closure
+- [library/](library/) - `weivel-library` run as an author runs it
+- [library_call_memory_test.c](../../../test/library_call_memory_test.c) - a file of calls run with each allocation failing in turn
+- [library_check_test.c](../../../test/library_check_test.c) - each rule a host holds a library to broken alone, and the first told when several are
+- [library_header_memory_test.c](../../../test/library_header_memory_test.c) - making a header and a layout with each allocation failing in turn
+- [library_header_test.c](../../../test/library_header_test.c) - a header made of each text of `contracts/` read back as the same text, the order of its structs, and each refusal
 - [library_memory_test.c](../../../test/library_memory_test.c) - reading a library declaration with each allocation failing in turn
 - [library_test.c](../../../test/library_test.c) - the library declaration: every accepted shape and every refusal
 - [manifest_memory_test.c](../../../test/manifest_memory_test.c) - reading a manifest with each allocation failing in turn
 - [manifest_test.c](../../../test/manifest_test.c) - reading a manifest into the core's structure, and loading with validation
 - [mirrors_memory_test.c](../../../test/mirrors_memory_test.c) - reading a mirror list with each allocation failing in turn
 - [mirrors_test.c](../../../test/mirrors_test.c) - the mirror list, expanding a template and loading from a file
+- [misnamed/](misnamed/) - a library whose build names a function for its table that it does not have
+- [own_standard.cmake](../../../test/own_standard.cmake) - a shared library of the tests keeping its copy of the standard to itself
 - [pattern_test.c](../../../test/pattern_test.c) - each pattern matcher against samples that must and must not match
 - [record/](record/) - the scripted run of `weivel-record`
-- [record_test.c](../../../test/record_test.c) - the record: writing it from a description, and what each kind of change to a contract is judged
+- [record_test.c](../../../test/record_test.c) - the record: writing it from a text, and what each kind of change to a contract is judged
 - [repository_id_samples.h](../../../test/repository_id_samples.h) - the identity samples the pattern and identity tests share
 - [schema_parity_test.c](../../../test/schema_parity_test.c) - the schema against the validator's rule table, so neither can move alone
 - [services_test.c](../../../test/services_test.c) - the service ids and the size convention of the service definitions
 - [sha256_test.c](../../../test/sha256_test.c) - SHA-256 vectors and the download check
 - [test_threads.c](../../../test/test_threads.c) - threads, a guarded flag, a pause and a monotonic clock for the tests that need more than one thread, on each platform
 - [test_threads.h](../../../test/test_threads.h) - the thread helpers' declarations
+- [text_descriptions.cmake](../../../test/text_descriptions.cmake) - functions answering the descriptions of a text to a test, and the test of a text's offsets
 - [validate_memory_test.c](../../../test/validate_memory_test.c) - validation with each allocation failing in turn
 - [validate_rules.c](../../../test/validate_rules.c) - the table of every rule the validator implements, each with the cases that prove it
 - [validate_rules.h](../../../test/validate_rules.h) - the rule and case types of that table

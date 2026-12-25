@@ -1,0 +1,16 @@
+{
+  "importName": "carried",
+  "version": "1.0.0",
+  "release": "carried_release",
+  "describedBy": "carried_contracts",
+  "services": [
+    { "id": "carried.counter", "revision": 2, "kind": "definition" },
+    {
+      "id": "carried.echo",
+      "revision": 1,
+      "functions": [{ "name": "echo", "symbol": "carried_echo", "kind": "bytes" }]
+    }
+  ],
+  "contracts": [{ "capability": "carried.heard", "revision": 1 }],
+  "madeAtRunTime": [{ "id": "carried.scope", "revision": 1 }]
+}

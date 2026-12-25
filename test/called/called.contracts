@@ -1,0 +1,98 @@
+weivel-contracts 1
+contract called.shelves 1
+  answered-by called_table_of
+definition called_table 10
+operation called_table shelve status
+  parameter context context input none - - -
+  parameter book pointer input struct called_book - -
+  parameter answer pointer answer struct called_shelved - release_shelved
+  parameter refusal pointer refusal struct called_refusal - release_refusal
+operation called_table open status
+  parameter context context input none - - -
+  parameter shelf handle answer none called_shelf - release_shelf
+operation called_table living status
+  parameter context context input none - - -
+  parameter shelf handle input none called_shelf - release_shelf
+  parameter count u64 answer none - - -
+operation called_table read status
+  parameter context context input none - - -
+  parameter shelf handle input none called_shelf - release_shelf
+  parameter reader definition answer none called_reader - -
+operation called_table echo status
+  parameter context context input none - - -
+  parameter value pointer input value - - -
+  parameter answer value answer none - - release_tree
+operation called_table judge status
+  parameter context context input none - - -
+  parameter judge definition input none called_judge - -
+  borrows
+operation called_table release_shelved nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct called_shelved - -
+operation called_table release_shelf nothing
+  parameter context context input none - - -
+  parameter shelf handle input none called_shelf - release_shelf
+operation called_table release_tree nothing
+  parameter context context input none - - -
+  parameter answer value answer none - - -
+operation called_table release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct called_refusal - -
+operation called_table later status
+  parameter context context input none - - -
+  parameter answer u32 answer none - - -
+struct called_table called_place unsized 0
+  member row i64 none - - -
+  member colour u32 none called_colour - -
+struct called_table called_book sized 11
+  member size u32 none - - -
+  member place struct none called_place - -
+  member weight f64 none - - -
+  member authors texts none - author_count -
+  member author_count size none - - -
+  member cover bytes none - cover_length -
+  member cover_length size none - - -
+  member places array struct called_place place_count -
+  member place_count size none - - -
+  member extra value none - - -
+  member below pointer struct called_book - -
+  member note text none - - -
+struct called_table called_shelved sized 4
+  member size u32 none - - -
+  member book struct none called_book - -
+  member shelf handle none called_shelf - release_shelf
+  member storage storage none - - -
+  member pages u32 none - - -
+struct called_table called_refusal sized 3
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+struct called_table called_table sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum called_table called_colour
+  entry CALLED_RED 1
+  entry CALLED_BLUE 2
+definition called_reader 1
+operation called_reader count status
+  parameter context context input none - - -
+  parameter count u64 answer none - - -
+struct called_reader called_reader sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition called_judge 1
+operation called_judge ask status
+  parameter context context input none - - -
+  parameter answer u32 answer none - - -
+struct called_judge called_judge sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract called.heard 1
+  provided-by-plugins
+definition called_heard 1
+operation called_heard hear status
+  parameter context context input none - - -
+struct called_heard called_heard sized 2
+  member size u32 none - - -
+  member context context none - - -
+end 97

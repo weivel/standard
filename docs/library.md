@@ -1,43 +1,41 @@
 # The library declaration
 
-A C library that plugins call declares itself in a JSON file, and `weivel_standard_read_library` reads and checks it.
+A library that plugins call declares itself in a JSON file, and `weivel_standard_read_library` reads and checks it.
 The struct and its parts are in `include/weivel/library.h`; the code is `src/library.c`.
 
 ## What it declares
 
-A declaration names the library by the `importName` plugins import it by, its version, the services its functions
-offer and the contracts it publishes. It must declare something, so it lists at least one service or at least one
-contract: a library that only publishes a contract has no service to invent, and its `services` may be empty or left
-out, while a declaration listing neither is refused. Each service has an id plugins request and a list of functions, each
-with the name a plugin calls it by, the exported C symbol that implements it, and its kind. A service id is lowercase
-words joined by single hyphens or dots, the capability id's grammar, so a dotted id such as `weivel.log` is legal,
-and an `importName` is refused when it names a Windows device name such as `con` or `com1`, since a name that cannot
-be a file name cannot be the `<importName>.json` the layout expects (see [layout.md](layout.md)).
+A declaration names the library by the `importName` plugins import it by, its version, and what it offers, so all of it
+can be read without running the library. It must declare something, a service or a contract. Three lists hold the
+contracts, each saying where a table comes from:
 
-## Two kinds of function
+- `services`: what the library offers itself, each with an `id`. A service of one table states `"kind": "definition"` and
+  nothing more, since the library's text names the function answering the table and describes it. A service of bytes
+  functions lists them under `functions`.
+- `contracts`: what plugins implement, each with a `capability`. The library publishes the shape and serves no table.
+- `madeAtRunTime`: contracts whose tables are made for each plugin while a host runs, as `weivel.events`' are, each with
+  an `id`. A host compares them with the text and offers them to nobody, since whoever opens a plugin's scope does.
 
-A **bytes** function takes opaque bytes and answers opaque bytes: status 0 answers the result, any other status refuses
-and its body, when there is one, says why in English. Every body is the library's, freed by the library's one `release`
-symbol, so a declaration holding a bytes function must name that symbol. A **definition** function answers one
-service's whole definition, a static struct of function pointers that begins with its `size` and lives until the
-library unloads; the struct's layout is the library's own, published in its own header, and a service that declares one
-declares it as its only function. A definition carries its own context, so it declares no `context` and reads no facts
-of the calling process; a bytes function may list the facts it reads (`environment`, `home`, `arguments`), each once.
-The value 1 is retired and never reused, as every kind is append-only.
+`describedBy` names the exported function answering [the text](contracts.md) of the library's contracts. It is required as
+soon as a service states its kind or a contract is listed, and refused in a library of bytes functions alone, which has
+nothing to describe. The lists and the text say the same: a host refuses a library where an id or a revision stands in one
+and not in the other, and an id stands in one list, once. A `description` anywhere is refused.
 
-## Descriptions and contracts
+An id is lowercase words joined by single hyphens or dots (`^[a-z0-9]+([-.][a-z0-9]+)*$`), the same grammar a manifest's
+`capabilities` lists are held to (see [manifests.md](manifests.md)). An `importName` is refused when it names a Windows
+device name such as `con` or `com1`, since a name that cannot be a file name cannot be the `<importName>.json` the layout
+expects (see [layout.md](layout.md)).
 
-A service whose only function is a definition may declare a `description` symbol, so a language that cannot read the
-library's C header can bind the struct from [the description](descriptions.md) the symbol answers. That description
-names the function answering the service's definition, and a host loads the service only when it answers the very
-definition the service's symbol answered, so a description cannot describe one definition while another is served.
-A library may also publish a description it implements nowhere, as a `contracts` entry naming a capability id and the
-description's symbol: plugins that provide that capability implement one definition, and every language binds it
-alike. A capability id has one grammar wherever it is written, lowercase words joined by single hyphens or dots
-(`^[a-z0-9]+([-.][a-z0-9]+)*$`), the same one a manifest's `capabilities` lists are held to (see
-[manifests.md](manifests.md)), so a plugin can provide every capability a contract can describe and no other. Each
-capability is published once, and a contract's description answers no definition, so its answering
-function is not compared.
+## Bytes functions
+
+A bytes function takes opaque bytes and answers opaque bytes: status 0 answers the result, any other status refuses and
+its body, when there is one, says why in English. Each has the name a plugin calls it by, the exported symbol that
+implements it, and the kind `bytes`. Every body is the library's, freed by the library's one `release` symbol, so a
+declaration holding a bytes function must name that symbol. It may list the facts of the calling process it reads
+(`environment`, `home`, `arguments`), each once. The kind values 1 and 3 are retired and never reused, as every kind is
+append-only.
+
+## Revisions, and what only the host sees
 
 Every service and every contract states its `revision`, a whole number from 1: which revision of its contract the
 library serves, as its header says it ([revisions.md](revisions.md)).

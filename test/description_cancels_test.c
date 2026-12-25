@@ -418,7 +418,7 @@ static void reads_an_older_description_as_cancelling_nothing(void) {
     CHECK(weivel_standard_description_check(&described.description, NULL) == WEIVEL_STATUS_OK);
 }
 
-#define CHAIN_LEVELS 64
+#define CHAIN_LEVELS 48
 
 typedef struct chain_link {
     uint32_t size;
@@ -486,14 +486,14 @@ static void describe_doubling_chain(doubling_chain *chain) {
 
 /**
  * A cancel's inputs reaching one struct twice are refused at the second reach. Walked path by path, this chain would
- * take 2^64 steps, and its leafless last link let it pass as copying nothing.
+ * take 2^48 steps, and its leafless last link let it pass as copying nothing.
  */
 static void refuses_inputs_reaching_one_struct_twice(void) {
     static doubling_chain chain;
     weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
     describe_doubling_chain(&chain);
     CHECK(weivel_standard_description_check(&chain.description, &refusal) == WEIVEL_STATUS_MALFORMED);
-    check_text(refusal.path, "types[63].members[2].type", "inputs reaching one struct twice");
+    check_text(refusal.path, "types[47].members[2].type", "inputs reaching one struct twice");
     CHECK(refusal.detail != NULL && strstr(refusal.detail, "reach each struct once") != NULL);
     weivel_standard_refusal_release(&refusal);
 }

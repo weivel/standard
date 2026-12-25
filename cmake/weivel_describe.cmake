@@ -1,164 +1,132 @@
-# weivel_describe(<target> HEADERS <header>... PREFIX <identifier prefix>
-#                 SERVICE <definition struct> SYMBOL <description symbol> [ANSWERED_BY <function>]
-#                 [SERVICE <struct> SYMBOL <symbol> [ANSWERED_BY <function>]]...
-#                 [EXPORT <macro>] [STATUS <type>] [REFUSAL <type>] [VALUE <type>] [TREE <type>]
-#                 [DESCRIBED_ELSEWHERE <definition struct>...])
+# How a library written in C carries the text of its contracts, from its headers. A library in another language needs
+# none of this: it embeds a text written by hand or by weivel-describe.
 #
-# Runs weivel-describe at build time over HEADERS, in the order given, once per SERVICE, and adds each generated source,
-# which defines SYMBOL answering the description of that definition, to <target>. ANSWERED_BY names the library function
-# answering that definition, the symbol the service declares as its definition, which the description names as its
-# `answered_by`; the source declares it, with EXPORT, unless a header declares it, and a service naming none leaves the
-# field NULL, as a description only ever nested does. A function answers one definition, so no two services name the
-# same one. PREFIX begins every other name a generated source declares. EXPORT is the macro SYMBOL is declared with,
-# such as the library's export macro.
-# STATUS, REFUSAL, VALUE and TREE name the types the headers use in those roles, defaulting to the standard's own.
-# The value and tree types are known by name alone, so the header declaring them is not one of HEADERS, which would
-# refuse it; the headers that use them include it.
-# DESCRIBED_ELSEWHERE names definitions another library describes, known by name alone in the same way: a pointer to
-# one is a DEFINITION whose description is that library's `<definition struct>_description`, which <target> links.
-# A definition HEADERS also declare is still described elsewhere. The source calls each such description once through
-# pthread_once off Windows, so on glibc older than 2.34 <target> also links Threads::Threads (find_package(Threads)).
-# A relative header is read from the calling directory. The generated sources include weivel/description.h and each
-# header by its absolute path, so <target> is given the standard's include directories.
-# It is called from the directory that defines <target>: a generated source is known as generated only to its own
-# directory under the policies of the standard's minimum CMake (CMP0118 OLD), so a call from elsewhere is refused.
-# weivel-describe runs on the build machine, so a cross-compiled library cannot be described.
+# weivel_contract(<target> <id> DEFINITION <struct>
+#                 ANSWERED_BY <function> | PROVIDED_BY_PLUGINS | MADE_AT_RUN_TIME
+#                 HEADERS <header>... [TEXT_OF <text>...]
+#                 [STATUS <type>] [REFUSAL <type>] [VALUE <type>] [TREE <type>])
+#
+# Adds one contract to the text <target> will carry, written by weivel-describe at build time from HEADERS, in the order
+# given. ANSWERED_BY names the exported function answering its table. TEXT_OF names texts of other libraries whose
+# contracts this one nests; their definitions are copied from there with their id and revision. STATUS, REFUSAL, VALUE
+# and TREE name the types the headers use in those roles, the standard's own when left out. The value and tree types are
+# known by name alone, so the header declaring them is not one of HEADERS.
+#
+# weivel_carry_contracts(<target> FUNCTION <function> [EXPORT <macro> INCLUDE <header>])
+#
+# Joins the contracts added so far, in their order, and gives <target> a source with the bytes and the exported function
+# answering them, the one library.json names in `describedBy`. EXPORT is the macro it is declared with, defined by the
+# header INCLUDE names. WEIVEL_CONTRACTS_TEXT of <target> is then the path of the text.
+#
+# Both are called from the directory that defines <target>: a generated source is known as generated only to its own
+# directory under the policies of the standard's minimum CMake (CMP0118 OLD). weivel-describe runs on the build machine,
+# so a cross-compiled library cannot be described.
 
 include_guard(GLOBAL)
 
-function(weivel_describe target)
+function(weivel_contracts_directory target result)
     if(NOT TARGET ${target})
-        message(FATAL_ERROR "weivel_describe: ${target} is not a target")
+        message(FATAL_ERROR "weivel_contract: ${target} is not a target")
     endif()
     if(NOT TARGET weivel-describe OR NOT TARGET weivel_standard)
-        message(FATAL_ERROR "weivel_describe: add the standard first, which builds weivel-describe")
+        message(FATAL_ERROR "weivel_contract: add the standard first, which builds weivel-describe")
     endif()
     get_target_property(defined_in ${target} SOURCE_DIR)
     if(NOT defined_in STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-        message(FATAL_ERROR "weivel_describe: ${target} is defined in ${defined_in}, so call weivel_describe there; "
-            "a source generated in ${CMAKE_CURRENT_SOURCE_DIR} would not be known as generated to ${target}")
+        message(FATAL_ERROR "weivel_contract: ${target} is defined in ${defined_in}, so call it there; a source "
+            "generated in ${CMAKE_CURRENT_SOURCE_DIR} would not be known as generated to ${target}")
     endif()
-    set(single_keywords PREFIX EXPORT STATUS REFUSAL VALUE TREE)
-    set(headers)
-    set(elsewhere)
-    set(services)
-    set(symbols)
-    set(answered)
-    set(keyword)
-    foreach(argument IN LISTS ARGN)
-        if(argument STREQUAL "HEADERS" OR argument STREQUAL "SERVICE" OR argument STREQUAL "DESCRIBED_ELSEWHERE"
-                OR argument IN_LIST single_keywords)
-            if(keyword STREQUAL "SERVICE_NAMED")
-                message(FATAL_ERROR "weivel_describe: SERVICE ${service} has no SYMBOL")
-            elseif(keyword AND NOT keyword STREQUAL "HEADERS" AND NOT keyword STREQUAL "DESCRIBED_ELSEWHERE"
-                    AND NOT keyword STREQUAL "SYMBOL_GIVEN" AND NOT keyword STREQUAL "ANSWERED_GIVEN")
-                message(FATAL_ERROR "weivel_describe: ${keyword} has no value")
-            endif()
-            if(keyword STREQUAL "HEADERS" AND NOT headers)
-                message(FATAL_ERROR "weivel_describe: HEADERS names no header")
-            endif()
-            if(keyword STREQUAL "DESCRIBED_ELSEWHERE" AND NOT elsewhere)
-                message(FATAL_ERROR "weivel_describe: DESCRIBED_ELSEWHERE names no definition")
-            endif()
-            if(DEFINED describe_${argument} AND NOT argument STREQUAL "SERVICE")
-                message(FATAL_ERROR "weivel_describe: ${argument} is given twice")
-            endif()
-            set(keyword ${argument})
-        elseif(argument STREQUAL "SYMBOL")
-            if(NOT keyword STREQUAL "SERVICE_NAMED")
-                message(FATAL_ERROR "weivel_describe: SYMBOL must follow SERVICE <definition struct>")
-            endif()
-            set(keyword SYMBOL)
-        elseif(argument STREQUAL "ANSWERED_BY")
-            if(keyword STREQUAL "ANSWERED_GIVEN")
-                message(FATAL_ERROR "weivel_describe: ANSWERED_BY is given twice for SERVICE ${service}")
-            elseif(NOT keyword STREQUAL "SYMBOL_GIVEN")
-                message(FATAL_ERROR
-                    "weivel_describe: ANSWERED_BY must follow SERVICE <definition struct> SYMBOL <symbol>")
-            endif()
-            set(keyword ANSWERED_BY)
-        elseif(keyword STREQUAL "ANSWERED_BY")
-            if(argument IN_LIST answered)
-                message(FATAL_ERROR "weivel_describe: ANSWERED_BY ${argument} is given for two services; a function "
-                    "answers one definition, which one description describes")
-            endif()
-            list(LENGTH answered answered_count)
-            math(EXPR last_answered "${answered_count} - 1")
-            list(REMOVE_AT answered ${last_answered})
-            list(APPEND answered ${argument})
-            set(keyword ANSWERED_GIVEN)
-        elseif(keyword STREQUAL "HEADERS")
-            get_filename_component(header "${argument}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-            list(APPEND headers "${header}")
-            set(describe_HEADERS 1)
-        elseif(keyword STREQUAL "DESCRIBED_ELSEWHERE")
-            list(APPEND elsewhere --described-elsewhere ${argument})
-            set(describe_DESCRIBED_ELSEWHERE 1)
-        elseif(keyword STREQUAL "SERVICE")
-            set(service ${argument})
-            list(APPEND services ${argument})
-            set(keyword SERVICE_NAMED)
-        elseif(keyword STREQUAL "SYMBOL")
-            if(argument IN_LIST symbols)
-                message(FATAL_ERROR "weivel_describe: SYMBOL ${argument} is given twice")
-            endif()
-            list(APPEND symbols ${argument})
-            list(APPEND answered -)
-            set(keyword SYMBOL_GIVEN)
-        elseif(keyword AND keyword IN_LIST single_keywords)
-            set(describe_${keyword} ${argument})
-            set(keyword)
-        else()
-            message(FATAL_ERROR "weivel_describe: `${argument}` belongs to no keyword")
+    set(directory ${CMAKE_CURRENT_BINARY_DIR}/weivel_contracts/${target})
+    file(MAKE_DIRECTORY ${directory})
+    set(${result} ${directory} PARENT_SCOPE)
+endfunction()
+
+function(weivel_absolute_paths result)
+    set(paths "")
+    foreach(path IN LISTS ARGN)
+        get_filename_component(absolute "${path}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        list(APPEND paths "${absolute}")
+    endforeach()
+    set(${result} "${paths}" PARENT_SCOPE)
+endfunction()
+
+function(weivel_contract target id)
+    cmake_parse_arguments(CONTRACT "PROVIDED_BY_PLUGINS;MADE_AT_RUN_TIME"
+        "DEFINITION;ANSWERED_BY;STATUS;REFUSAL;VALUE;TREE" "HEADERS;TEXT_OF" ${ARGN})
+    if(CONTRACT_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "weivel_contract(${target} ${id}): `${CONTRACT_UNPARSED_ARGUMENTS}` belongs to no keyword")
+    endif()
+    if(NOT CONTRACT_DEFINITION OR NOT CONTRACT_HEADERS)
+        message(FATAL_ERROR "weivel_contract(${target} ${id}) needs DEFINITION <struct> and HEADERS <header>...")
+    endif()
+    set(origins ${CONTRACT_ANSWERED_BY})
+    foreach(origin PROVIDED_BY_PLUGINS MADE_AT_RUN_TIME)
+        if(CONTRACT_${origin})
+            list(APPEND origins ${origin})
         endif()
     endforeach()
-    if(keyword STREQUAL "SERVICE_NAMED")
-        message(FATAL_ERROR "weivel_describe: SERVICE ${service} has no SYMBOL")
-    elseif(keyword STREQUAL "DESCRIBED_ELSEWHERE" AND NOT elsewhere)
-        message(FATAL_ERROR "weivel_describe: DESCRIBED_ELSEWHERE names no definition")
-    elseif(keyword AND NOT keyword STREQUAL "HEADERS" AND NOT keyword STREQUAL "DESCRIBED_ELSEWHERE"
-            AND NOT keyword STREQUAL "SYMBOL_GIVEN" AND NOT keyword STREQUAL "ANSWERED_GIVEN")
-        message(FATAL_ERROR "weivel_describe: ${keyword} has no value")
+    list(LENGTH origins count)
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "weivel_contract(${target} ${id}) needs exactly one of ANSWERED_BY <function>, "
+            "PROVIDED_BY_PLUGINS and MADE_AT_RUN_TIME")
     endif()
-    if(NOT headers)
-        message(FATAL_ERROR "weivel_describe: HEADERS names no header")
+    weivel_contracts_directory(${target} directory)
+    weivel_absolute_paths(headers ${CONTRACT_HEADERS})
+    weivel_absolute_paths(others ${CONTRACT_TEXT_OF})
+    set(options --contract ${id} --definition ${CONTRACT_DEFINITION})
+    if(CONTRACT_ANSWERED_BY)
+        list(APPEND options --answered-by ${CONTRACT_ANSWERED_BY})
     endif()
-    if(NOT DEFINED describe_PREFIX)
-        message(FATAL_ERROR "weivel_describe: PREFIX is required")
+    if(CONTRACT_PROVIDED_BY_PLUGINS)
+        list(APPEND options --provided-by-plugins)
     endif()
-    if(NOT services)
-        message(FATAL_ERROR "weivel_describe: name at least one SERVICE <definition struct> SYMBOL <symbol>")
+    if(CONTRACT_MADE_AT_RUN_TIME)
+        list(APPEND options --made-at-run-time)
     endif()
-
-    set(options --prefix ${describe_PREFIX} ${elsewhere})
-
-    foreach(role EXPORT STATUS REFUSAL VALUE TREE)
-        if(DEFINED describe_${role})
+    foreach(role STATUS REFUSAL VALUE TREE)
+        if(CONTRACT_${role})
             string(TOLOWER ${role} flag)
-            list(APPEND options --${flag} ${describe_${role}})
+            list(APPEND options --${flag} ${CONTRACT_${role}})
         endif()
     endforeach()
+    foreach(other IN LISTS others)
+        list(APPEND options --text-of ${other})
+    endforeach()
+    set(text ${directory}/${id}.contracts)
+    add_custom_command(OUTPUT ${text}
+        COMMAND weivel-describe --text ${text} ${options} ${headers}
+        DEPENDS weivel-describe ${headers} ${others}
+        COMMENT "Describing ${id}"
+        VERBATIM)
+    set_property(TARGET ${target} APPEND PROPERTY WEIVEL_CONTRACT_TEXTS ${text})
+    set_property(TARGET ${target} APPEND PROPERTY WEIVEL_CONTRACT_HEADERS ${headers})
+endfunction()
 
-    set(directory ${CMAKE_CURRENT_BINARY_DIR}/weivel_describe/${target})
-    list(LENGTH services service_count)
-    math(EXPR last "${service_count} - 1")
-    foreach(at RANGE ${last})
-        list(GET services ${at} service)
-        list(GET symbols ${at} symbol)
-        list(GET answered ${at} function)
-        set(answering)
-        if(NOT function STREQUAL "-")
-            set(answering --answered-by ${function})
-        endif()
-        set(output ${directory}/${symbol}.c)
-        add_custom_command(OUTPUT ${output}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${directory}
-            COMMAND weivel-describe --definition ${service} --symbol ${symbol} ${answering} ${options}
-                --output ${output} ${headers}
-            DEPENDS weivel-describe ${headers}
-            COMMENT "Describing ${service} as ${symbol}"
-            VERBATIM)
-        target_sources(${target} PRIVATE ${output})
-    endforeach()
-    target_include_directories(${target} PRIVATE $<TARGET_PROPERTY:weivel_standard,INTERFACE_INCLUDE_DIRECTORIES>)
+function(weivel_carry_contracts target)
+    cmake_parse_arguments(CARRIED "" "FUNCTION;EXPORT;INCLUDE" "" ${ARGN})
+    if(CARRIED_UNPARSED_ARGUMENTS OR NOT CARRIED_FUNCTION)
+        message(FATAL_ERROR "weivel_carry_contracts(${target}) needs FUNCTION <function> and takes EXPORT and INCLUDE")
+    endif()
+    if((CARRIED_EXPORT AND NOT CARRIED_INCLUDE) OR (CARRIED_INCLUDE AND NOT CARRIED_EXPORT))
+        message(FATAL_ERROR "weivel_carry_contracts(${target}): EXPORT <macro> and INCLUDE <header> go together")
+    endif()
+    weivel_contracts_directory(${target} directory)
+    get_target_property(texts ${target} WEIVEL_CONTRACT_TEXTS)
+    if(NOT texts)
+        message(FATAL_ERROR "weivel_carry_contracts(${target}): add a contract with weivel_contract first")
+    endif()
+    weivel_absolute_paths(include ${CARRIED_INCLUDE})
+    set(whole ${directory}/whole.contracts)
+    set(source ${directory}/${CARRIED_FUNCTION}.c)
+    add_custom_command(OUTPUT ${whole}
+        COMMAND weivel-describe --join ${whole} ${texts}
+        DEPENDS weivel-describe ${texts}
+        VERBATIM)
+    add_custom_command(OUTPUT ${source}
+        COMMAND weivel-describe --embed ${source} ${whole} ${CARRIED_FUNCTION} ${CARRIED_EXPORT} ${include}
+        DEPENDS weivel-describe ${whole}
+        COMMENT "Carrying the contracts of ${target}"
+        VERBATIM)
+    target_sources(${target} PRIVATE ${source})
+    set_target_properties(${target} PROPERTIES WEIVEL_CONTRACTS_TEXT ${whole})
 endfunction()

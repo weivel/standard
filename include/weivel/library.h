@@ -8,7 +8,7 @@
 #include "weivel/standard.h"
 #include "weivel/standard_api.h"
 
-/** How a library function is called. The value 1 is retired and never reused. */
+/** How a library function is called. The values 1 and 3 are retired and never reused. */
 typedef enum weivel_standard_function_kind {
     /**
      * Opaque bytes in and opaque bytes out, as
@@ -17,16 +17,7 @@ typedef enum weivel_standard_function_kind {
      * body is the library's, freed by its `release` symbol as `void release(uint8_t *buffer)`; the input is the
      * caller's, borrowed for the call only.
      */
-    WEIVEL_STANDARD_FUNCTION_BYTES = 2,
-    /**
-     * One service's whole definition, as `const void *f(void)`: answers a static struct of function pointers that
-     * begins with its `uint32_t size` and lives until the library is unloaded. The struct's layout is the library's,
-     * published in its own header; the host never reads past `size`. Its operations and their memory rules are the
-     * library's too. A service that declares one declares it as its only function, and it declares no `context`,
-     * since its struct carries its own. Its service may declare a `description` symbol beside its functions, so a
-     * language that cannot read the header binds the struct from weivel_standard_description.
-     */
-    WEIVEL_STANDARD_FUNCTION_DEFINITION = 3
+    WEIVEL_STANDARD_FUNCTION_BYTES = 2
 } weivel_standard_function_kind;
 
 /** The facts of the calling process a library function reads, as bits of its `context`. */
@@ -50,12 +41,15 @@ typedef struct weivel_standard_library_function {
 typedef struct weivel_standard_library_service {
     /** The service id plugins request. */
     const char *id;
+    /**
+     * The bytes functions of the service. NULL and 0 for one that states `"kind": "definition"`: it answers one table,
+     * whose exported function and shape the library's text says.
+     */
     const weivel_standard_library_function *functions;
     size_t function_count;
     /**
      * Which revision of the service's contract the library serves, from 1, as a plugin names the one it was built with.
-     * A described service's description says the same (`revision` in `weivel/description.h`), and a host loads no
-     * library whose two differ.
+     * The library's text says the same of a contract it holds, and a host loads no library whose two differ.
      */
     uint32_t revision;
     /**
@@ -66,25 +60,31 @@ typedef struct weivel_standard_library_service {
 } weivel_standard_library_service;
 
 /**
- * A description the library publishes for plugins to implement under a capability, where it serves no definition of
- * its own: a definition no service of the library answers, whose layout a plugin providing the capability fills and
- * a language binds from the description alone. An element of `contracts`: no size, and it never grows.
+ * A contract the library publishes for plugins to implement under a capability, whose table a plugin providing the
+ * capability fills and which the library's text describes. An element of `contracts`: no size, and it never grows.
  */
 typedef struct weivel_standard_library_contract {
     /** The capability id a plugin implementing the contract provides, unique within the declaration. */
     const char *capability;
-    /** The exported symbol answering the description, as a service's `description` does. */
-    const char *description;
-    /** Which revision of the contract the library publishes, from 1, held to the description's as a service's is. */
+    /** Which revision of the contract the library publishes, from 1, held to the text's as a service's is. */
     uint32_t revision;
 } weivel_standard_library_contract;
 
 /**
- * A C library's declaration: the name plugins import it by, its version, the symbol that frees what its bytes
- * functions return, NULL when it declares none and every service is a definition, the services its functions
- * offer, and the contracts it publishes for plugins to implement. It declares at least one service or one contract,
- * so a library that only publishes contracts has no service, and `services` and `descriptions` are NULL and
- * `service_count` 0. Everything it points at lives in `storage`, private to the standard, until
+ * A contract whose tables are made for each plugin while a host runs, described in the library's text. A host compares
+ * its id and revision with the text and offers it to nobody: whoever opens a plugin's scope does. An element of
+ * `madeAtRunTime`: no size, and it never grows.
+ */
+typedef struct weivel_standard_library_made {
+    const char *id;
+    uint32_t revision;
+} weivel_standard_library_made;
+
+/**
+ * A library's declaration: the name plugins import it by, its version, the symbol that frees what its bytes
+ * functions return, NULL when it declares none and no service lists functions, the services it offers, and the
+ * contracts it publishes for plugins to implement. It declares at least one service or one contract, so a library that
+ * only publishes contracts has no service, and `services` is NULL and `service_count` 0. Everything it points at lives in `storage`, private to the standard, until
  * weivel_standard_library_release. An empty declaration has its `size` set and every other field zero, as WEIVEL_INIT
  * or a release leaves it. First shape ends at `storage`.
  */
@@ -96,15 +96,18 @@ typedef struct weivel_standard_library {
     const weivel_standard_library_service *services;
     size_t service_count;
     void *storage;
-    /**
-     * One per service, in the order of `services`: the exported symbol answering the service's definition described,
-     * as `const weivel_standard_description *f(void)` (`weivel/description.h`), or NULL for a service that declares
-     * no `description`. Only a definition's service declares one. NULL when the declaration has no service.
-     */
-    const char *const *descriptions;
     /** The contracts the declaration's optional `contracts` lists, in its order; NULL and 0 when it lists none. */
     const weivel_standard_library_contract *contracts;
     size_t contract_count;
+    /**
+     * The exported function answering the text the library's contracts are described in, as `const char *f(void)`
+     * (`weivel/contracts.h`), or NULL for a declaration without a `describedBy`. Every service of the kind
+     * "definition" is described there, and every contract, so neither names a function here.
+     */
+    const char *described_by;
+    /** The contracts the declaration's optional `madeAtRunTime` lists, in its order; NULL and 0 when it lists none. */
+    const weivel_standard_library_made *made_at_run_time;
+    size_t made_at_run_time_count;
 } weivel_standard_library;
 
 /**
