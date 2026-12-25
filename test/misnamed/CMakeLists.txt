@@ -1,7 +1,8 @@
 # The tests weivel_test_contracts adds must tell an author of a table's function the library does not have, which
 # neither the compiler nor the linker sees.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../own_standard.cmake)
 add_library(weivel_standard_misnamed SHARED misnamed.c)
-target_link_libraries(weivel_standard_misnamed PRIVATE weivel_standard)
+own_standard(weivel_standard_misnamed)
 target_include_directories(weivel_standard_misnamed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(weivel_standard_misnamed PROPERTIES
     C_VISIBILITY_PRESET hidden

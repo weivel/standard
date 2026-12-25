@@ -1,5 +1,6 @@
 # The echo library. A project beside the standard's own that has added the standard, and so weivel_standard and
 # weivel-describe, adds this folder too to build it.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../own_standard.cmake)
 set(texts)
 function(echo_text function)
     set(described)
@@ -35,7 +36,7 @@ echo_text(echo_null_contracts echo echo_small echo_null_definition)
 add_library(weivel_standard_echo SHARED echo.c ${texts})
 target_compile_definitions(weivel_standard_echo PRIVATE ECHO_BUILDING)
 target_include_directories(weivel_standard_echo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(weivel_standard_echo PRIVATE weivel_standard)
+own_standard(weivel_standard_echo)
 set_target_properties(weivel_standard_echo PROPERTIES
     C_VISIBILITY_PRESET hidden
     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
