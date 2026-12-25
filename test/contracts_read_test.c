@@ -3,7 +3,7 @@
 #include "check.h"
 #include "contracts_support.h"
 
-#define KEPT_TEXT "form-1.contracts"
+#define KEPT_TEXT "form-1.txt"
 
 /** The kept text with its line ends as LF, whatever the checkout made of them. */
 static char *kept_text(void) {
