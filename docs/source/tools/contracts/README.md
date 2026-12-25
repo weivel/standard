@@ -4,6 +4,8 @@ What `weivel-describe`, `weivel-record` and `weivel-library` share: the one writ
 - [CMakeLists.txt](../../../../tools/contracts/CMakeLists.txt) - the shared library and its testing build
 - [carried.c](../../../../tools/contracts/carried.c) - reading a declaration, a text and the text a library carries, and whether declaration and text agree
 - [carried.h](../../../../tools/contracts/carried.h) - a built library as the tools hold it
+- [compared.c](../../../../tools/contracts/compared.c) - the first operation, struct, enum or nested definition two descriptions differ in
+- [compared.h](../../../../tools/contracts/compared.h) - what counts as the same
 - [loaded.h](../../../../tools/contracts/loaded.h) - opening a library and finding a function it exports
 - [loaded_posix.c](../../../../tools/contracts/loaded_posix.c) - the same on POSIX
 - [loaded_windows.c](../../../../tools/contracts/loaded_windows.c) - the same on Windows, by the wide path
