@@ -1,0 +1,55 @@
+name: Pump
+on:
+  push:
+    branches: [feature/pump-repeat]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Build and repeat on both commits
+        run: |
+          set -u
+          git clone -q https://github.com/weivel/core core
+          git clone -q https://github.com/libffi/libffi libffi
+          git clone -q https://github.com/weivel/standard source
+          for commit in 648f3a6 66bb91b; do
+            git -C source worktree add -q "../$commit" "$commit"
+            mkdir -p "$commit/siblings"
+            for sibling in core libffi; do
+              pinned=$(python3 -c "import json,sys;print([d['commit'] for d in json.load(open('$commit/repo.json'))['dependencies'] if d['path']=='siblings/$sibling'][0])")
+              git -C "$sibling" worktree add -q "../$commit/siblings/$sibling" "$pinned"
+            done
+            python3 - "$commit" <<'EOF'
+          import sys
+          p = sys.argv[1] + '/test/wire_pump_test.c'
+          s = open(p).read()
+          a = '    host->answered_ok += host->answered_status == WEIVEL_STATUS_OK;\n'
+          assert a in s
+          s = s.replace(a, a + '    if (host->answered_status != WEIVEL_STATUS_OK) {\n        fprintf(stderr, "answer %llu of status %u, %u bytes\\n", (unsigned long long)host->answered_count, (unsigned)host->answered_status, (unsigned)answers);\n    }\n')
+          open(p, 'w').write(s)
+          EOF
+            cmake -S "$commit" -B "$commit/build" -DCMAKE_BUILD_TYPE=Debug > "$commit.configure" 2>&1 || tail -20 "$commit.configure"
+            cmake --build "$commit/build" --target wire_pump_test -j3 > "$commit.log" 2>&1 || tail -30 "$commit.log"
+          done
+          for round in 1 2 3; do
+            for commit in 648f3a6 66bb91b; do
+              failed=0
+              for i in $(seq 60); do
+                "$commit/build/bin/wire_pump_test" > out.txt 2>&1 || { failed=$((failed + 1)); grep -E "CHECK failed|status" out.txt | sort | uniq -c | sort -rn | head -6; }
+              done
+              echo "round $round $commit: $failed of 60 failed"
+            done
+          done
+          for commit in 648f3a6 66bb91b; do
+            failed=0
+            for i in $(seq 15); do
+              pids=""
+              for j in 1 2 3 4; do "$commit/build/bin/wire_pump_test" > "out$j.txt" 2>&1 & pids="$pids $!"; done
+              for p in $pids; do wait "$p" || failed=$((failed + 1)); done
+              grep -hE "CHECK failed" out?.txt | sort | uniq -c
+            done
+            echo "four at once $commit: $failed of 60 failed"
+          done
