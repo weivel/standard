@@ -28,9 +28,9 @@ platform CI builds.
 
 ## What a set is
 
-`weivel_standard_read_contracts` answers a set, each contract found by its id. A set is counted: a host holds it once
-while the library is loaded, and a table bound through one of its descriptions holds it once more, so nobody has to
-remember to keep a description alive. Every contract has passed `weivel_standard_description_check` before the set is
+`weivel_standard_read_contracts` answers a set, each contract found by its id. What it
+answers is valid until the set is released: the contracts of a library are valid until its host closes the library, and
+nothing hands them out beyond that. Every contract has passed `weivel_standard_description_check` before the set is
 answered, and a text with one fault gives no set at all.
 
 A contract says where its table comes from: an exported function named there and nowhere else, plugins that implement

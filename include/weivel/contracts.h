@@ -112,9 +112,9 @@ typedef struct weivel_standard_contract {
 } weivel_standard_contract;
 
 /**
- * The contracts of one text, counted: whoever read or kept it releases it once, and it is freed with the last release,
- * so a table bound through one of its descriptions keeps the set for as long as it is called. Any thread may keep, look
- * into and release one it holds.
+ * The contracts of one text. What a set answers is valid until whoever read it releases it: a host reads a library's text
+ * when it opens the library, releases the set when it closes it, and hands out no description beyond that. Any thread may
+ * look into a set.
  */
 typedef struct weivel_standard_contracts weivel_standard_contracts;
 
@@ -123,7 +123,7 @@ typedef struct weivel_standard_contracts weivel_standard_contracts;
  *
  * @param text the text; a NUL inside `length` is refused as any control character is. Required.
  * @param length its bytes, without the NUL a library ends it with.
- * @param contracts answers the set, held once by the caller, on WEIVEL_STATUS_OK, and NULL on every other answer.
+ * @param contracts answers the set, the caller's to release, on WEIVEL_STATUS_OK, and NULL on every other answer.
  * Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on REFUSED and MALFORMED. A fault of the text has
  * the `path` "line 12" and a `detail` that begins with it; a contract the check refuses has the check's own `path` and
@@ -143,10 +143,7 @@ weivel_standard_contract_named(const weivel_standard_contracts *contracts, const
 WEIVEL_STANDARD_API const weivel_standard_contract *
 weivel_standard_contracts_all(const weivel_standard_contracts *contracts, size_t *count);
 
-/** Holds the set once more; a no-op for NULL. */
-WEIVEL_STANDARD_API void weivel_standard_contracts_keep(weivel_standard_contracts *contracts);
-
-/** Lets go of the set once, and frees it with the last; a no-op for NULL. */
+/** Frees the set and every description it answered; a no-op for NULL. */
 WEIVEL_STANDARD_API void weivel_standard_contracts_release(weivel_standard_contracts *contracts);
 
 /*

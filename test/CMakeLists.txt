@@ -299,8 +299,6 @@ contracts_test(contracts_read_test contracts_read_test weivel_standard)
 contracts_test(contracts_read_shared_test contracts_read_test weivel_standard_shared)
 contracts_test(contracts_limits_test contracts_limits_test weivel_standard)
 target_sources(contracts_limits_test PRIVATE test_threads.c)
-contracts_test(contracts_count_test contracts_count_test weivel_standard_testing)
-target_sources(contracts_count_test PRIVATE test_threads.c)
 contracts_test(contracts_memory_test contracts_memory_test weivel_standard_testing)
 
 # The fingerprint two programs agree on over the wire, as it was when these texts were first read.
@@ -380,4 +378,3 @@ target_compile_definitions(library_call_memory_test PRIVATE CALLED_FILE="${CMAKE
 standard_strict_warnings(library_call_memory_test)
 add_test(NAME library_call_memory_test COMMAND library_call_memory_test $<TARGET_FILE:weivel_standard_called>)
 
-contracts_test(contracts_bound_test contracts_bound_test weivel_standard_testing weivel_standard_described)

@@ -4,7 +4,6 @@
 #include "contract_layout.h"
 #include "contract_origins.h"
 #include "contract_reading.h"
-#include "lock.h"
 #include "report.h"
 
 #include <string.h>
@@ -35,8 +34,6 @@ typedef struct nested_origin {
 } nested_origin;
 
 struct weivel_standard_contracts {
-    weivel_standard_lock *lock;
-    size_t holds;
     /** The text's copy, which every name points into. */
     char *bytes;
     taken_block *taken;
@@ -307,9 +304,6 @@ static void free_set(weivel_standard_contracts *set) {
         weivel_standard_memory_release(block);
         block = next;
     }
-    if (set->lock != NULL) {
-        weivel_standard_lock_destroy(set->lock);
-    }
     weivel_standard_memory_release(set->bytes);
     weivel_standard_memory_release(set);
 }
@@ -357,9 +351,7 @@ weivel_status weivel_standard_read_contracts(const char *text, size_t length, we
     if (set == NULL) {
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
-    set->holds = 1;
-    set->lock = weivel_standard_lock_create();
-    status = set->lock == NULL ? WEIVEL_STATUS_OUT_OF_MEMORY : fill_set(set, text, length, refusal);
+    status = fill_set(set, text, length, refusal);
     if (status != WEIVEL_STATUS_OK) {
         free_set(set);
         return status;
@@ -388,23 +380,8 @@ const char *weivel_standard_contract_origin(const weivel_standard_contracts *con
     return origin == NULL ? NULL : origin->id;
 }
 
-void weivel_standard_contracts_keep(weivel_standard_contracts *contracts) {
-    if (contracts != NULL) {
-        weivel_standard_lock_acquire(contracts->lock);
-        contracts->holds++;
-        weivel_standard_lock_release(contracts->lock);
-    }
-}
-
 void weivel_standard_contracts_release(weivel_standard_contracts *contracts) {
-    size_t left;
-    if (contracts == NULL) {
-        return;
-    }
-    weivel_standard_lock_acquire(contracts->lock);
-    left = --contracts->holds;
-    weivel_standard_lock_release(contracts->lock);
-    if (left == 0) {
+    if (contracts != NULL) {
         free_set(contracts);
     }
 }
