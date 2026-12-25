@@ -1,5 +1,7 @@
 #include "contract_words.h"
 
+#include "allocation.h"
+#include "report.h"
 #include "same_text.h"
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
@@ -36,4 +38,15 @@ int weivel_standard_role_of_word(const char *word, uint32_t *number) {
 
 int weivel_standard_return_of_word(const char *word, uint32_t *number) {
     return number_of(weivel_standard_return_words, COUNT_OF(weivel_standard_return_words), word, number);
+}
+
+char *weivel_standard_words_but_none(const char *const *words, size_t count) {
+    char *joined = weivel_standard_format_text("%s", words[1]);
+    size_t at;
+    for (at = 2; at < count && joined != NULL; at++) {
+        char *longer = weivel_standard_format_text("%s, %s", joined, words[at]);
+        weivel_standard_memory_release(joined);
+        joined = longer;
+    }
+    return joined;
 }

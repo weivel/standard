@@ -7,6 +7,7 @@
  * `include/weivel/description.h`, each list indexed by the number it stands for.
  */
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "weivel/description.h"
@@ -19,5 +20,8 @@ extern const char *const weivel_standard_return_words[WEIVEL_STANDARD_DESCRIBED_
 int weivel_standard_kind_of_word(const char *word, uint32_t *number);
 int weivel_standard_role_of_word(const char *word, uint32_t *number);
 int weivel_standard_return_of_word(const char *word, uint32_t *number);
+
+/** Every word of a list of `count` but `none`, its first, joined by commas (freed), or NULL when memory ran out. */
+char *weivel_standard_words_but_none(const char *const *words, size_t count);
 
 #endif
