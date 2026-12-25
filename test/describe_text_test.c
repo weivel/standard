@@ -65,6 +65,8 @@ static const text_case CASES[] = {
     {"wire.txt", "wire.subscriptions", "subscriptions", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
     {"wire.txt", "wire.takes-offer", "takes_offer", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
     {"wire.txt", "wire.cancellable", "cancellable", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.releasing", "releasing", MADE, NULL,
+     {SERVICES, TESTS "/wire/kinds.h", TESTS "/wire/releasing.h"}, NULL},
     {"wire.txt", "wire.receipt-cancellable", "receipt_cancellable", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
 };
