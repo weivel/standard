@@ -211,12 +211,22 @@ static int puts_canonical(void *context, const void *bytes, size_t length) {
     return write_bytes(writer, bytes, length, NULL);
 }
 
+static int passes_its_check(wire_writer *writer, const weivel_standard_description *description,
+                            const weivel_standard_field_path *path) {
+    weivel_status status = weivel_standard_description_check(description, NULL);
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return weivel_standard_wire_fail_memory(&writer->failure);
+    }
+    return status == WEIVEL_STATUS_OK ||
+           weivel_standard_wire_fail(&writer->failure, path, "a description crossing fails its check");
+}
+
 /** A description the reader would take: checked, and within the description limits. */
 static int description_crosses(wire_writer *writer, const weivel_standard_description *description,
                                const weivel_standard_field_path *path) {
     size_t nodes;
-    if (weivel_standard_description_check(description, NULL) != WEIVEL_STATUS_OK) {
-        return weivel_standard_wire_fail(&writer->failure, path, "a description crossing fails its check");
+    if (!passes_its_check(writer, description, path)) {
+        return 0;
     }
     nodes = weivel_standard_wire_canonical_nodes(description);
     if (nodes > WEIVEL_STANDARD_WIRE_DESCRIPTION_NODE_LIMIT ||
@@ -376,10 +386,8 @@ static int write_described_definition(wire_writer *writer, const wire_type *type
     if (description == NULL) {
         return weivel_standard_wire_fail(&writer->failure, path, "a described definition has no description beside it");
     }
-    if (weivel_standard_description_check(description, NULL) != WEIVEL_STATUS_OK) {
-        return weivel_standard_wire_fail(&writer->failure, path, "a description crossing fails its check");
-    }
-    return write_definition(writer, description, definition, path);
+    return passes_its_check(writer, description, path) &&
+           write_definition(writer, description, definition, path);
 }
 
 static int write_scalar(wire_writer *writer, uint32_t kind, const void *slot, const weivel_standard_field_path *path) {

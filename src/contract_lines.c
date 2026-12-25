@@ -2,6 +2,7 @@
 
 #include "allocation.h"
 #include "report.h"
+#include "same_text.h"
 #include "utf8.h"
 
 #include <string.h>
@@ -88,6 +89,29 @@ int contract_number(const char *written, uint32_t *number) {
     return 1;
 }
 
+#define EACH_BYTE(value) (UINT64_C(0x0101010101010101) * (value))
+
+/** How many bytes from the start are plain, neither a control character nor beyond ASCII, eight looked at in one go. */
+static size_t plain_bytes(const char *line, size_t length) {
+    size_t at = 0;
+    while (at + sizeof(uint64_t) <= length) {
+        uint64_t word;
+        uint64_t is_space_or_more;
+        uint64_t is_delete;
+        memcpy(&word, line + at, sizeof word);
+        is_space_or_more = (word | EACH_BYTE(0x80)) - EACH_BYTE(0x20);
+        is_delete = word + EACH_BYTE(0x01);
+        if (((word | ~is_space_or_more | is_delete) & EACH_BYTE(0x80)) != 0) {
+            break;
+        }
+        at += sizeof word;
+    }
+    while (at < length && (unsigned char)line[at] >= 0x20 && (unsigned char)line[at] < 0x7f) {
+        at++;
+    }
+    return at;
+}
+
 static int holds_a_control_character(const char *line, size_t length) {
     size_t at;
     for (at = 0; at < length; at++) {
@@ -100,6 +124,9 @@ static int holds_a_control_character(const char *line, size_t length) {
 }
 
 static int check_characters(const splitting *state, const char *line, size_t length) {
+    if (plain_bytes(line, length) == length) {
+        return 1;
+    }
     if (holds_a_control_character(line, length)) {
         return refuse_line(state, "holds a control character", NULL,
                            "separate columns by one space and end a line with LF or CRLF");
@@ -112,14 +139,17 @@ static int check_characters(const splitting *state, const char *line, size_t len
 static size_t cut_columns(char *line, const char **columns, size_t room) {
     size_t count = 0;
     char *at = line;
-    while (at != NULL && count < room) {
+    while (count < room) {
         columns[count++] = at;
-        at = strchr(at, ' ');
-        if (at != NULL) {
-            *at++ = '\0';
+        while (*at != ' ' && *at != '\0') {
+            at++;
         }
+        if (*at == '\0') {
+            return count;
+        }
+        *at++ = '\0';
     }
-    return at == NULL ? count : room + 1;
+    return room + 1;
 }
 
 static int read_format(const splitting *state, char *line) {
@@ -151,7 +181,7 @@ static int read_end(splitting *state, const char *const *columns, size_t count) 
 static int find_word(const char *word, contract_word *found) {
     size_t at;
     for (at = 0; at < COUNT_OF(FORMS); at++) {
-        if (strcmp(FORMS[at].word, word) == 0) {
+        if (same_text(FORMS[at].word, word)) {
             *found = (contract_word)at;
             return 1;
         }
@@ -259,17 +289,18 @@ static int take_line(splitting *state, size_t length, size_t *at) {
 }
 
 static size_t count_line_ends(const char *bytes, size_t length) {
+    const char *end = bytes + length;
     size_t count = 0;
-    size_t at;
-    for (at = 0; at < length; at++) {
-        count += bytes[at] == '\n';
+    while ((bytes = memchr(bytes, '\n', (size_t)(end - bytes))) != NULL) {
+        bytes++;
+        count++;
     }
     return count;
 }
 
 static int take_copy(contract_text *text, const char *given, size_t length) {
     text->bytes = weivel_standard_memory_allocate(length + 1);
-    text->lines = weivel_standard_memory_allocate_zeroed(count_line_ends(given, length) + 1, sizeof *text->lines);
+    text->lines = weivel_standard_memory_allocate((count_line_ends(given, length) + 1) * sizeof *text->lines);
     if (text->bytes == NULL || text->lines == NULL) {
         return contract_text_out_of_memory(text);
     }

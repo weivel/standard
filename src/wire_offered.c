@@ -32,9 +32,9 @@ weivel_status weivel_standard_wire_offered(const weivel_standard_description *de
     const weivel_standard_described_type *type;
     size_t declared;
     size_t at;
-    if (definition == NULL || mask == NULL ||
-        weivel_standard_description_check(description, NULL) != WEIVEL_STATUS_OK) {
-        return WEIVEL_STATUS_MALFORMED;
+    weivel_status status = weivel_standard_description_check(description, NULL);
+    if (definition == NULL || mask == NULL || status != WEIVEL_STATUS_OK) {
+        return status == WEIVEL_STATUS_OUT_OF_MEMORY ? status : WEIVEL_STATUS_MALFORMED;
     }
     weivel_standard_sized_read(&own, sizeof own, description);
     type = type_named(&own, own.definition);

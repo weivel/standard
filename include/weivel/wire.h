@@ -396,7 +396,7 @@ WEIVEL_STANDARD_API const weivel_standard_description *weivel_standard_wire_cont
  * @param definition Required.
  * @param mask exactly `ceil(n / 8)` bytes for the description's `n` operations, `mask_length` saying so.
  * @return OK; MALFORMED for a NULL argument, a description the check refuses, a `mask_length` of another size, or a
- * definition whose `size` is below its first shape.
+ * definition whose `size` is below its first shape; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_status weivel_standard_wire_offered(const weivel_standard_description *description,
                                                                const void *definition, uint8_t *mask,

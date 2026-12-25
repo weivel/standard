@@ -20,6 +20,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [contract_words.c](../../../src/contract_words.c) - the words the kinds, roles and returns are written with
 - [contract_words.h](../../../src/contract_words.h) - those words by number, and the numbers by word
 - [contracts_read.c](../../../src/contracts_read.c) - the reader of a contract text: each contract laid out and checked, and the counted set
+- [definition_reach.c](../../../src/definition_reach.c) - which structs reach a definition, found for all of them by one walk from the holders of one
+- [definition_reach.h](../../../src/definition_reach.h) - the walk's answer, and room for it on the stack
 - [described_paths.c](../../../src/described_paths.c) - the paths a cancel's copies name, resolved against a description and followed through a call's inputs
 - [described_paths.h](../../../src/described_paths.h) - resolving a path and finding what it names in a call's arguments
 - [description.c](../../../src/description.c) - the description check: every rule a binding relies on, applied in order, stopping at the first fault
@@ -40,12 +42,15 @@ The implementation of the library, one file per part and a few helpers they shar
 - [lock_windows.c](../../../src/lock_windows.c) - the lock on Windows
 - [manifest.c](../../../src/manifest.c) - converting a JSON manifest into the core's manifest structure
 - [mirrors.c](../../../src/mirrors.c) - reading and loading a mirror list, and expanding a template
+- [named_index.c](../../../src/named_index.c) - a list of named items sorted by name, to find one or a name listed twice
+- [named_index.h](../../../src/named_index.h) - the index, allocated or in a place given
 - [natural_layout.c](../../../src/natural_layout.c) - the offsets and sizes of a description's structs by this platform's C rules
 - [natural_layout.h](../../../src/natural_layout.h) - laying one struct out, a held one first
 - [patterns.c](../../../src/patterns.c) - the hand-written matchers for the schema's `pattern` strings, the capability id's shared with the library declaration, whose service ids use the same grammar
 - [patterns.h](../../../src/patterns.h) - the matchers' declarations and what each decides
 - [report.c](../../../src/report.c) - building refusals: field paths, formatted texts and the filled refusal
 - [report.h](../../../src/report.h) - the refusal builders and the field path they write from
+- [same_text.h](../../../src/same_text.h) - whether two texts are the same, most that differ told apart by one byte
 - [services.c](../../../src/services.c) - the service ids as functions
 - [sha256.c](../../../src/sha256.c) - SHA-256 and the download check
 - [sized.c](../../../src/sized.c) - copying a caller's sized struct into the library's full copy and back
