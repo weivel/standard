@@ -114,6 +114,7 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library, descriptions);
     FIELD(weivel_standard_library, contracts);
     FIELD(weivel_standard_library, contract_count);
+    FIELD(weivel_standard_library, described_by);
     SIZE(weivel_standard_library);
     FIELD(weivel_standard_contract, id);
     FIELD(weivel_standard_contract, revision);

@@ -12,9 +12,11 @@
 typedef weivel_standard_field_path field_path;
 typedef weivel_standard_refusal_texts refusal_texts;
 
+/** `is_described` is whether the declaration names, in `describedBy`, the text its tables are described in. */
 typedef struct checking {
     weivel_standard_refusal *refusal;
     weivel_status status;
+    int is_described;
 } checking;
 
 typedef int (*text_rule)(const char *text, size_t length);
@@ -77,19 +79,6 @@ static int matches_function_name(const char *text, size_t length) {
     return 1;
 }
 
-static int matches_c_identifier(const char *text, size_t length) {
-    size_t at;
-    if (length == 0 || (text[0] >= '0' && text[0] <= '9')) {
-        return 0;
-    }
-    for (at = 0; at < length; at++) {
-        if (!is_letter_or_digit(text[at]) && text[at] != '_') {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 static int is_not_empty(const char *text, size_t length) {
     (void)text;
     return length > 0;
@@ -102,7 +91,7 @@ static const text_field IMPORT_NAME = {"importName", weivel_standard_matches_imp
                                        "Windows device name such as \"con\" or \"com1\", for example \"echo\""};
 static const text_field VERSION = {"version", is_not_empty, "is empty",
                                    "set \"version\" to the library's version, for example \"0.1.0\""};
-static const text_field RELEASE = {"release", matches_c_identifier, "is not a C identifier",
+static const text_field RELEASE = {"release", weivel_standard_matches_identifier, "is not a C identifier",
                                    "name the exported release function as a C identifier, for example "
                                    "\"echo_release\""};
 static const text_field SERVICE_ID = {"id", weivel_standard_matches_service_id, "is not lowercase words joined by single hyphens or dots",
@@ -112,11 +101,15 @@ static const text_field FUNCTION_NAME = {"name", matches_function_name,
                                          "does not start with a lowercase letter and hold letters and digits only",
                                          "start \"name\" with a lowercase letter and use letters and digits only, for "
                                          "example \"repeat\""};
-static const text_field FUNCTION_SYMBOL = {"symbol", matches_c_identifier, "is not a C identifier",
+static const text_field FUNCTION_SYMBOL = {"symbol", weivel_standard_matches_identifier, "is not a C identifier",
                                            "use a C identifier for the exported symbol, for example \"echo_repeat\""};
-static const text_field DESCRIPTION = {"description", matches_c_identifier, "is not a C identifier",
+static const text_field DESCRIPTION = {"description", weivel_standard_matches_identifier, "is not a C identifier",
                                        "use a C identifier for the exported symbol answering the description, for "
                                        "example \"echo_description\""};
+
+static const text_field DESCRIBED_BY = {"describedBy", weivel_standard_matches_identifier, "is not a C identifier",
+                                        "use a C identifier for the exported function answering the text of the "
+                                        "library's contracts, for example \"echo_contracts\""};
 
 static const text_field CAPABILITY = {"capability", weivel_standard_matches_capability_id,
                                       "is not lowercase words joined by single hyphens or dots",
@@ -238,9 +231,14 @@ static uint32_t kind_named(const char *name) {
     return 0;
 }
 
-/** The kind of a function whose `kind` has passed check_kind. */
+/** The kind of a function, or of a service, whose `kind` has passed its check. */
 static uint32_t kind_of(const weivel_json_value *function) {
     return kind_named(weivel_json_as_string(weivel_json_object_get(function, "kind")));
+}
+
+/** A service that states its own `kind` serves a table, whose function stands in the text `describedBy` answers. */
+static int serves_a_table(const weivel_json_value *service) {
+    return weivel_json_object_get(service, "kind") != NULL;
 }
 
 static int check_kind(checking *state, const weivel_json_value *function, const field_path *parent) {
@@ -345,6 +343,14 @@ static int check_definition_alone(checking *state, const weivel_json_value *serv
     return 1;
 }
 
+/** What the text `describedBy` answers says stands in the declaration no second time. */
+static int check_said_once(checking *state, const weivel_json_value *object, const char *key, const field_path *parent) {
+    field_path path = {parent, key, 0};
+    return !state->is_described || weivel_json_object_get(object, key) == NULL ||
+           refuse(state, WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, &path,
+                  "sits beside \"describedBy\", whose text says what it says", "remove %s");
+}
+
 /** A description describes a definition, so only a service whose one function is a definition declares one. */
 static int check_description(checking *state, const weivel_json_value *service, const field_path *parent) {
     const weivel_json_value *functions = weivel_json_object_get(service, "functions");
@@ -394,11 +400,56 @@ static int check_host_only(checking *state, const weivel_json_value *service, co
            refuse_wrong_type(state, value, &path, "true or false");
 }
 
+static int check_table_kind(checking *state, const weivel_json_value *service, const field_path *parent) {
+    const weivel_json_value *kind = weivel_json_object_get(service, "kind");
+    field_path path = {parent, "kind", 0};
+    if (!check_string(state, kind, &path)) {
+        return 0;
+    }
+    return kind_of(service) == WEIVEL_STANDARD_FUNCTION_DEFINITION ||
+           refuse(state, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, &path, "is not \"definition\"",
+                  "set %s to \"definition\", or remove it from a service that lists its functions");
+}
+
+/** A service of one table names nothing more, since its function and its shape stand in the library's text. */
+static int check_table_service(checking *state, const weivel_json_value *service, const field_path *parent) {
+    field_path functions = {parent, "functions", 0};
+    field_path described_by = {NULL, DESCRIBED_BY.key, 0};
+    if (!check_table_kind(state, service, parent)) {
+        return 0;
+    }
+    if (weivel_json_object_get(service, "functions") != NULL) {
+        return refuse(state, WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, &functions,
+                      "sits beside the kind \"definition\", whose one function the library's text names", "remove %s");
+    }
+    if (!state->is_described) {
+        return refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, &described_by,
+                      "is missing, and a declaration of a service of the kind \"definition\" requires it",
+                      "name in %s the exported function answering the text of the library's contracts");
+    }
+    return check_said_once(state, service, DESCRIPTION.key, parent);
+}
+
+/** Beside a text the declaration lists bytes functions alone, since a table's function stands in the text. */
+static int check_lists_no_table(checking *state, const weivel_json_value *service, const field_path *parent) {
+    field_path functions = {parent, "functions", 0};
+    const weivel_json_value *listed = weivel_json_object_get(service, "functions");
+    return !state->is_described || !is_definition(weivel_json_array_at(listed, 0)) ||
+           refuse(state, WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, &functions,
+                  "lists the function of a definition beside \"describedBy\", whose text names it",
+                  "state \"kind\": \"definition\" in the service and remove %s");
+}
+
+static int check_listed_service(checking *state, const weivel_json_value *service, const field_path *path) {
+    return check_list(state, service, path, "functions", check_function) &&
+           check_definition_alone(state, service, path) && check_lists_no_table(state, service, path) &&
+           check_said_once(state, service, DESCRIPTION.key, path) && check_description(state, service, path);
+}
+
 static int check_service(checking *state, const weivel_json_value *service, const field_path *path) {
-    return check_object(state, service, path) &&
-           check_text_field(state, service, path, &SERVICE_ID) &&
-           check_list(state, service, path, "functions", check_function) &&
-           check_definition_alone(state, service, path) && check_description(state, service, path) &&
+    return check_object(state, service, path) && check_text_field(state, service, path, &SERVICE_ID) &&
+           (serves_a_table(service) ? check_table_service(state, service, path)
+                                    : check_listed_service(state, service, path)) &&
            check_revision(state, service, path) && check_host_only(state, service, path);
 }
 
@@ -406,8 +457,9 @@ static int declares_only_definitions(const weivel_json_value *root) {
     const weivel_json_value *services = weivel_json_object_get(root, "services");
     size_t at;
     for (at = 0; at < weivel_json_array_length(services); at++) {
-        const weivel_json_value *functions = weivel_json_object_get(weivel_json_array_at(services, at), "functions");
-        if (!is_definition(weivel_json_array_at(functions, 0))) {
+        const weivel_json_value *service = weivel_json_array_at(services, at);
+        const weivel_json_value *functions = weivel_json_object_get(service, "functions");
+        if (!serves_a_table(service) && !is_definition(weivel_json_array_at(functions, 0))) {
             return 0;
         }
     }
@@ -427,7 +479,9 @@ static int check_release_needed(checking *state, const weivel_json_value *root) 
 
 static int check_contract(checking *state, const weivel_json_value *contract, const field_path *path) {
     return check_object(state, contract, path) && check_text_field(state, contract, path, &CAPABILITY) &&
-           check_text_field(state, contract, path, &DESCRIPTION) && check_revision(state, contract, path);
+           (state->is_described ? check_said_once(state, contract, DESCRIPTION.key, path)
+                                : check_text_field(state, contract, path, &DESCRIPTION)) &&
+           check_revision(state, contract, path);
 }
 
 static const char *capability_at(const weivel_json_value *contracts, size_t at) {
@@ -500,11 +554,36 @@ static int check_services(checking *state, const weivel_json_value *root) {
                   "list at least one service in %s, or publish a capability in \"contracts\"");
 }
 
+static int serves_any_table(const weivel_json_value *root) {
+    const weivel_json_value *services = weivel_json_object_get(root, "services");
+    size_t at;
+    for (at = 0; at < weivel_json_array_length(services); at++) {
+        if (serves_a_table(weivel_json_array_at(services, at))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int check_described_by_if_present(checking *state, const weivel_json_value *root) {
+    return !state->is_described || check_text_field(state, root, NULL, &DESCRIBED_BY);
+}
+
+/** A text describes tables and published contracts, so a library of bytes functions alone carries none. */
+static int check_text_needed(checking *state, const weivel_json_value *root) {
+    field_path path = {NULL, DESCRIBED_BY.key, 0};
+    return !state->is_described || serves_any_table(root) || lists_a_contract(root) ||
+           refuse(state, WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, &path,
+                  "sits in a declaration with neither a service of the kind \"definition\" nor a contract to describe",
+                  "remove %s");
+}
+
 static int check_library(checking *state, const weivel_json_value *root) {
     return check_object(state, root, NULL) &&
            check_text_field(state, root, NULL, &IMPORT_NAME) && check_text_field(state, root, NULL, &VERSION) &&
-           check_release_if_present(state, root) && check_services(state, root) &&
-           check_release_needed(state, root) && check_contracts(state, root);
+           check_release_if_present(state, root) && check_described_by_if_present(state, root) &&
+           check_services(state, root) && check_release_needed(state, root) && check_contracts(state, root) &&
+           check_text_needed(state, root);
 }
 
 static uint32_t context_of(const weivel_json_value *function) {
@@ -548,8 +627,8 @@ static void fill_services(library_storage *storage, const weivel_json_value *ser
         storage->descriptions[at] = text_of(service, DESCRIPTION.key);
         storage->services[at].revision = revision_of(service);
         storage->services[at].host_only = (uint32_t)is_host_only(service);
-        storage->services[at].functions = next;
         storage->services[at].function_count = weivel_json_array_length(functions);
+        storage->services[at].functions = storage->services[at].function_count == 0 ? NULL : next;
         for (index = 0; index < weivel_json_array_length(functions); index++) {
             fill_function(next++, weivel_json_array_at(functions, index));
         }
@@ -621,6 +700,7 @@ static weivel_status build_library(weivel_json_value *document, weivel_standard_
     built.descriptions = storage->descriptions;
     built.contracts = storage->contracts;
     built.contract_count = contract_count;
+    built.described_by = text_of(document, DESCRIBED_BY.key);
     weivel_standard_sized_write(library, &built, sizeof built);
     return WEIVEL_STATUS_OK;
 }
@@ -665,6 +745,7 @@ weivel_status weivel_standard_read_library(const char *json, size_t length, weiv
     }
     state.refusal = refusal;
     state.status = WEIVEL_STATUS_OK;
+    state.is_described = weivel_json_object_get(document, DESCRIBED_BY.key) != NULL;
     if (!check_library(&state, document)) {
         weivel_json_free(document);
         return state.status;

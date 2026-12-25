@@ -50,6 +50,7 @@ typedef struct weivel_standard_library_function {
 typedef struct weivel_standard_library_service {
     /** The service id plugins request. */
     const char *id;
+    /** NULL and 0 for a service that states `"kind": "definition"`, whose one function the library's text names. */
     const weivel_standard_library_function *functions;
     size_t function_count;
     /**
@@ -73,7 +74,10 @@ typedef struct weivel_standard_library_service {
 typedef struct weivel_standard_library_contract {
     /** The capability id a plugin implementing the contract provides, unique within the declaration. */
     const char *capability;
-    /** The exported symbol answering the description, as a service's `description` does. */
+    /**
+     * The exported symbol answering the description, as a service's `description` does; NULL in a declaration with a
+     * `describedBy`, whose text describes the contract.
+     */
     const char *description;
     /** Which revision of the contract the library publishes, from 1, held to the description's as a service's is. */
     uint32_t revision;
@@ -105,6 +109,12 @@ typedef struct weivel_standard_library {
     /** The contracts the declaration's optional `contracts` lists, in its order; NULL and 0 when it lists none. */
     const weivel_standard_library_contract *contracts;
     size_t contract_count;
+    /**
+     * The exported function answering the text the library's contracts are described in, as `const char *f(void)`
+     * (`weivel/contracts.h`), or NULL for a declaration without a `describedBy`. Every service of the kind
+     * "definition" is described there, and every contract, so neither names a function here.
+     */
+    const char *described_by;
 } weivel_standard_library;
 
 /**

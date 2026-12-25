@@ -53,6 +53,11 @@ static const char *const SAMPLES[] = {
     ("{\"importName\": \"echo\", \"version\": \"1\", \"contracts\": ["
     "{\"capability\": \"echo.provider\", \"revision\": 1, \"description\": \"echo_provider_description\"}]}"),
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": []}",
+    "{\"importName\": \"echo\", \"version\": \"1\", \"describedBy\": \"echo_contracts\", \"services\": ["
+    "{\"id\": \"echo\", \"revision\": 1, \"kind\": \"definition\"}], \"contracts\": ["
+    "{\"capability\": \"echo.provider\", \"revision\": 1}]}",
+    "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
+    "{\"id\": \"echo\", \"revision\": 1, \"kind\": \"definition\"}]}",
     "{\"importName\": "};
 
 /** Fails each allocation in turn until a read needs no more, and checks every failure leaves nothing behind. */
