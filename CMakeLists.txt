@@ -57,6 +57,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/library.c
     src/manifest.c
     src/mirrors.c
+    src/natural_layout.c
     src/patterns.c
     src/report.c
     src/services.c

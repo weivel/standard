@@ -28,6 +28,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [lock_windows.c](../../../src/lock_windows.c) - the lock on Windows
 - [manifest.c](../../../src/manifest.c) - converting a JSON manifest into the core's manifest structure
 - [mirrors.c](../../../src/mirrors.c) - reading and loading a mirror list, and expanding a template
+- [natural_layout.c](../../../src/natural_layout.c) - the offsets and sizes of a description's structs by this platform's C rules
+- [natural_layout.h](../../../src/natural_layout.h) - laying one struct out, a held one first
 - [patterns.c](../../../src/patterns.c) - the hand-written matchers for the schema's `pattern` strings, the capability id's shared with the library declaration, whose service ids use the same grammar
 - [patterns.h](../../../src/patterns.h) - the matchers' declarations and what each decides
 - [report.c](../../../src/report.c) - building refusals: field paths, formatted texts and the filled refusal
