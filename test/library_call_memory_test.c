@@ -18,6 +18,7 @@
 #endif
 
 static void says_when_memory_runs_out(const carried_library *carried, FILE *nowhere) {
+    const apart_streams streams = {nowhere, nowhere};
     int64_t before = weivel_standard_memory_live_blocks();
     uint64_t nth;
     int failed = 1;
@@ -25,7 +26,7 @@ static void says_when_memory_runs_out(const carried_library *carried, FILE *nowh
         written_text why = {NULL, 0, 0, 0};
         calls_outcome outcome;
         weivel_standard_memory_fail_at(nth);
-        outcome = library_call(carried, CALLED_FILE, CALLER_TODAY, nowhere, &why);
+        outcome = library_call(carried, CALLED_FILE, CALLER_TODAY, &streams, &why);
         failed = weivel_standard_memory_failed();
         weivel_standard_memory_fail_at(0);
         CHECK(!failed || (outcome == CALLS_UNREADABLE && why.failed));

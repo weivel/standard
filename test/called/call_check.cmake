@@ -44,6 +44,17 @@ run_calls("an end of the program" ends-the-program ${CALLED}/called.calls 1
     "line 25: called.shelves later: the library ended the program, with the code 9")
 run_calls("a call that never comes back" never-comes-back ${CALLED}/called.calls 1
     "line 25: called.shelves later: nothing came back for 1 seconds" --wait 1)
+run_calls("an end that says all is well" exits-well ${CALLED}/called.calls 1
+    "line 25: called.shelves later: the library ended the program, with the code 0")
+run_calls("an end with a number of the tool" exits-as-the-tool-did ${CALLED}/called.calls 1
+    "line 25: called.shelves later: the library ended the program, with the code 100")
+run_calls("a library that names a line" prints-a-line ${CALLED}/called.calls 1
+    "line 25: called.shelves later: the library ended the program")
+run_calls("what the library printed" prints-a-line ${CALLED}/called.calls 1
+    "The library printed:\nline 9: called.shelves shelve: printed by the library")
+run_calls("output without end" prints-without-end ${CALLED}/called.calls 1
+    "line 25: called.shelves later: nothing came back for 1 seconds" --wait 1)
+run_calls("much output" prints-without-end ${CALLED}/called.calls 1 "bytes, which end with:" --wait 1)
 run_calls("no such wait" "" ${CALLED}/called.calls 2 "usage" --wait never)
 
 # The file with one line more at its end, which is wrong. Codes: 1 the library answers otherwise, 2 the file is refused.

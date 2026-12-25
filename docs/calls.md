@@ -69,9 +69,11 @@ shape, and a line is skipped that gives or calls what such a program does not kn
 after them needs what they do. `--caller newer` runs it as a program whose structs are 16 bytes longer.
 
 The program leaves with 0 when all agrees, 1 when the library answers otherwise, and 2 when the file is wrong. The
-library runs in a process of its own, in the folder the program was started in. When it ends that process, or prints and
-answers nothing for ten seconds (`--wait <seconds>` says another time), the call it happened in is named. Most often a
-struct is then laid out otherwise than its text says.
+library runs in a process of its own, in the folder the program was started in. When it ends that process, with whatever
+number, or a call has not come back after ten seconds (`--wait <seconds>` says another time), however much it prints
+meanwhile, the call it happened in is named. Most often a struct is then laid out otherwise than its text says. The
+process ends with everything the library started. What the library prints is kept apart and shown only when something is
+wrong, its last 4096 bytes when it was more.
 
 ## What it does not reach
 

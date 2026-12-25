@@ -11,21 +11,20 @@
  * `size`, and does nothing for an empty one and for NULL.
  */
 
-#include <stdio.h>
-
+#include "apart.h"
 #include "carried.h"
 #include "field.h"
 
 typedef enum calls_outcome {
     CALLS_AGREE = 0,
-    /** The library answered otherwise, or the file leaves an operation out; told on the error stream. */
+    /** The library answered otherwise, or the file leaves an operation out; told in the faults. */
     CALLS_DIFFER = 1,
     /** The file is wrong, `why` saying where, and nothing was called; or memory ran out. */
     CALLS_UNREADABLE = 2
 } calls_outcome;
 
-/** Runs the calls file at `path` against an opened library, as a caller of the age. What it does goes to `out`. */
-calls_outcome library_call(const carried_library *carried, const char *path, caller_age age, FILE *out,
-                           written_text *why);
+/** Runs the calls file at `path` against an opened library, as a caller of the age, telling what it does and finds wrong. */
+calls_outcome library_call(const carried_library *carried, const char *path, caller_age age,
+                           const apart_streams *streams, written_text *why);
 
 #endif

@@ -23,6 +23,7 @@ typedef struct running {
     prepared_file *file;
     arena *from;
     FILE *out;
+    FILE *errors;
     held_answer *held;
     /** What is wrong with the call being run. */
     written_text told;
@@ -39,7 +40,7 @@ static void add_fault(running *state, const char *subject, const char *what) {
 static void tell_faults(running *state, const call_line *line) {
     state->from->failed |= state->told.failed;
     if (state->told.length > 0 && !state->from->failed) {
-        fprintf(stderr, "line %lu: %s %s: %s\n", (unsigned long)line->number, line->target, line->operation,
+        fprintf(state->errors, "line %lu: %s %s: %s\n", (unsigned long)line->number, line->target, line->operation,
                 state->told.bytes);
         state->faults++;
     }
@@ -375,7 +376,7 @@ static void tell_left_out(running *state, caller_age age) {
     covered_finish(state->file->tables, age, &left_out, state->out);
     state->from->failed |= left_out.failed;
     if (left_out.length > 0 && !state->from->failed) {
-        fputs(left_out.bytes, stderr);
+        fputs(left_out.bytes, state->errors);
         state->faults++;
     }
     written_release(&left_out);
@@ -395,8 +396,8 @@ static void print_end(const running *state, caller_age age, size_t called, size_
     }
 }
 
-static calls_outcome run_file(prepared_file *file, caller_age age, arena *from, FILE *out) {
-    running state = {file, from, out, NULL, {NULL, 0, 0, 0}, 0};
+static calls_outcome run_file(prepared_file *file, caller_age age, arena *from, const apart_streams *streams) {
+    running state = {file, from, streams->told, streams->faults, NULL, {NULL, 0, 0, 0}, 0};
     const prepared_call *call;
     size_t called = 0;
     size_t skipped = 0;
@@ -447,15 +448,15 @@ static void free_unused_tables(const prepared_file *file) {
     written_release(&told);
 }
 
-calls_outcome library_call(const carried_library *carried, const char *path, caller_age age, FILE *out,
-                           written_text *why) {
+calls_outcome library_call(const carried_library *carried, const char *path, caller_age age,
+                           const apart_streams *streams, written_text *why) {
     prepared_source source = {carried->contracts, carried_table, (void *)carried};
     prepared_file file = {NULL, NULL, NULL};
     call_lines lines = {NULL, NULL};
     arena from = {NULL, 0};
     calls_outcome outcome = CALLS_UNREADABLE;
     if (read_file(path, &from, &lines, why) && prepare_calls(&source, &lines, age, &from, &file, why)) {
-        outcome = run_file(&file, age, &from, out);
+        outcome = run_file(&file, age, &from, streams);
     } else {
         free_unused_tables(&file);
     }

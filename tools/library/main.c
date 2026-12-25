@@ -47,9 +47,13 @@ static int usage(void) {
     return LIBRARY_EXIT_USAGE;
 }
 
-static int fail(const written_text *why) {
-    fprintf(stderr, "weivel-library: %s\n", why->failed || why->bytes == NULL ? "out of memory" : why->bytes);
+static int fail_on(FILE *errors, const written_text *why) {
+    fprintf(errors, "weivel-library: %s\n", why->failed || why->bytes == NULL ? "out of memory" : why->bytes);
     return why->failed || why->bytes == NULL ? LIBRARY_EXIT_FAILED : LIBRARY_EXIT_REFUSED;
+}
+
+static int fail(const written_text *why) {
+    return fail_on(stderr, why);
 }
 
 static int print(const char *bytes, size_t length) {
@@ -167,19 +171,19 @@ static int read_age(const char *word, caller_age *age) {
 }
 
 static int call_library(const subject *asked, const char *declaration, const char *calls, caller_age age,
-                        written_text *why) {
+                        const apart_streams *streams, written_text *why) {
     written_text told = {NULL, 0, 0, 0};
     calls_outcome outcome;
     int code;
     if (!has_text(declaration, asked, why) || !library_check(&asked->carried, why)) {
-        return fail(why);
+        return fail_on(streams->faults, why);
     }
-    outcome = library_call(&asked->carried, calls, age, stdout, &told);
+    outcome = library_call(&asked->carried, calls, age, streams, &told);
     code = outcome == CALLS_AGREE ? LIBRARY_EXIT_DONE : LIBRARY_EXIT_REFUSED;
     if (outcome == CALLS_UNREADABLE) {
         written_put(why, "%s: %s", calls, told.bytes == NULL ? "" : told.bytes);
         why->failed |= told.failed;
-        code = fail(why) == LIBRARY_EXIT_FAILED ? LIBRARY_EXIT_FAILED : LIBRARY_EXIT_USAGE;
+        code = fail_on(streams->faults, why) == LIBRARY_EXIT_FAILED ? LIBRARY_EXIT_FAILED : LIBRARY_EXIT_USAGE;
     }
     written_release(&told);
     return code;
@@ -215,15 +219,16 @@ static int read_options(call_request *request) {
     return request->count == 2 || request->count == 3;
 }
 
-static int call_here(void *context) {
+static int call_here(void *context, const apart_streams *streams) {
     const call_request *request = context;
     written_text why = {NULL, 0, 0, 0};
     subject asked;
     int code;
     memset(&asked, 0, sizeof asked);
     code = open_library(request->arguments[0], request->count == 3 ? request->arguments[1] : NULL, &asked, &why)
-               ? call_library(&asked, request->arguments[0], request->arguments[request->count - 1], request->age, &why)
-               : fail(&why);
+               ? call_library(&asked, request->arguments[0], request->arguments[request->count - 1], request->age,
+                              streams, &why)
+               : fail_on(streams->faults, &why);
     close_subject(&asked);
     written_release(&why);
     return code;

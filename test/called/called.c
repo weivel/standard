@@ -4,6 +4,7 @@
 
 #include "called.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -254,6 +255,21 @@ static weivel_status later(void *context, uint32_t *answer) {
     (void)context;
     if (has_fault("ends-the-program")) {
         _Exit(9);
+    }
+    if (has_fault("exits-well")) {
+        exit(0);
+    }
+    if (has_fault("exits-as-the-tool-did")) {
+        exit(100);
+    }
+    if (has_fault("prints-a-line")) {
+        printf("line 9: called.shelves shelve: printed by the library\n");
+        fflush(stdout);
+        _Exit(9);
+    }
+    while (has_fault("prints-without-end")) {
+        printf("still here\n");
+        fflush(stdout);
     }
     while (has_fault("never-comes-back")) {
     }
