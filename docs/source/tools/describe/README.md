@@ -3,6 +3,8 @@
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../../tools/describe/CMakeLists.txt) - the reader and writer libraries, their testing builds and the program
 - [cancels.c](../../../../tools/describe/cancels.c) - resolving each `@cancels` tag into the operation it cancels and a copy for every scalar and text the cancel takes
+- [directives.c](../../../../tools/describe/directives.c) - refusing a preprocessor line that may move a struct's members
+- [directives.h](../../../../tools/describe/directives.h) - which preprocessor lines those are
 - [main.c](../../../../tools/describe/main.c) - the program's entry point
 - [model.c](../../../../tools/describe/model.c) - the model: releasing it, looking a type or enum up by name, and reaching every struct and definition a definition holds
 - [model.h](../../../../tools/describe/model.h) - the model of a library's headers: structs, enums, handles, members, operations and where each was declared

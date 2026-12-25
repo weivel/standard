@@ -11,6 +11,8 @@
 #define MEMBER K(NO_ROLE)
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
 #define FIXTURE(name) WEIVEL_DESCRIBE_FIXTURES "/" name
+#define MOVES_MEMBERS \
+    " may move a struct's members, and a description lays every struct out by the plain rules of C; take it out"
 #define REFUSED(name) WEIVEL_DESCRIBE_FIXTURES "/refused/" name
 
 typedef struct expected_item {
@@ -781,6 +783,13 @@ typedef struct refused_case {
 
 static const refused_case REFUSED_CASES[] = {
     {REFUSED("union.h"), 3, "a union " GRAMMAR},
+    {REFUSED("pragma_pack.h"), 2, "`#pragma pack`" MOVES_MEMBERS},
+    {REFUSED("pragma_pack_spelled_apart.h"), 2, "`#pragma pack`" MOVES_MEMBERS},
+    {REFUSED("pragma_unknown.h"), 2, "`#pragma scalar_storage_order`" MOVES_MEMBERS},
+    {REFUSED("pragma_operator.h"), 2, "`_Pragma`" MOVES_MEMBERS},
+    {REFUSED("pragma_operator_in_macro.h"), 3, "`_Pragma`" MOVES_MEMBERS},
+    {REFUSED("pragma_keyword_in_macro.h"), 2, "`__pragma`" MOVES_MEMBERS},
+    {REFUSED("pragma_include.h"), 2, "`pshpack1.h`" MOVES_MEMBERS},
     {REFUSED("bit_field.h"), 2, "the bit field `low` " GRAMMAR},
     {REFUSED("fixed_array.h"), 2, "the fixed array `values` " GRAMMAR},
     {REFUSED("function_shape.h"), 5, "a function pointer of another shape " GRAMMAR},

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "directives.h"
 
 typedef struct scanner {
     const char *file;
@@ -166,6 +167,13 @@ static int is_doc_opening(const scanner *state) {
     return peek(state, 2) == '*' && peek(state, 3) != '/';
 }
 
+static describe_outcome push_directive(scanner *state, size_t start, uint32_t line) {
+    if (!push(state, DESCRIBE_TOKEN_DIRECTIVE, start, line)) {
+        return DESCRIBE_OUT_OF_MEMORY;
+    }
+    return describe_check_directive(state->file, &state->tokens->items[state->tokens->count - 1], state->refusal);
+}
+
 static describe_outcome scan_one(scanner *state) {
     size_t start = state->at;
     uint32_t line = state->line;
@@ -185,7 +193,7 @@ static describe_outcome scan_one(scanner *state) {
         if (!skip_directive(state)) {
             return describe_refuse(state->refusal, state->file, line, "a comment that never ends");
         }
-        return push(state, DESCRIBE_TOKEN_DIRECTIVE, start, line) ? DESCRIBE_DONE : DESCRIBE_OUT_OF_MEMORY;
+        return push_directive(state, start, line);
     }
     state->line_has_code = 1;
     if (character == '"') {
@@ -198,6 +206,10 @@ static describe_outcome scan_one(scanner *state) {
         describe_token_kind kind = is_identifier_start(character) ? DESCRIBE_TOKEN_IDENTIFIER : DESCRIBE_TOKEN_NUMBER;
         while (state->at < state->length && is_identifier_part(peek(state, 0))) {
             state->at++;
+        }
+        if (describe_is_pragma_operator(state->text + start, state->at - start)) {
+            return describe_refuse_moving(state->file, line, state->text[start + 1] == '_' ? "__pragma" : "_Pragma",
+                                          state->refusal);
         }
         return push(state, kind, start, line) ? DESCRIBE_DONE : DESCRIBE_OUT_OF_MEMORY;
     }
