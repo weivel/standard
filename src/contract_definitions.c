@@ -1,7 +1,9 @@
 #include "contract_reading.h"
 
+#include "allocation.h"
 #include "contract_words.h"
 #include "patterns.h"
+#include "report.h"
 #include "same_text.h"
 
 #include "weivel/contracts.h"
@@ -18,26 +20,25 @@ typedef weivel_standard_described_parameter parameter_t;
 typedef weivel_standard_described_cancel cancel_t;
 typedef weivel_standard_described_copy copy_t;
 
-/** The words one column knows: what reads them, and what to do about a word that is none of them. */
+/** The words one column knows. `none` is one of them only where `with_none` names those that make sense beside it. */
 typedef struct known_words {
     int (*read)(const char *word, uint32_t *number);
-    const char *fix;
+    const char *const *words;
+    size_t count;
+    const char *with_none;
 } known_words;
 
-static const known_words KINDS = {
-    weivel_standard_kind_of_word,
-    "write one of u32, u64, i64, f64, size, text, texts, bytes, struct, pointer, array, value, handle, context, "
-    "storage and definition in place of `%s`, or update the program that reads the text"};
-static const known_words ELEMENTS = {
-    weivel_standard_kind_of_word,
-    "write one of none, struct, value and the kinds of numbers in place of `%s`, or update the program that reads the "
-    "text"};
-static const known_words ROLES = {
-    weivel_standard_role_of_word,
-    "write one of input, answer and refusal in place of `%s`, or update the program that reads the text"};
-static const known_words RETURNS = {
-    weivel_standard_return_of_word,
-    "write one of status and nothing in place of `%s`, or update the program that reads the text"};
+#define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
+
+static const known_words KINDS = {weivel_standard_kind_of_word, weivel_standard_kind_words,
+                                  COUNT_OF(weivel_standard_kind_words), NULL};
+static const known_words ELEMENTS = {weivel_standard_kind_of_word, weivel_standard_kind_words,
+                                     COUNT_OF(weivel_standard_kind_words),
+                                     "none, struct, value, u32, u64, i64, f64, size"};
+static const known_words ROLES = {weivel_standard_role_of_word, weivel_standard_role_words,
+                                  COUNT_OF(weivel_standard_role_words), NULL};
+static const known_words RETURNS = {weivel_standard_return_of_word, weivel_standard_return_words,
+                                    COUNT_OF(weivel_standard_return_words), NULL};
 
 /* The lines, and what their columns hold. */
 
@@ -153,19 +154,24 @@ int contract_read_revision(contract_reading *state, const contract_line *line, u
                                                   "write the revision the contract is at, from 1"));
 }
 
-static int read_word(contract_reading *state, const contract_line *line, size_t column, const known_words *known,
-                     uint32_t *number) {
-    return known->read(line->columns[column], number) ||
-           contract_refuse_line(state, line, "holds `%s`, which form 1 does not know there", line->columns[column],
-                                known->fix);
+static int refuse_word(contract_reading *state, const contract_line *line, size_t column, const known_words *known) {
+    char *words = known->with_none != NULL ? weivel_standard_format_text("%s", known->with_none)
+                                           : weivel_standard_words_but_none(known->words, known->count);
+    char *fix = words == NULL ? NULL
+                              : weivel_standard_format_text("write one of %s in place of `%%s`, or update the program "
+                                                            "that reads the text", words);
+    int refused = fix == NULL ? contract_text_out_of_memory(&state->text)
+                              : contract_refuse_line(state, line, "holds `%s`, which form 1 does not know there",
+                                                     line->columns[column], fix);
+    weivel_standard_memory_release(fix);
+    weivel_standard_memory_release(words);
+    return refused;
 }
 
-/** What a member or a parameter is; `none` is a word only for the element of what reaches none. */
-static int read_kind(contract_reading *state, const contract_line *line, uint32_t *kind) {
-    return read_word(state, line, 2, &KINDS, kind) &&
-           (*kind != WEIVEL_STANDARD_DESCRIBED_NONE ||
-            contract_refuse_line(state, line, "says `%s` for a kind, and everything has one", line->columns[2],
-                                 "write what it holds in place of `%s`"));
+static int read_word(contract_reading *state, const contract_line *line, size_t column, const known_words *known,
+                     uint32_t *number) {
+    int is_known = known->read(line->columns[column], number) && (known->with_none != NULL || *number != 0);
+    return is_known || refuse_word(state, line, column, known);
 }
 
 /** A part names the definition it is of, so one moved below another is found. */
@@ -234,7 +240,7 @@ static int is_seen(const seen_names *seen, const void *items, size_t stride, siz
 /* Operations. */
 
 static int read_parameter(contract_reading *state, const contract_line *line, parameter_t *parameter) {
-    return contract_read_name(state, line, 1, &parameter->name) && read_kind(state, line, &parameter->kind) &&
+    return contract_read_name(state, line, 1, &parameter->name) && read_word(state, line, 2, &KINDS, &parameter->kind) &&
            read_word(state, line, 3, &ROLES, &parameter->role) &&
            read_word(state, line, 4, &ELEMENTS, &parameter->element) &&
            read_optional_name(state, line, 5, &parameter->type) &&
@@ -356,7 +362,7 @@ static int read_operations(contract_reading *state, description_t *description) 
 /* Structs. */
 
 static int read_member(contract_reading *state, const contract_line *line, member_t *member) {
-    return contract_read_name(state, line, 1, &member->name) && read_kind(state, line, &member->kind) &&
+    return contract_read_name(state, line, 1, &member->name) && read_word(state, line, 2, &KINDS, &member->kind) &&
            read_word(state, line, 3, &ELEMENTS, &member->element) &&
            read_optional_name(state, line, 4, &member->type) && read_optional_name(state, line, 5, &member->count) &&
            read_optional_name(state, line, 6, &member->release);
