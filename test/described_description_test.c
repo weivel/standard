@@ -562,6 +562,13 @@ static void publishes_both_for_plugins(described_library library) {
     weivel_standard_contracts_release(contracts);
 }
 
+static void names_a_function_it_does_not_export(described_library library) {
+    weivel_standard_contracts *contracts = read_text(library, "described_misnamed_contracts", WEIVEL_STATUS_OK, NULL);
+    const weivel_standard_contract *walker = weivel_standard_contract_named(contracts, "described-walker");
+    CHECK(walker != NULL && described_library_definition(library, walker->answered_by) == NULL);
+    weivel_standard_contracts_release(contracts);
+}
+
 static void has_one_address_for_two_contracts(described_library library) {
     weivel_standard_contracts *contracts =
         read_text(library, "described_one_address_contracts", WEIVEL_STATUS_OK, NULL);
@@ -599,6 +606,7 @@ int main(int argument_count, char **arguments) {
     answers_each_table_at_its_size(library, "described_contracts", 1);
     answers_each_table_at_its_size(library, "described_without_halve_contracts", 1);
     answers_each_table_at_its_size(library, "described_swapped_contracts", 0);
+    names_a_function_it_does_not_export(library);
     refuses_a_broken_text(library, "described_broken_count_contracts", "count");
     refuses_a_broken_text(library, "described_broken_definition_contracts",
                           "names a definition no description of `definitions` defines");
