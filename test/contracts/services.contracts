@@ -1,0 +1,292 @@
+weivel-contracts 1
+contract weivel.scope 1
+  answered-by services_test_scopes_definition
+definition weivel_standard_scopes 3
+operation weivel_standard_scopes open status
+  parameter context context input none - - -
+  parameter manifest_path text input none - - -
+  parameter scope pointer answer struct weivel_standard_scope - release_scope
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_scopes release_scope nothing
+  parameter context context input none - - -
+  parameter scope pointer answer struct weivel_standard_scope - -
+operation weivel_standard_scopes release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct weivel_standard_scopes weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_scopes weivel_standard_scope_service unsized 0
+  member id text none - - -
+  member definition described-definition none description - -
+  member description description none - - -
+struct weivel_standard_scopes weivel_standard_scope sized 6
+  member size u32 none - - -
+  member config definition none weivel_standard_config - -
+  member secrets definition none weivel_standard_secrets - -
+  member paths definition none weivel_standard_paths - -
+  member log definition none weivel_standard_log - -
+  member storage storage none - - -
+  member services array struct weivel_standard_scope_service service_count -
+  member service_count size none - - -
+struct weivel_standard_scopes weivel_standard_scopes sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition weivel_standard_config 6
+  of weivel.config 1
+operation weivel_standard_config all status
+  parameter context context input none - - -
+  parameter settings pointer answer struct weivel_standard_settings - release_settings
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config get status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter answer pointer answer struct weivel_standard_setting_answer - release_answer
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config set status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter value pointer input struct weivel_standard_setting_value - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config release_settings nothing
+  parameter context context input none - - -
+  parameter settings pointer answer struct weivel_standard_settings - -
+operation weivel_standard_config release_answer nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct weivel_standard_setting_answer - -
+operation weivel_standard_config release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+operation weivel_standard_config get_tree status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter tree value answer none - - release_tree
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config release_tree nothing
+  parameter context context input none - - -
+  parameter tree value answer none - - -
+operation weivel_standard_config settings_file status
+  parameter context context input none - - -
+  parameter file pointer answer struct weivel_standard_settings_file - release_settings_file
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config release_settings_file nothing
+  parameter context context input none - - -
+  parameter file pointer answer struct weivel_standard_settings_file - -
+struct weivel_standard_config weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_setting_value unsized 0
+  member kind u32 none weivel_standard_setting_kind - -
+  member boolean u32 none - - -
+  member number f64 none - - -
+  member text text none - - -
+  member text_length size none - - -
+struct weivel_standard_config weivel_standard_setting unsized 0
+  member key text none - - -
+  member value struct none weivel_standard_setting_value - -
+struct weivel_standard_config weivel_standard_settings sized 4
+  member size u32 none - - -
+  member settings array struct weivel_standard_setting count -
+  member count size none - - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_setting_answer sized 3
+  member size u32 none - - -
+  member value struct none weivel_standard_setting_value - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_settings_file sized 3
+  member size u32 none - - -
+  member path text none - - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_config sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum weivel_standard_config weivel_standard_setting_kind
+  entry WEIVEL_STANDARD_SETTING_NONE 0
+  entry WEIVEL_STANDARD_SETTING_TEXT 1
+  entry WEIVEL_STANDARD_SETTING_NUMBER 2
+  entry WEIVEL_STANDARD_SETTING_BOOLEAN 3
+definition weivel_standard_secrets 5
+  of weivel.secrets 1
+operation weivel_standard_secrets remove status
+  parameter context context input none - - -
+  parameter name text input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_secrets get status
+  parameter context context input none - - -
+  parameter name text input none - - -
+  parameter secret pointer answer struct weivel_standard_secret - release_secret
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_secrets set status
+  parameter context context input none - - -
+  parameter name text input none - - -
+  parameter bytes bytes input none - length -
+  parameter length size input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_secrets release_secret nothing
+  parameter context context input none - - -
+  parameter secret pointer answer struct weivel_standard_secret - -
+operation weivel_standard_secrets release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct weivel_standard_secrets weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_secrets weivel_standard_secret sized 4
+  member size u32 none - - -
+  member bytes bytes none - length -
+  member length size none - - -
+  member storage storage none - - -
+struct weivel_standard_secrets weivel_standard_secrets sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition weivel_standard_paths 3
+  of weivel.paths 1
+operation weivel_standard_paths cache status
+  parameter context context input none - - -
+  parameter directory text answer none - - -
+operation weivel_standard_paths config status
+  parameter context context input none - - -
+  parameter directory text answer none - - -
+operation weivel_standard_paths plugin status
+  parameter context context input none - - -
+  parameter directory text answer none - - -
+struct weivel_standard_paths weivel_standard_paths sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition weivel_standard_log 2
+  of weivel.log 1
+operation weivel_standard_log write status
+  parameter context context input none - - -
+  parameter level u32 input none weivel_standard_log_level - -
+  parameter message text input none - - -
+  parameter fields pointer input value - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_log release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct weivel_standard_log weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_log weivel_standard_log sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum weivel_standard_log weivel_standard_log_level
+  entry WEIVEL_STANDARD_LOG_TRACE 1
+  entry WEIVEL_STANDARD_LOG_DEBUG 2
+  entry WEIVEL_STANDARD_LOG_INFO 3
+  entry WEIVEL_STANDARD_LOG_WARN 4
+  entry WEIVEL_STANDARD_LOG_ERROR 5
+contract weivel.host 1
+  answered-by services_test_host_definition
+definition weivel_standard_host 8
+operation weivel_standard_host start status
+  parameter context context input none - - -
+  parameter arguments texts input none - argument_count -
+  parameter argument_count size input none - - -
+  parameter plan pointer answer struct weivel_standard_host_plan - release_plan
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host started status
+  parameter context context input none - - -
+  parameter outcomes array input struct weivel_standard_host_outcome outcome_count -
+  parameter outcome_count size input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host tick status
+  parameter context context input none - - -
+  parameter now i64 input none - - -
+  parameter next pointer answer struct weivel_standard_host_next - release_next
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_host finished status
+  parameter context context input none - - -
+  parameter result pointer input value - - -
+  parameter failure text input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host stop status
+  parameter context context input none - - -
+  parameter exit_code u32 answer none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host release_plan nothing
+  parameter context context input none - - -
+  parameter plan pointer answer struct weivel_standard_host_plan - -
+operation weivel_standard_host release_next nothing
+  parameter context context input none - - -
+  parameter next pointer answer struct weivel_standard_host_next - -
+operation weivel_standard_host release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct weivel_standard_host weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_host weivel_standard_host_library unsized 0
+  member binary text none - - -
+  member declaration text none - - -
+struct weivel_standard_host weivel_standard_host_plugin unsized 0
+  member directory text none - - -
+  member manifest text none - - -
+  member entry text none - - -
+struct weivel_standard_host weivel_standard_host_export unsized 0
+  member capabilities texts none - capability_count -
+  member capability_count size none - - -
+  member endpoint text none - - -
+  member secret bytes none - secret_length -
+  member secret_length size none - - -
+struct weivel_standard_host weivel_standard_host_import unsized 0
+  member endpoint text none - - -
+  member secret bytes none - secret_length -
+  member secret_length size none - - -
+struct weivel_standard_host weivel_standard_host_plan sized 10
+  member size u32 none - - -
+  member mode u32 none weivel_standard_host_mode - -
+  member libraries array struct weivel_standard_host_library library_count -
+  member library_count size none - - -
+  member plugins array struct weivel_standard_host_plugin plugin_count -
+  member plugin_count size none - - -
+  member action_plugin text none - - -
+  member action_name text none - - -
+  member action_arguments value none - - -
+  member storage storage none - - -
+  member action_service text none - - -
+  member action_method text none - - -
+  member event_queue_capacity u32 none - - -
+  member exports array struct weivel_standard_host_export export_count -
+  member export_count size none - - -
+  member imports array struct weivel_standard_host_import import_count -
+  member import_count size none - - -
+struct weivel_standard_host weivel_standard_host_outcome unsized 0
+  member manifest text none - - -
+  member state u32 none weivel_standard_host_plugin_state - -
+  member detail text none - - -
+struct weivel_standard_host weivel_standard_host_next sized 4
+  member size u32 none - - -
+  member has_next u32 none - - -
+  member next i64 none - - -
+  member storage storage none - - -
+struct weivel_standard_host weivel_standard_host sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum weivel_standard_host weivel_standard_host_mode
+  entry WEIVEL_STANDARD_HOST_SERVE 1
+  entry WEIVEL_STANDARD_HOST_ACTION 2
+enum weivel_standard_host weivel_standard_host_plugin_state
+  entry WEIVEL_STANDARD_HOST_ACTIVATED 1
+  entry WEIVEL_STANDARD_HOST_REFUSED 2
+  entry WEIVEL_STANDARD_HOST_FAILED 3
+end 291

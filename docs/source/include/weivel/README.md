@@ -3,6 +3,7 @@ The public headers, each one a part of the standard: the declarations, and in th
 <!-- generated: source-children -->
 - [calls.h](../../../../include/weivel/calls.h) - calling any operation of a definition laid out by a description, handed the native arguments
 - [closures.h](../../../../include/weivel/closures.h) - a C definition made at run time from its description, every operation a closure calling one callback
+- [contracts.h](../../../../include/weivel/contracts.h) - the text a library carries its contracts in, its form and how it grows, and the counted set read from it
 - [description.h](../../../../include/weivel/description.h) - the description types, their kinds, roles and forms, and the check every binding runs first
 - [descriptions.h](../../../../include/weivel/descriptions.h) - the descriptions of the standard's definitions other definitions nest, and how a library serving one describes it
 - [event_bus.h](../../../../include/weivel/event_bus.h) - the event bus a host program runs: making each plugin's events, closing them and delivering on the program's thread

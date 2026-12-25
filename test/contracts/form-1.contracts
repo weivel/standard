@@ -1,0 +1,102 @@
+weivel-contracts 1
+? kept since the form was made: every word of it, and marked lines a later form may add
+  whatever stands below one is passed over
+    however deep it goes
+contract example.words 1
+  answered-by words_table
+  ? since 2.1
+    in a form of its own
+definition words_definition 6
+  ? a line of the definition's own
+operation words_definition count status
+  parameter context context input none - - -
+  parameter text text input none - - -
+    ? a line below a parameter
+      and one below that
+  parameter mode u32 input none words_mode - -
+  parameter answer pointer answer struct words_count - release_count
+  parameter refusal pointer refusal struct words_refusal - release_refusal
+  ? a line between a parameter and what follows it
+  blocks
+operation words_definition stop status
+  parameter context context input none - - -
+  parameter text text input none - - -
+  cancels count
+    copy text text
+      ? a line below a copy
+    ? a line beside a copy
+operation words_definition watch status
+  parameter context context input none - - -
+  parameter watcher definition input none words_watcher - -
+  borrows
+operation words_definition settings status
+  parameter context context input none - - -
+  parameter settings pointer answer struct words_settings - release_settings
+  parameter refusal pointer refusal struct words_refusal - release_refusal
+operation words_definition release_count nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct words_count - -
+operation words_definition release_settings nothing
+  parameter context context input none - - -
+  parameter settings pointer answer struct words_settings - -
+operation words_definition release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct words_refusal - -
+struct words_definition words_definition sized 2
+  member size u32 none - - -
+  member context context none - - -
+struct words_definition words_word unsized 0
+  member text text none - - -
+  member weight f64 none - - -
+struct words_definition words_count sized 5
+  member size u32 none - - -
+  member words u64 none - - -
+  member longest struct none words_word - -
+  member every array struct words_word every_count -
+  member every_count size none - - -
+  ? a line beside a member
+  member storage storage none - - -
+struct words_definition words_settings sized 2
+  member size u32 none - - -
+  member config definition none example_settings - -
+  member storage storage none - - -
+struct words_definition words_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+enum words_definition words_mode
+  entry WORDS_WHOLE 0
+  entry WORDS_PARTS 4294967295
+    ? a line below an entry
+definition words_watcher 1
+operation words_watcher see status
+  parameter context context input none - - -
+  parameter word text input none - - -
+struct words_watcher words_watcher sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition example_settings 1
+  of example.settings 3
+operation example_settings extent status
+  parameter context context input none - - -
+  parameter extent size answer none - - -
+struct example_settings example_settings sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract example.published 2
+  provided-by-plugins
+definition example_published 0
+struct example_published example_published sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract example.made 1
+  made-at-run-time
+definition example_made 1
+operation example_made ping status
+  parameter context context input none - - -
+struct example_made example_made sized 2
+  member size u32 none - - -
+  member context context none - - -
+? the last thing before the end
+end 101

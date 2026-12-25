@@ -143,6 +143,19 @@ int weivel_standard_matches_service_id(const char *text, size_t length) {
     return is_lowercase_words(text, length);
 }
 
+int weivel_standard_matches_identifier(const char *text, size_t length) {
+    size_t at;
+    if (length == 0 || is_digit(text[0])) {
+        return 0;
+    }
+    for (at = 0; at < length; at++) {
+        if (!is_letter(text[at]) && !is_digit(text[at]) && text[at] != '_') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /** `[a-z][a-z0-9]*(-[a-z0-9]+)*` over the whole text. */
 int weivel_standard_matches_language(const char *text, size_t length) {
     size_t at;
