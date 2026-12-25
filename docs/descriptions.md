@@ -89,7 +89,8 @@ and `weivel-describe` resolves every copy, so a description lists them all and n
 The cancelling operation is no release and does not block, answers a STATUS, and takes as inputs only scalars, TEXTs
 and POINTERs to structs of them, never an ARRAY, a VALUE, a HANDLE or a DEFINITION, which would hand the running call's
 holdings to a second call. Its inputs reach each struct once: a struct reaching itself, or reached by two pointers, is
-refused, which keeps the check and every cancel the engine builds linear in the description. It may answer and refuse: the engine supplies empty answers and releases what they hold.
+refused, which keeps the check and every cancel the engine builds linear in the description, and one more than 64
+pointers deep is refused, which keeps the walk within a small stack. It may answer and refuse: the engine supplies empty answers and releases what they hold.
 Each scalar and TEXT it takes is copied from exactly one of the cancelled operation's inputs, of the same kind and, for
 a U32, the same enum. An operation cancels at most one other, never itself, and a running call is cancelled by one
 operation at most.

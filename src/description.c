@@ -1084,28 +1084,58 @@ static void mark(unsigned char *seen, size_t at) {
     seen[at / 8] = (unsigned char)(seen[at / 8] | (1u << (at % 8)));
 }
 
-/**
- * 1 when the struct at `type_at` holds, or reaches through structs it holds or points at, a definition kind (and a
- * DESCRIPTION too, `with_description`). `seen` marks the structs walked, so a struct reaching itself ends the walk.
- */
-static int reaches_a_definition(const weivel_standard_description *description, size_t type_at,
-                                int with_description, unsigned char *seen) {
+/** The structs a walk has reached and those whose members it has looked at, a bit each in one block of marks. */
+typedef struct struct_marks {
+    unsigned char *reached;
+    unsigned char *walked;
+} struct_marks;
+
+static size_t marks_size(size_t type_count) {
+    return type_count / 8 + 1;
+}
+
+/** Marks every struct a reached one holds or points at; 1 when it holds a definition kind itself. */
+static int walk_reached(const weivel_standard_description *description, size_t type_at, int with_description,
+                        const struct_marks *marks) {
     const described_type *type = &description->types[type_at];
     size_t at;
-    if (is_marked(seen, type_at)) {
-        return 0;
-    }
-    mark(seen, type_at);
+    mark(marks->walked, type_at);
     for (at = 0; at < type->member_count; at++) {
         const described_member *member = &type->members[at];
-        const described_type *held;
+        const described_type *held =
+            holds_a_struct(member->kind, member->element) ? type_named(description, member->type) : NULL;
         if (is_definition_kind(member->kind, with_description)) {
             return 1;
         }
-        held = holds_a_struct(member->kind, member->element) ? type_named(description, member->type) : NULL;
-        if (held != NULL &&
-            reaches_a_definition(description, (size_t)(held - description->types), with_description, seen)) {
-            return 1;
+        if (held != NULL) {
+            mark(marks->reached, (size_t)(held - description->types));
+        }
+    }
+    return 0;
+}
+
+/**
+ * 1 when the struct at `type_at` holds, or reaches through structs it holds or points at, a definition kind (and a
+ * DESCRIPTION too, `with_description`). `block` holds both marks, zeroed.
+ *
+ * @implNote It walks what is reached until nothing new is, and never recurses, since a chain of pointers may be as long
+ * as the description has structs.
+ */
+static int reaches_a_definition(const weivel_standard_description *description, size_t type_at,
+                                int with_description, unsigned char *block) {
+    struct_marks marks = {block, block + marks_size(description->type_count)};
+    int found_more = 1;
+    size_t at;
+    mark(marks.reached, type_at);
+    while (found_more) {
+        found_more = 0;
+        for (at = 0; at < description->type_count; at++) {
+            if (is_marked(marks.reached, at) && !is_marked(marks.walked, at)) {
+                if (walk_reached(description, at, with_description, &marks)) {
+                    return 1;
+                }
+                found_more = 1;
+            }
         }
     }
     return 0;
@@ -1125,11 +1155,11 @@ static int parameter_reaches_a_definition(const weivel_standard_description *des
         return 0;
     }
     if (description->type_count <= MARKED_ON_THE_STACK) {
-        unsigned char marks[MARKED_ON_THE_STACK / 8];
+        unsigned char marks[2 * (MARKED_ON_THE_STACK / 8 + 1)];
         memset(marks, 0, sizeof marks);
         return reaches_a_definition(description, (size_t)(type - description->types), with_description, marks);
     }
-    seen = weivel_standard_memory_allocate_zeroed(description->type_count / 8 + 1, 1);
+    seen = weivel_standard_memory_allocate_zeroed(2 * marks_size(description->type_count), 1);
     if (seen == NULL) {
         return -1;
     }
@@ -1227,6 +1257,8 @@ static int refuses_without_definitions(checking *state, const weivel_standard_de
 typedef struct struct_trail {
     const described_type *type;
     const struct struct_trail *outer;
+    /** How many structs the walk stands in, this one included. */
+    unsigned depth;
 } struct_trail;
 
 static int is_on_trail(const struct_trail *trail, const described_type *type) {
@@ -1269,6 +1301,12 @@ static int refuse_reached_twice(input_walk *walk, const field_path *reference) {
                           "point %s at a struct no other input or member of the cancelling operation reaches");
 }
 
+static int refuse_too_deep(input_walk *walk, const field_path *reference) {
+    return refuse_invalid(walk->state, reference,
+                          "%s points at a struct deeper below the cancelling operation's inputs than a cancel copies",
+                          "point %s at a struct that lies less deep, or take what it holds as an input of its own");
+}
+
 static int walks_struct(input_walk *walk, const described_type *type, const struct_trail *outer);
 
 /** Counts the leaf a reference names, or walks the struct it points at; `reference` is the path of its `type`. */
@@ -1288,6 +1326,9 @@ static int walks_reference(input_walk *walk, uint32_t kind, uint32_t element, co
     if (is_marked(walk->reached, type_at)) {
         return refuse_reached_twice(walk, reference);
     }
+    if (outer != NULL && outer->depth == WEIVEL_STANDARD_DESCRIPTION_CANCEL_DEPTH_LIMIT) {
+        return refuse_too_deep(walk, reference);
+    }
     mark(walk->reached, type_at);
     return walks_struct(walk, type, outer);
 }
@@ -1300,6 +1341,7 @@ static int walks_struct(input_walk *walk, const described_type *type, const stru
     size_t at;
     trail.type = type;
     trail.outer = outer;
+    trail.depth = outer == NULL ? 1 : outer->depth + 1;
     for (at = 0; at < type->member_count; at++) {
         const described_member *member = &type->members[at];
         field_path held = {&members, NULL, at};
