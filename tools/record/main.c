@@ -81,7 +81,7 @@ static record_verdict compare_with_file(const request *asked, const record_sourc
 static int carry_out(const request *asked, const record_source *source) {
     written_text current = {NULL, 0, 0, 0};
     written_text why = {NULL, 0, 0, 0};
-    record_verdict verdict = record_render(source, &current, &why);
+    record_verdict verdict = record_render(source, &current) ? RECORD_SAME : RECORD_OUT_OF_MEMORY;
     int code;
     if (verdict == RECORD_SAME && strcmp(asked->mode, "replace") != 0) {
         verdict = compare_with_file(asked, source, &current, &why);
@@ -104,7 +104,7 @@ static int carry_out(const request *asked, const record_source *source) {
 static int carry_out_declared(const request *asked, carried_library *carried) {
     size_t room = carried->declaration.service_count + carried->declaration.contract_count;
     weivel_standard_contract *contracts = weivel_standard_memory_allocate_zeroed(room + 1, sizeof *contracts);
-    record_source source = {&carried->declaration, contracts, 0, NULL, NULL, NULL};
+    record_source source = {&carried->declaration, contracts, 0, NULL};
     written_text why = {NULL, 0, 0, 0};
     record_verdict verdict;
     int code;
@@ -120,7 +120,7 @@ static int carry_out_declared(const request *asked, carried_library *carried) {
 }
 
 static int carry_out_text(const request *asked, const carried_library *carried) {
-    record_source source = {&carried->declaration, NULL, 0, carried->text, NULL, NULL};
+    record_source source = {&carried->declaration, NULL, 0, carried->text};
     source.contracts = weivel_standard_contracts_all(carried->contracts, &source.contract_count);
     return carry_out(asked, &source);
 }

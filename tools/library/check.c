@@ -137,7 +137,7 @@ static record_verdict compare_copy(const char *id, const weivel_standard_descrip
     static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
     const weivel_standard_contract contract = {id, own->revision, WEIVEL_STANDARD_CONTRACT_MADE_AT_RUN_TIME, NULL,
                                                own};
-    const record_source source = {&NO_LIBRARY, &contract, 1, NULL, NULL, NULL};
+    const record_source source = {&NO_LIBRARY, &contract, 1, NULL};
     written_text copied = record_of(id, copy);
     written_text standards = record_of(id, own);
     record_verdict verdict = copied.failed || standards.failed

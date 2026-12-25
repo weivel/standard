@@ -42,6 +42,8 @@ static const compared_case COMPARED[] = {
      "the definition `nested` is copied from an earlier revision or another contract"},
     {"a nested definition of another contract", "contract a 1\n" ONE "definition nested 0\n  of b 1\n",
      "contract a 2\n" ONE "definition nested 0\n  of c 1\n", RECORD_BREAKS, "or another contract"},
+    {"a nested definition whose contract is said now", "contract a 1\n" ONE "definition nested 0\n" TWO,
+     "contract a 1\n" ONE "definition nested 0\n  of b 1\n" TWO, RECORD_GROWN, NULL},
     {"a nested definition that lost its contract", "contract a 1\n" ONE "definition nested 0\n  of b 1\n",
      "contract a 2\n" ONE "definition nested 0\n", RECORD_BREAKS, "or another contract"},
     {"a marked line added under the same revision", "contract a 1\n" ONE NOTE,
@@ -153,7 +155,7 @@ static void check_reason(const char *name, const written_text *why, const char *
 
 static void compares(const compared_case *item) {
     static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
-    record_source source = {&NO_LIBRARY, NULL, 0, NULL, NULL, NULL};
+    record_source source = {&NO_LIBRARY, NULL, 0, NULL};
     written_text why = {NULL, 0, 0, 0};
     written_text recorded = whole_text(item->recorded);
     written_text current = whole_text(item->current);
@@ -175,7 +177,7 @@ static void refuses_a_damaged_record(void) {
         "weivel-contracts 1\ncontract a 1\n  provided-by-plugins\n" ONE "end 5\n",
         "weivel-contracts 2\ncontract a 1\n  provided-by-plugins\n" ONE "end 6\n"};
     static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
-    record_source source = {&NO_LIBRARY, NULL, 0, NULL, NULL, NULL};
+    record_source source = {&NO_LIBRARY, NULL, 0, NULL};
     written_text current = whole_text("contract a 1\n" ONE);
     size_t at;
     for (at = 0; at < sizeof DAMAGED / sizeof DAMAGED[0]; at++) {
@@ -262,8 +264,8 @@ static record_verdict render_declared(const weivel_standard_library *library, re
     weivel_standard_contract contract;
     size_t count = 0;
     record_verdict verdict = record_read_declared(library, describe, (void *)context, &contract, &count, why);
-    record_source source = {library, &contract, count, NULL, NULL, NULL};
-    return verdict == RECORD_SAME ? record_render(&source, text, why) : verdict;
+    record_source source = {library, &contract, count, NULL};
+    return verdict == RECORD_SAME && !record_render(&source, text) ? RECORD_OUT_OF_MEMORY : verdict;
 }
 
 static void renders_a_description(void) {
@@ -311,7 +313,7 @@ static void refuses_a_struct_grown_into_its_padding(void) {
     static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
     static const weivel_standard_contract PUBLISHED = {
         "a", 2, WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS, NULL, &PADDED};
-    record_source source = {&NO_LIBRARY, &PUBLISHED, 1, NULL, NULL, NULL};
+    record_source source = {&NO_LIBRARY, &PUBLISHED, 1, NULL};
     written_text recorded = {NULL, 0, 0, 0};
     written_text why = {NULL, 0, 0, 0};
     record_verdict verdict;
@@ -348,6 +350,23 @@ static void writes_the_origin_of_a_nested_contract(void) {
     written_release(&text);
 }
 
+/** A compiled description says no id for a contract it nests, and is recorded without one. */
+static void renders_a_nested_contract_without_its_id(void) {
+    weivel_standard_description nested = PADDED;
+    const weivel_standard_description *const nests[] = {&nested};
+    weivel_standard_description outer = PADDED;
+    static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
+    const weivel_standard_contract contract = {"a", 2, WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS, NULL, &outer};
+    const record_source source = {&NO_LIBRARY, &contract, 1, NULL};
+    written_text text = {NULL, 0, 0, 0};
+    nested.definition = "note";
+    outer.definitions = nests;
+    outer.definition_count = 1;
+    CHECK(record_render(&source, &text));
+    CHECK(text.bytes != NULL && strstr(text.bytes, "\ndefinition note 0\noperation") != NULL);
+    written_release(&text);
+}
+
 int main(void) {
     padded_probe probe = {(uint32_t)sizeof(padded_probe), NULL, first};
     size_t at;
@@ -357,6 +376,7 @@ int main(void) {
     }
     refuses_a_damaged_record();
     writes_the_origin_of_a_nested_contract();
+    renders_a_nested_contract_without_its_id();
     renders_a_description();
     reads_nothing_past_the_size_of_a_description();
     refuses_a_struct_grown_into_its_padding();

@@ -83,29 +83,24 @@ static void put_carried(written_text *text, const char *carried) {
     }
 }
 
-static record_verdict put_contracts(const record_source *source, written_text *text, written_text *why) {
+/**
+ * What compiled descriptions say. One nesting another library's contract says no id for it, which the record gains once
+ * the library carries a text.
+ */
+static void put_contracts(written_text *text, const weivel_standard_contract *contracts, size_t count) {
     size_t at;
     written_begin(text);
-    for (at = 0; at < source->contract_count; at++) {
-        const weivel_standard_contract *contract = &source->contracts[at];
-        const char *unnamed = written_contract(text, contract, source->origin, source->context);
-        if (unnamed != NULL) {
-            written_put(why, "%s nests `%s`, a contract of its own, and only a text can say which: name in `describedBy` "
-                        "the function answering the library's text",
-                        contract->id, unnamed);
-            return RECORD_UNREADABLE;
-        }
+    for (at = 0; at < count; at++) {
+        written_contract(text, &contracts[at], NULL, NULL);
     }
-    return RECORD_SAME;
 }
 
-record_verdict record_render(const record_source *source, written_text *text, written_text *why) {
-    record_verdict verdict = RECORD_SAME;
+int record_render(const record_source *source, written_text *text) {
     size_t at;
     if (source->carried != NULL) {
         put_carried(text, source->carried);
     } else {
-        verdict = put_contracts(source, text, why);
+        put_contracts(text, source->contracts, source->contract_count);
     }
     for (at = 0; at < source->library->service_count; at++) {
         if (!is_described(source->library, at)) {
@@ -113,5 +108,5 @@ record_verdict record_render(const record_source *source, written_text *text, wr
         }
     }
     written_end(text);
-    return text->failed || why->failed ? RECORD_OUT_OF_MEMORY : verdict;
+    return !text->failed;
 }
