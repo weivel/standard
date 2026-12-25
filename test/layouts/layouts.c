@@ -104,6 +104,9 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library_contract, description);
     FIELD(weivel_standard_library_contract, revision);
     SIZE(weivel_standard_library_contract);
+    FIELD(weivel_standard_library_made, id);
+    FIELD(weivel_standard_library_made, revision);
+    SIZE(weivel_standard_library_made);
     FIELD(weivel_standard_library, size);
     FIELD(weivel_standard_library, import_name);
     FIELD(weivel_standard_library, version);
@@ -115,6 +118,8 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library, contracts);
     FIELD(weivel_standard_library, contract_count);
     FIELD(weivel_standard_library, described_by);
+    FIELD(weivel_standard_library, made_at_run_time);
+    FIELD(weivel_standard_library, made_at_run_time_count);
     SIZE(weivel_standard_library);
     FIELD(weivel_standard_contract, id);
     FIELD(weivel_standard_contract, revision);

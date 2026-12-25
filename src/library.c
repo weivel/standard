@@ -37,6 +37,7 @@ typedef struct library_storage {
     weivel_standard_library_function *functions;
     const char **descriptions;
     weivel_standard_library_contract *contracts;
+    weivel_standard_library_made *made_at_run_time;
 } library_storage;
 
 typedef struct context_name {
@@ -115,6 +116,8 @@ static const text_field CAPABILITY = {"capability", weivel_standard_matches_capa
                                       "is not lowercase words joined by single hyphens or dots",
                                       "use lowercase words joined by single hyphens or dots, for example "
                                       "\"echo.provider\""};
+
+#define MADE_AT_RUN_TIME "madeAtRunTime"
 
 static const char *subject_of(const char *path) {
     return path[0] == '\0' ? "the declaration" : path;
@@ -518,8 +521,10 @@ static int check_contracts(checking *state, const weivel_json_value *root) {
                                  check_capabilities_unique(state, contracts));
 }
 
+/** Whether it lists a contract it serves no table of itself, published or made at run time. */
 static int lists_a_contract(const weivel_json_value *root) {
-    return weivel_json_array_length(weivel_json_object_get(root, "contracts")) > 0;
+    return weivel_json_array_length(weivel_json_object_get(root, "contracts")) > 0 ||
+           weivel_json_array_length(weivel_json_object_get(root, MADE_AT_RUN_TIME)) > 0;
 }
 
 static int has_contracts_of_the_wrong_type(const weivel_json_value *root) {
@@ -554,6 +559,72 @@ static int check_services(checking *state, const weivel_json_value *root) {
                   "list at least one service in %s, or publish a capability in \"contracts\"");
 }
 
+static int check_made(checking *state, const weivel_json_value *made, const field_path *path) {
+    return check_object(state, made, path) && check_text_field(state, made, path, &SERVICE_ID) &&
+           check_said_once(state, made, DESCRIPTION.key, path) && check_revision(state, made, path);
+}
+
+static int check_made_at_run_time(checking *state, const weivel_json_value *root) {
+    field_path described_by = {NULL, DESCRIBED_BY.key, 0};
+    if (weivel_json_object_get(root, MADE_AT_RUN_TIME) == NULL) {
+        return 1;
+    }
+    if (!state->is_described) {
+        return refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, &described_by,
+                      "is missing, and a declaration of contracts made at run time requires it",
+                      "name in %s the exported function answering the text of the library's contracts");
+    }
+    return check_list(state, root, NULL, MADE_AT_RUN_TIME, check_made);
+}
+
+/** A list of the declaration whose items each name a contract, by the member `id_key`. */
+typedef struct contract_list {
+    const char *key;
+    const char *id_key;
+} contract_list;
+
+static const contract_list CONTRACT_LISTS[] = {
+    {"services", "id"}, {"contracts", "capability"}, {MADE_AT_RUN_TIME, "id"}};
+
+static const char *id_in(const weivel_json_value *root, const contract_list *list, size_t at) {
+    const weivel_json_value *item = weivel_json_array_at(weivel_json_object_get(root, list->key), at);
+    return weivel_json_as_string(weivel_json_object_get(item, list->id_key));
+}
+
+/** Whether an item before the one at `at` of the list numbered `list_at`, in its list or an earlier one, has its id. */
+static int is_listed_before(const weivel_json_value *root, size_t list_at, size_t at) {
+    const char *id = id_in(root, &CONTRACT_LISTS[list_at], at);
+    size_t list;
+    size_t before;
+    for (list = 0; list <= list_at; list++) {
+        size_t count = weivel_json_array_length(weivel_json_object_get(root, CONTRACT_LISTS[list].key));
+        for (before = 0; before < (list == list_at ? at : count); before++) {
+            if (strcmp(id_in(root, &CONTRACT_LISTS[list], before), id) == 0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/** The text says once where a contract's table comes from, and each list is one answer, so an id stands in one. */
+static int check_ids_listed_once(checking *state, const weivel_json_value *root) {
+    size_t list;
+    size_t at;
+    for (list = 0; state->is_described && list < COUNT_OF(CONTRACT_LISTS); list++) {
+        field_path path = {NULL, CONTRACT_LISTS[list].key, 0};
+        for (at = 0; at < weivel_json_array_length(weivel_json_object_get(root, CONTRACT_LISTS[list].key)); at++) {
+            field_path item = {&path, NULL, at};
+            field_path id = {&item, CONTRACT_LISTS[list].id_key, 0};
+            if (is_listed_before(root, list, at)) {
+                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &id, "repeats an id listed before it",
+                              "list each id once, among the services, the contracts or those made at run time");
+            }
+        }
+    }
+    return 1;
+}
+
 static int serves_any_table(const weivel_json_value *root) {
     const weivel_json_value *services = weivel_json_object_get(root, "services");
     size_t at;
@@ -582,8 +653,8 @@ static int check_library(checking *state, const weivel_json_value *root) {
     return check_object(state, root, NULL) &&
            check_text_field(state, root, NULL, &IMPORT_NAME) && check_text_field(state, root, NULL, &VERSION) &&
            check_release_if_present(state, root) && check_described_by_if_present(state, root) &&
-           check_services(state, root) && check_release_needed(state, root) && check_contracts(state, root) &&
-           check_text_needed(state, root);
+           check_made_at_run_time(state, root) && check_services(state, root) && check_release_needed(state, root) &&
+           check_contracts(state, root) && check_ids_listed_once(state, root) && check_text_needed(state, root);
 }
 
 static uint32_t context_of(const weivel_json_value *function) {
@@ -645,6 +716,14 @@ static void fill_contracts(library_storage *storage, const weivel_json_value *co
     }
 }
 
+static void fill_made(library_storage *storage, const weivel_json_value *made) {
+    size_t at;
+    for (at = 0; at < weivel_json_array_length(made); at++) {
+        storage->made_at_run_time[at].id = text_of(weivel_json_array_at(made, at), "id");
+        storage->made_at_run_time[at].revision = revision_of(weivel_json_array_at(made, at));
+    }
+}
+
 static void release_storage(library_storage *storage) {
     if (storage == NULL) {
         return;
@@ -654,6 +733,7 @@ static void release_storage(library_storage *storage) {
     weivel_standard_memory_release(storage->functions);
     weivel_standard_memory_release(storage->descriptions);
     weivel_standard_memory_release(storage->contracts);
+    weivel_standard_memory_release(storage->made_at_run_time);
     weivel_standard_memory_release(storage);
 }
 
@@ -670,6 +750,8 @@ static int is_missing(const void *items, size_t count) {
 static weivel_status build_library(weivel_json_value *document, weivel_standard_library *library) {
     const weivel_json_value *services = weivel_json_object_get(document, "services");
     const weivel_json_value *contracts = weivel_json_object_get(document, "contracts");
+    const weivel_json_value *made = weivel_json_object_get(document, MADE_AT_RUN_TIME);
+    size_t made_count = weivel_json_array_length(made);
     size_t service_count = weivel_json_array_length(services);
     size_t contract_count = weivel_json_array_length(contracts);
     size_t function_count = count_functions(services);
@@ -684,13 +766,16 @@ static weivel_status build_library(weivel_json_value *document, weivel_standard_
     storage->functions = allocate_items(function_count, sizeof *storage->functions);
     storage->descriptions = allocate_items(service_count, sizeof *storage->descriptions);
     storage->contracts = allocate_items(contract_count, sizeof *storage->contracts);
+    storage->made_at_run_time = allocate_items(made_count, sizeof *storage->made_at_run_time);
     if (is_missing(storage->services, service_count) || is_missing(storage->functions, function_count) ||
-        is_missing(storage->descriptions, service_count) || is_missing(storage->contracts, contract_count)) {
+        is_missing(storage->descriptions, service_count) || is_missing(storage->contracts, contract_count) ||
+        is_missing(storage->made_at_run_time, made_count)) {
         release_storage(storage);
         return WEIVEL_STATUS_OUT_OF_MEMORY;
     }
     fill_services(storage, services);
     fill_contracts(storage, contracts);
+    fill_made(storage, made);
     built.import_name = text_of(document, "importName");
     built.version = text_of(document, "version");
     built.release = text_of(document, "release");
@@ -701,6 +786,8 @@ static weivel_status build_library(weivel_json_value *document, weivel_standard_
     built.contracts = storage->contracts;
     built.contract_count = contract_count;
     built.described_by = text_of(document, DESCRIBED_BY.key);
+    built.made_at_run_time = storage->made_at_run_time;
+    built.made_at_run_time_count = made_count;
     weivel_standard_sized_write(library, &built, sizeof built);
     return WEIVEL_STATUS_OK;
 }

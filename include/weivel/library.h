@@ -84,6 +84,16 @@ typedef struct weivel_standard_library_contract {
 } weivel_standard_library_contract;
 
 /**
+ * A contract whose tables are made for each plugin while a host runs, described in the library's text. A host compares
+ * its id and revision with the text and offers it to nobody: whoever opens a plugin's scope does. An element of
+ * `madeAtRunTime`: no size, and it never grows.
+ */
+typedef struct weivel_standard_library_made {
+    const char *id;
+    uint32_t revision;
+} weivel_standard_library_made;
+
+/**
  * A C library's declaration: the name plugins import it by, its version, the symbol that frees what its bytes
  * functions return, NULL when it declares none and every service is a definition, the services its functions
  * offer, and the contracts it publishes for plugins to implement. It declares at least one service or one contract,
@@ -115,6 +125,9 @@ typedef struct weivel_standard_library {
      * "definition" is described there, and every contract, so neither names a function here.
      */
     const char *described_by;
+    /** The contracts the declaration's optional `madeAtRunTime` lists, in its order; NULL and 0 when it lists none. */
+    const weivel_standard_library_made *made_at_run_time;
+    size_t made_at_run_time_count;
 } weivel_standard_library;
 
 /**

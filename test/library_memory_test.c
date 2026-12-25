@@ -55,7 +55,8 @@ static const char *const SAMPLES[] = {
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": []}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"describedBy\": \"echo_contracts\", \"services\": ["
     "{\"id\": \"echo\", \"revision\": 1, \"kind\": \"definition\"}], \"contracts\": ["
-    "{\"capability\": \"echo.provider\", \"revision\": 1}]}",
+    "{\"capability\": \"echo.provider\", \"revision\": 1}], \"madeAtRunTime\": ["
+    "{\"id\": \"echo.scope\", \"revision\": 1}]}",
     "{\"importName\": \"echo\", \"version\": \"1\", \"services\": ["
     "{\"id\": \"echo\", \"revision\": 1, \"kind\": \"definition\"}]}",
     "{\"importName\": "};
