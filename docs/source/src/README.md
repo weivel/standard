@@ -37,6 +37,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [json_equality.h](../../../src/json_equality.h) - equality of two JSON values as `uniqueItems` counts it
 - [layout.c](../../../src/layout.c) - discovery: scanning a directory, loading manifests and identity files, ordering and refusing duplicates
 - [library.c](../../../src/library.c) - reading a library declaration and checking it field by field
+- [library_check.c](../../../src/library_check.c) - what a host holds a library to: its declaration against its text, and each table against both
 - [lock.h](../../../src/lock.h) - one lock with one condition to wait on, and the spelling of thread storage
 - [lock_posix.c](../../../src/lock_posix.c) - the lock on POSIX
 - [lock_windows.c](../../../src/lock_windows.c) - the lock on Windows

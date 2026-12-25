@@ -1,0 +1,10 @@
+weivel-contracts 1
+contract misnamed.table 1
+  answered-by misnamed_tabel
+definition misnamed_definition 1
+operation misnamed_definition nothing status
+  parameter context context input none - - -
+struct misnamed_definition misnamed_definition sized 2
+  member size u32 none - - -
+  member context context none - - -
+end 9

@@ -168,11 +168,22 @@ static void put_type(written_text *text, const weivel_standard_described_type *t
     }
 }
 
+static void put_enum(written_text *text, const weivel_standard_described_enum *described) {
+    size_t at;
+    for (at = 0; at < described->entry_count; at++) {
+        written_put(text, "entry %s %s %lu\n", described->name, described->entries[at].name,
+                    (unsigned long)described->entries[at].number);
+    }
+}
+
 static void put_definition(written_text *text, const weivel_standard_description *description) {
     size_t at;
     written_put(text, "definition %s\n", description->definition);
     for (at = 0; at < description->type_count; at++) {
         put_type(text, &description->types[at]);
+    }
+    for (at = 0; at < description->enum_count; at++) {
+        put_enum(text, &description->enums[at]);
     }
     for (at = 0; at < description->operation_count; at++) {
         written_put(text, "operation %s %s %lu\n", description->definition, description->operations[at].name,

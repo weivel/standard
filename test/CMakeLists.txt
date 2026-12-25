@@ -38,6 +38,8 @@ standard_test(identity_memory_test identity_memory_test weivel_standard_testing)
 standard_test(library_test library_test weivel_standard)
 standard_test(library_shared_test library_test weivel_standard_shared)
 standard_test(library_memory_test library_memory_test weivel_standard_testing)
+standard_test(library_check_test library_check_test weivel_standard)
+standard_test(library_check_shared_test library_check_test weivel_standard_shared)
 standard_test(description_test description_test weivel_standard)
 standard_test(description_shared_test description_test weivel_standard_shared)
 standard_test(description_cancels_test description_cancels_test weivel_standard)
@@ -97,6 +99,8 @@ add_test(NAME record_program
         -P ${CMAKE_CURRENT_SOURCE_DIR}/record/program_check.cmake)
 set_tests_properties(record_program PROPERTIES TIMEOUT 60)
 weivel_test_contracts(weivel_standard_described DECLARATION described/library.json RECORD described/recorded.contracts)
+add_subdirectory(misnamed)
+standard_strict_warnings(weivel_standard_misnamed)
 weivel_test_contracts(weivel_standard_shared
     DECLARATION ${PROJECT_SOURCE_DIR}/contracts/library.json RECORD ${PROJECT_SOURCE_DIR}/contracts/recorded.contracts)
 

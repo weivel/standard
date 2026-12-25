@@ -62,6 +62,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/json.c
     src/layout.c
     src/library.c
+    src/library_check.c
     src/manifest.c
     src/mirrors.c
     src/named_index.c

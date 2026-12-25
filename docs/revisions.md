@@ -22,8 +22,8 @@ the contract is the same in fact.
 
 A number is only worth what holds it, so a library commits a record: a text naming, for every contract it declares,
 each operation, parameter, struct member and enum entry, and where each first shape ends. `cmake/weivel_record.cmake`
-provides `weivel_test_contracts(<target> DECLARATION <library.json> RECORD <file>)`, which adds a test comparing the
-built library with the record through `weivel-record`. It fails, naming the place, when
+provides `weivel_test_contracts(<target> DECLARATION <library.json> RECORD <file>)`, which adds, beside two others
+([descriptions.md](descriptions.md)), a test comparing the built library with the record through `weivel-record`. It fails, naming the place, when
 
 - a contract, an operation, a member or an enum entry that was recorded is gone, moved or of another kind, an
   operation takes or answers something else, or a first shape ends elsewhere;

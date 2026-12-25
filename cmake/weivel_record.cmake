@@ -3,11 +3,13 @@ include_guard(GLOBAL)
 # weivel_test_contracts(<shared library target> DECLARATION <library.json> RECORD <file>)
 #
 # Adds the tests of what a library carries:
+# - `<target>_check` runs `weivel-library check` over the built library: the declaration and the text say the same, every
+#   function either names is exported, and each table is there, of its own and of the size its text comes to.
 # - `<target>_contracts` fails while the record, a text committed beside the library, does not say what the library's
 #   contracts hold, or when one of them no longer serves what was built with the record. What breaks and what to do
 #   instead is what the test prints. `weivel-record write` records what was added; tools/record/main.c says the rest.
-# - `<target>_offsets`, for a library whose text weivel_carry_contracts wrote, compares every offset its compiler chose
-#   with the one computed from the text.
+# - `<target>_offsets`, for a library whose text weivel_carry_contracts wrote, compares every offset its compiler chose,
+#   and every number of an enum's entry, with those of the text.
 set(WEIVEL_COMPARE_OFFSETS ${CMAKE_CURRENT_LIST_DIR}/compare_offsets.cmake CACHE INTERNAL "")
 
 function(weivel_test_offsets target)
@@ -27,6 +29,7 @@ function(weivel_test_offsets target)
     target_include_directories(${target}_offsets PRIVATE $<TARGET_PROPERTY:${target},INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:weivel_standard,INTERFACE_INCLUDE_DIRECTORIES>)
     target_compile_definitions(${target}_offsets PRIVATE $<TARGET_PROPERTY:${target},COMPILE_DEFINITIONS>)
+    add_dependencies(${target}_offsets ${target})
     add_test(NAME ${target}_offsets
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${target}_offsets> -DLIBRARY=$<TARGET_FILE:weivel-library>
             -DTEXT=${text} -P ${WEIVEL_COMPARE_OFFSETS})
@@ -40,6 +43,8 @@ function(weivel_test_contracts target)
     endif()
     get_filename_component(declaration ${RECORDED_DECLARATION} ABSOLUTE)
     get_filename_component(record ${RECORDED_RECORD} ABSOLUTE)
+    add_test(NAME ${target}_check COMMAND weivel-library check ${declaration} $<TARGET_FILE:${target}>)
+    set_tests_properties(${target}_check PROPERTIES TIMEOUT 60)
     add_test(NAME ${target}_contracts
         COMMAND weivel-record check $<TARGET_FILE:${target}> ${declaration} ${record})
     set_tests_properties(${target}_contracts PROPERTIES TIMEOUT 60)

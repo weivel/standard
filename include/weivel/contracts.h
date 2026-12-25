@@ -66,6 +66,7 @@
 
 #include "weivel/core.h"
 #include "weivel/description.h"
+#include "weivel/library.h"
 #include "weivel/standard.h"
 #include "weivel/standard_api.h"
 
@@ -147,5 +148,53 @@ WEIVEL_STANDARD_API void weivel_standard_contracts_keep(weivel_standard_contract
 
 /** Lets go of the set once, and frees it with the last; a no-op for NULL. */
 WEIVEL_STANDARD_API void weivel_standard_contracts_release(weivel_standard_contracts *contracts);
+
+/*
+ * What a host holds a library to while it loads it. A host opens the library, calls the function `describedBy` names,
+ * reads its text, asks weivel_standard_library_check, then calls the function each answered contract names and asks
+ * weivel_standard_library_check_tables. A symbol the library does not export is the host's to refuse. A library is
+ * refused whole for whatever these refuse: none of its services is offered.
+ */
+
+/**
+ * Whether a declaration and the library's text say the same: every service without functions, every contract published
+ * for plugins and every one made at run time stands in the text, its table coming from where that list says, at the
+ * same revision, and the text holds no other. An id the declaration lists as a service of bytes functions is not listed
+ * as a contract. Of several faults the first is answered, looked for in the order of `services`, `contracts` and
+ * `madeAtRunTime`, in each entry the id, then the table, then the revision, and last in the order of the text.
+ *
+ * @param library the declaration. Required.
+ * @param contracts the contracts of its text; NULL for a declaration that names none, and required otherwise.
+ * @param refusal the caller's empty refusal, or NULL for none; filled on REFUSED and MALFORMED. Its `path` is the entry's
+ * `id`, `capability` or `revision`, as `madeAtRunTime[0].id`, and `describedBy` for a contract only the text holds.
+ * @return OK; REFUSED where the two differ; MALFORMED for a declaration that is NULL or below its first shape, for
+ * missing contracts, and for a refusal below its first shape or still holding one; OUT_OF_MEMORY.
+ */
+WEIVEL_STANDARD_API weivel_status weivel_standard_library_check(const weivel_standard_library *library,
+                                                                const weivel_standard_contracts *contracts,
+                                                                weivel_standard_refusal *refusal);
+
+/**
+ * Whether each table a library answered is the one its text describes, as far as a finished library shows: it is there,
+ * its `size` is the one the text comes to on this platform, and no other service has it too. Two tables of one size in
+ * each other's place are not found. It does not rely on weivel_standard_library_check, and answers the first fault in the
+ * order of the services.
+ *
+ * The size must be exactly the text's because the table and the text are of one build. That holds for a library's own
+ * table alone: one a plugin hands in, or one made at run time, may be of an earlier or a later build and is judged by
+ * its first shape.
+ *
+ * @param tables for each of the declaration's services, in their order, what the function its contract names answered; the
+ * entry of a service of bytes functions is not read. Required unless there is no service.
+ * @param table_count how many entries `tables` has, which must be the declaration's `service_count`.
+ * @param refusal as for weivel_standard_library_check; its `path` is the service, as `services[1]`, the later of two that
+ * share a table.
+ * @return as weivel_standard_library_check answers, a service the text does not hold being REFUSED too, and MALFORMED for
+ * missing tables or another number of them.
+ */
+WEIVEL_STANDARD_API weivel_status weivel_standard_library_check_tables(const weivel_standard_library *library,
+                                                                       const weivel_standard_contracts *contracts,
+                                                                       const void *const *tables, size_t table_count,
+                                                                       weivel_standard_refusal *refusal);
 
 #endif
