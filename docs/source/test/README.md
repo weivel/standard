@@ -35,6 +35,9 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [description_fixture.h](../../../test/description_fixture.h) - the fixture's types and the faults the tests plant
 - [description_memory_test.c](../../../test/description_memory_test.c) - the description check with each allocation failing in turn
 - [description_test.c](../../../test/description_test.c) - the description check: what it accepts and each fault it refuses
+- [echo/](echo/) - a library of bytes functions and tables, whole and faulty, that a host is proven against
+- [echo_test.c](../../../test/echo_test.c) - the echo library's functions and tables, and each table's size against its text
+- [echo_unload_test.c](../../../test/echo_unload_test.c) - the echo library counting when its binary closes
 - [event_bus_memory_test.c](../../../test/event_bus_memory_test.c) - a bus made, used and destroyed with each allocation failing in turn
 - [event_bus_stress_test.c](../../../test/event_bus_stress_test.c) - one bus driven from many threads at once, publishing, delivering, subscribing and releasing, for a thread sanitizer to watch
 - [event_bus_test.c](../../../test/event_bus_test.c) - the event bus: the declaration refusals, the publisher it fills, order, the dropped count, release from every thread, close, and a payload that outlives the publisher's tree
