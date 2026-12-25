@@ -33,9 +33,18 @@ run_calls("a size changed" changes-the-size ${CALLED}/called.calls 1 "which is t
 run_calls("a refused answer filled" fills-a-refused-answer ${CALLED}/called.calls 1
     "`answer` was filled, and an answer is filled on ok alone")
 run_calls("a release that does nothing" frees-nothing ${CALLED}/called.calls 1 "`release_shelved` left the struct filled")
+run_calls("a size too small in an answer" says-a-small-size ${CALLED}/called.calls 1
+    "`answer.book` states a `size` of 0, and its first shape ends at")
+run_calls("a count too far" counts-too-far ${CALLED}/called.calls 1 "`answer.book.places` holds")
+run_calls("a count too far no line names" counts-too-far-unnamed ${CALLED}/called.calls 1
+    "`authors` counts more items than any memory holds")
 run_calls("a handle not given" answers-no-shelf ${CALLED}/called.calls 1
     "line 10: called.shelves living: `$opened` was not given by its line, so nothing was called")
-run_calls("an end of the program" ends-the-program ${CALLED}/called.calls 9 "line 25: called.shelves later")
+run_calls("an end of the program" ends-the-program ${CALLED}/called.calls 1
+    "line 25: called.shelves later: the library ended the program, with the code 9")
+run_calls("a call that never comes back" never-comes-back ${CALLED}/called.calls 1
+    "line 25: called.shelves later: nothing came back for 1 seconds" --wait 1)
+run_calls("no such wait" "" ${CALLED}/called.calls 2 "usage" --wait never)
 
 # The file with one line more at its end, which is wrong. Codes: 1 the library answers otherwise, 2 the file is refused.
 function(run_line name line wanted_code wanted_words)
@@ -74,6 +83,7 @@ run_line("a name nobody gives" "called.shelves living {\"shelf\": \"$never\"} ok
 run_line("a name released" "called.shelves living {\"shelf\": \"$opened\"} ok" 2
     "uses a name after the line that released it")
 run_line("a name given twice" "called.shelves open {} ok {\"shelf\": \"$held\"}" 2 "gives a name that is given already")
+run_line("a handle called" "$held later {} ok" 2 "hand the handle in as its input")
 run_line("a name of another type" "called.shelves living {\"shelf\": \"$reader\"} ok" 2 "stands for something else")
 run_line("an answer on none" "called.shelves echo {\"value\": {\"$none\": true}} none {\"answer\": 1}" 2
     "expects what its status leaves unfilled")
@@ -90,6 +100,20 @@ file(WRITE ${WORK}/without.calls "${without}")
 run_calls("an operation never called" "" ${WORK}/without.calls 1 "called.shelves later was never called")
 file(WRITE ${WORK}/without.calls "${without}called.shelves later {} ok\n")
 run_calls("an answer never compared" "" ${WORK}/without.calls 1 "no line that ends `ok` compares it")
+
+set(excused "weivel-calls 1\n")
+foreach(operation open living read echo judge release_shelf release_tree later)
+    string(APPEND excused "uncalled called.shelves ${operation} \"not here\"\n")
+endforeach()
+file(WRITE ${WORK}/empty.calls "${excused}called.shelves shelve {\"book\": {}} refused\n"
+    "called.shelves shelve {\"book\": {\"weight\": 1}} ok {\"answer\": {}}\n")
+run_calls("an answer named and not compared" "" ${WORK}/empty.calls 1
+    "called.shelves shelve answers something, and no line that ends `ok` compares it")
+file(WRITE ${WORK}/none.calls "${excused}uncalled called.shelves shelve \"not here\"\n"
+    "uncalled called.shelves release_shelved \"not here\"\nuncalled called.shelves release_refusal \"not here\"\n")
+run_calls("everything left out" "" ${WORK}/none.calls 1 "no line calls anything")
+file(WRITE ${WORK}/none.calls "weivel-calls 1\n")
+run_calls("no call at all" "" ${WORK}/none.calls 1 "no line calls anything")
 string(REPLACE "weivel-calls 1" "weivel-calls 2" newer "${calls}")
 file(WRITE ${WORK}/newer.calls "${newer}")
 run_calls("a newer form" "" ${WORK}/newer.calls 2 "a form this program does not know")

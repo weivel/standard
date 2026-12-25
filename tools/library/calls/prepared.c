@@ -65,7 +65,8 @@ static int find_table(preparing *state, giving *giving, prepared_call *call) {
         return 0;
     }
     if (name->definition == NULL) {
-        return refuse_line(state, call->line, "is called on a handle", "call a table a line's answer gave");
+        return refuse_line(state, call->line, "is called on a handle, which has no operations",
+                           "call the contract's operation and hand the handle in as its input");
     }
     call->through = name;
     call->table = covered_add(state->from, &state->file->tables, name->definition, name->definition->definition, NULL);

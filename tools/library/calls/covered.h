@@ -52,7 +52,7 @@ covered_table *covered_named(covered_table *tables, const char *name);
 /** Whether a caller of the age knows the operation. */
 int covered_is_known(const covered_table *table, size_t operation, caller_age age);
 
-/** Notes what a line compares of an operation's answers. */
+/** Notes which of an operation's answers a line compares, and with which members. */
 void covered_note(arena *from, covered_table *table, size_t operation, const field_list *answers,
                   const weivel_json_value *compared);
 

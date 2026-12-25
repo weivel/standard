@@ -30,6 +30,39 @@ const description_t *nested_named(const description_t *description, const char *
     return NULL;
 }
 
+static int is_reference(const weivel_standard_described_member *member) {
+    return member->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE || member->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION;
+}
+
+/** Whether a member of the type at `at` is a reference, or a struct marked as leading to one. */
+static int leads_by_a_member(const description_t *description, const unsigned char *marks, size_t at) {
+    const type_t *type = &description->types[at];
+    size_t member;
+    for (member = 0; member < type->member_count; member++) {
+        const type_t *held = type_named(description, type->members[member].type);
+        if (is_reference(&type->members[member]) || (held != NULL && marks[held - description->types])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int type_leads_to_a_reference(arena *from, const description_t *description, const char *name) {
+    unsigned char *marks = arena_take(from, description->type_count, 1);
+    int has_marked = marks != NULL;
+    size_t at;
+    while (has_marked) {
+        has_marked = 0;
+        for (at = 0; at < description->type_count; at++) {
+            if (!marks[at] && leads_by_a_member(description, marks, at)) {
+                marks[at] = 1;
+                has_marked = 1;
+            }
+        }
+    }
+    return marks != NULL && marks[type_named(description, name) - description->types];
+}
+
 size_t operation_named(const description_t *description, const char *name) {
     size_t at = 0;
     while (at < description->operation_count && (name == NULL || strcmp(description->operations[at].name, name) != 0)) {

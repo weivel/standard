@@ -63,6 +63,9 @@ size_t field_count_of(const field_list *fields, const field *counted);
 const weivel_standard_described_type *type_named(const weivel_standard_description *description, const char *name);
 const weivel_standard_description *nested_named(const weivel_standard_description *description, const char *name);
 
+/** Whether the struct holds or leads to a handle or a table, so an answer of it is to be walked; marks the way there. */
+int type_leads_to_a_reference(arena *from, const weivel_standard_description *description, const char *name);
+
 /** The place of the operation `name` in the description, or its operation_count. */
 size_t operation_named(const weivel_standard_description *description, const char *name);
 

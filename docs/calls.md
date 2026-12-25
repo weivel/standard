@@ -42,8 +42,8 @@ uncalled example.words reset "ends the program"
 | `value` | plain JSON; `{"$none": true}` is no value at all, which is not the value null |
 | `handle`, `definition` | `"$name"` or `null`; a table handed in is the list of calls it hears |
 
-As an answer `"$name"` keeps what was answered, and a later line hands it in, or calls a kept table by beginning with
-`$name` in the contract's place. Anywhere else a text that begins with `$` is a text. Kept handles are released when the
+As an answer `"$name"` keeps what was answered, and a later line hands it in. A kept table is also called, by a line that
+begins with `$name` in the contract's place; a handle has no operations and is only ever handed in. Anywhere else a text that begins with `$` is a text. Kept handles are released when the
 file ends, the last one first, or by a line that calls their release, after which the name is gone.
 
 A table handed in is `[{"<operation>": {<arguments>}, "answers": "<status>"}, ...]`: the calls it must hear, in order.
@@ -57,17 +57,21 @@ After each call:
 - An answer is filled on `ok` alone and a refusal on `refused` alone.
 - Nothing is written behind the `size` its caller set.
 - A struct's release empties it and keeps its `size`, and does nothing for an empty one and for NULL.
+- A struct inside an answer states a `size` that reaches its first shape and every member the line names, and no list
+  counts more than memory holds.
 
-At the end the run is red for an operation never called, and for one whose answers no line that ends `ok` compares. It
-prints members never compared, and operations so alike that only the lines tell them apart.
+At the end the run is red for an operation never called, for one whose answers no line that ends `ok` compares, an empty
+`{}` comparing nothing, and for a file without a single call. It prints members never compared, and operations so alike
+that only the lines tell them apart.
 
 `--caller older` runs the file as a program built before the library grew: each struct and table ends with its first
 shape, and a line is skipped that gives or calls what such a program does not know. Put those lines last when a line
 after them needs what they do. `--caller newer` runs it as a program whose structs are 16 bytes longer.
 
-The program leaves with 0 when all agrees, 1 when the library answers otherwise, and 2 when the file is wrong. Each
-line is printed before its call, so when a library ends the program, the last line printed is the one that did. It never
-changes the folder it runs in.
+The program leaves with 0 when all agrees, 1 when the library answers otherwise, and 2 when the file is wrong. The
+library runs in a process of its own, in the folder the program was started in. When it ends that process, or prints and
+answers nothing for ten seconds (`--wait <seconds>` says another time), the call it happened in is named. Most often a
+struct is then laid out otherwise than its text says.
 
 ## What it does not reach
 
