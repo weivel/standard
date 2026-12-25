@@ -46,5 +46,5 @@ All lie above what crosses to another process (4096 items, 256 structs).
 
 ## Kept for good
 
-The header lists the six rules by which the form grows. `test/contracts/form-1.contracts` is a text of form 1 with every
+The header lists the six rules by which the form grows. `test/contracts/form-1.txt` is a text of form 1 with every
 word of it and marked lines at every depth. It is never changed, and every later reader must read it as this one does.
