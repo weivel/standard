@@ -42,6 +42,10 @@ only the library's own text names it, while a table that comes from somewhere el
 copied again at a later revision, never at an earlier one. A line an older reader may pass over breaks nothing, and
 adding or changing one still asks for a new revision.
 
+A record of an earlier form, which has no first and last line, is not read. `weivel-record replace` writes it anew and
+compares nothing, so a break in the same change would go unseen: first run the `weivel-record` that wrote the record and
+see it find nothing broken, then replace the record in a commit that holds nothing else.
+
 The record holds no offset and no size, so one is right on every platform. The standard holds its own services to one,
 `contracts/recorded.txt`, from the declaration beside it. `weivel.scope` and `weivel.host` are not in it: the standard
 exports no description of either, since each library serving one describes it itself.

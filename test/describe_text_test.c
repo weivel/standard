@@ -207,6 +207,129 @@ static void refuses(const refused_text *refused) {
     release_described(&made);
 }
 
+/* Copies of a nested contract that do not agree. */
+
+#define TAKING(name, revision, first_shape, functions)                                                             \
+    "/** First shape ends at `" first_shape "`. @revision " revision " */\ntypedef struct " name                     \
+    " {\n    uint32_t size;\n    void *context;\n" functions "} " name ";\n"
+#define WRITE "    weivel_status (*write)(void *context, const char *line);\n"
+#define FLUSH "    weivel_status (*flush)(void *context);\n"
+#define HEADER_LOG_1 TAKING("log_t", "1", "write", WRITE)
+#define HEADER_LOG_2 TAKING("log_t", "2", "write", WRITE FLUSH)
+#define ANSWERS_LOG "    weivel_status (*log)(void *context, const log_t **log);\n"
+#define ANSWERS_MID "    weivel_status (*mid)(void *context, const mid_t **mid);\n"
+#define HEADER_MID TAKING("mid_t", "1", "log", ANSWERS_LOG)
+
+#define CONTEXT "  parameter context context input none - - -\n"
+#define TABLE(name) \
+    "struct " name " " name " sized 2\n  member size u32 none - - -\n  member context context none - - -\n"
+#define TEXT_WRITE "operation log_t write status\n" CONTEXT "  parameter line text input none - - -\n"
+#define TEXT_FLUSH "operation log_t flush status\n" CONTEXT
+#define TEXT_LOG(revision, functions) \
+    "contract x.log " revision "\n  provided-by-plugins\ndefinition log_t 1\n" functions TABLE("log_t")
+#define NESTED_LOG(id, revision, functions) \
+    "definition log_t 1\n  of " id " " revision "\n" functions TABLE("log_t")
+#define TEXT_MID(log)                                                                                              \
+    "contract b.mid 1\n  provided-by-plugins\ndefinition mid_t 1\noperation mid_t log status\n" CONTEXT             \
+    "  parameter log definition answer none log_t - -\n" TABLE("mid_t") log
+
+/** `a_t`, described from `header` with the texts beside it: what the text then holds, or why it is refused. */
+typedef struct copied_case {
+    const char *name;
+    const char *header;
+    const char *texts[2];
+    const char *wanted;
+    int is_refused;
+} copied_case;
+
+static const copied_case COPIED[] = {
+    {"the header at the text's revision", HEADER_LOG_1 TAKING("a_t", "1", "log", ANSWERS_LOG),
+     {TEXT_LOG("1", TEXT_WRITE)}, "  of x.log 1\n", 0},
+    {"a header older than the text", HEADER_LOG_1 TAKING("a_t", "1", "log", ANSWERS_LOG),
+     {TEXT_LOG("2", TEXT_WRITE TEXT_FLUSH)}, "`log_t` is declared here at revision 1, and the text given holds `x.log` at 2", 1},
+    {"a header newer than the text", HEADER_LOG_2 TAKING("a_t", "1", "log", ANSWERS_LOG),
+     {TEXT_LOG("1", TEXT_WRITE)}, "`log_t` is declared here at revision 2, and the text given holds `x.log` at 1", 1},
+    {"a header that differs at one revision",
+     TAKING("log_t", "1", "write", WRITE FLUSH) TAKING("a_t", "1", "log", ANSWERS_LOG),
+     {TEXT_LOG("1", TEXT_WRITE)}, "`log_t` is declared here otherwise than the text given says of `x.log` 1: `flush`", 1},
+    {"a header that differs deeper", HEADER_LOG_2 HEADER_MID TAKING("a_t", "1", "mid", ANSWERS_MID),
+     {TEXT_MID(NESTED_LOG("x.log", "1", TEXT_WRITE)), TEXT_LOG("2", TEXT_WRITE TEXT_FLUSH)},
+     "`mid_t` is declared here otherwise than the text given says of `b.mid` 1: `log_t`", 1},
+    {"one name in two texts, alike", TAKING("a_t", "1", "log", ANSWERS_LOG),
+     {TEXT_LOG("1", TEXT_WRITE), TEXT_LOG("1", TEXT_WRITE)}, "  of x.log 1\n", 0},
+    {"one name in two texts, at two revisions",
+     TAKING("a_t", "1", "log", ANSWERS_LOG),
+     {TEXT_LOG("1", TEXT_WRITE), TEXT_LOG("2", TEXT_WRITE TEXT_FLUSH)},
+     "the texts given hold `log_t` twice and differ in the revision", 1},
+    {"two revisions meeting, the later first", TAKING("a_t", "1", "log", ANSWERS_LOG ANSWERS_MID),
+     {TEXT_MID(NESTED_LOG("x.log", "1", TEXT_WRITE)), TEXT_LOG("2", TEXT_WRITE TEXT_FLUSH)},
+     "`log_t` is nested twice, at `x.log` 2 and `x.log` 1", 1},
+    {"two revisions meeting, the earlier first", TAKING("a_t", "1", "log", ANSWERS_MID ANSWERS_LOG),
+     {TEXT_MID(NESTED_LOG("x.log", "1", TEXT_WRITE)), TEXT_LOG("2", TEXT_WRITE TEXT_FLUSH)},
+     "`log_t` is nested twice, at `x.log` 1 and `x.log` 2", 1},
+    {"two contracts of one shape meeting", TAKING("a_t", "1", "log", ANSWERS_MID ANSWERS_LOG),
+     {TEXT_MID(NESTED_LOG("y.log", "1", TEXT_WRITE)), TEXT_LOG("1", TEXT_WRITE)},
+     "`log_t` is nested twice, at `y.log` 1 and `x.log` 1", 1},
+    {"one revision meeting itself", TAKING("a_t", "1", "log", ANSWERS_MID ANSWERS_LOG),
+     {TEXT_MID(NESTED_LOG("x.log", "1", TEXT_WRITE)), TEXT_LOG("1", TEXT_WRITE)}, "  of x.log 1\n", 0},
+};
+
+static weivel_standard_contracts *read_lines(const char *lines) {
+    built_text text = built_begin("weivel-contracts 1\n");
+    weivel_standard_contracts *contracts;
+    built_add(&text, "%s", lines);
+    contracts = read_text(built_end(&text));
+    built_release(&text);
+    return contracts;
+}
+
+static describe_outcome describe_copying(const char *header, const weivel_standard_contracts *const *texts,
+                                         size_t count, written_text *text, describe_refusal *refusal) {
+    static const char *const PATH = "made.h";
+    const size_t length = strlen(header);
+    const describe_contract_request request = {"a.b", "a_t", MADE, NULL, texts, count};
+    const char *named[2 * 2];
+    describe_names names = describe_names_of_the_standard();
+    describe_model model;
+    describe_outcome outcome;
+    size_t at;
+    for (at = 0; at < count; at++) {
+        size_t held = 0;
+        named[names.elsewhere_count++] = weivel_standard_contracts_all(texts[at], &held)[0].description->definition;
+    }
+    names.elsewhere = named;
+    outcome = describe_read_texts(&model, &PATH, &header, &length, 1, &names, refusal);
+    if (outcome == DESCRIBE_DONE) {
+        outcome = describe_contract(&model, &request, text, refusal);
+        describe_model_release(&model);
+    }
+    return outcome;
+}
+
+static void copies(const copied_case *item) {
+    weivel_standard_contracts *texts[2] = {NULL, NULL};
+    describe_refusal refusal = {NULL, 0, NULL};
+    written_text text = {NULL, 0, 0, 0};
+    size_t count = 0;
+    describe_outcome outcome;
+    const char *said;
+    while (count < 2 && item->texts[count] != NULL) {
+        texts[count] = read_lines(item->texts[count]);
+        count++;
+    }
+    outcome = describe_copying(item->header, (const weivel_standard_contracts *const *)texts, count, &text, &refusal);
+    said = item->is_refused ? refusal.message : text.bytes;
+    if (outcome != (item->is_refused ? DESCRIBE_REFUSED : DESCRIBE_DONE) || strstr(said, item->wanted) == NULL) {
+        fprintf(stderr, "%s: outcome %d, wanted \"%s\", said \"%s%s\"\n", item->name, (int)outcome, item->wanted,
+                refusal.message == NULL ? "" : refusal.message, text.bytes == NULL ? "" : text.bytes);
+        check_failures++;
+    }
+    describe_refusal_release(&refusal);
+    written_release(&text);
+    weivel_standard_contracts_release(texts[0]);
+    weivel_standard_contracts_release(texts[1]);
+}
+
 /* Putting texts together. */
 
 static void joins_the_texts_of_a_library(void) {
@@ -251,6 +374,9 @@ int main(void) {
     }
     for (at = 0; at < sizeof REFUSED / sizeof REFUSED[0]; at++) {
         refuses(&REFUSED[at]);
+    }
+    for (at = 0; at < sizeof COPIED / sizeof COPIED[0]; at++) {
+        copies(&COPIED[at]);
     }
     joins_the_texts_of_a_library();
     return check_summary("describe_text_test");

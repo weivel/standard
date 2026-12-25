@@ -44,8 +44,8 @@ answer and releases it as any answer it could not read, so a consumer never mist
 empty one.
 
 A struct may point at its own type, or at one reaching it, through a pointer or an array, as a tree of blocks holds its
-blocks, so a binding following one walks a struct it may already be inside. A struct holding itself by value has no
-finite size and is refused.
+blocks (a header can only say the first, see [below](#as-a-text)), so a binding following one walks a struct it may
+already be inside. A struct holding itself by value has no finite size and is refused.
 
 ## How long a definition handed in lives
 
@@ -160,10 +160,21 @@ the same headers in place of a source, with one of `--answered-by <function>`, `
 `--made-at-run-time` saying where the table comes from. The definition's header must state an `@revision`. A definition
 it nests that is a contract of its own is copied from the text describing it, given with `--text-of`, with that
 contract's id and revision; without that text it is refused, since a header does not say an id. `weivel-describe --join
-<file> <text>...` puts several texts together into the one a library carries. Both write only what the reader accepts.
+<file> <text>...` puts several texts together into the one a library carries, without the marked lines (`?`) of a text
+written by hand. Both write only what the reader accepts and reads back as it was meant.
+
+Nothing is chosen silently where two sources disagree. A nested contract the headers declare as well must stand there at
+the revision and with the content the given text has, since the library is compiled with the header. Two texts that say
+different things of one definition, and two versions of one definition meeting in what a contract nests, are refused too.
 
 A preprocessor line that may move a struct's members refuses the header, in either use: a `#pragma` not known to be
-harmless, `_Pragma`, `__pragma` or an include of `pshpack*.h`.
+harmless, `_Pragma`, `__pragma` or an include of `pshpack*.h`. A header of the project's own that packs what follows its
+include is not noticed; the layout test finds it.
+
+Structs that point at each other in a ring cannot be described from a header, because C asks for one of them to be
+declared ahead of its body and the reader takes a struct declared without a body for an opaque handle. One struct
+pointing at itself is no such ring. Write the text of such a contract by hand, which the reader of texts accepts, or let
+one struct name the other by its place in an array instead of pointing at it.
 
 ## In a build
 

@@ -99,11 +99,11 @@ static const compared_case COMPARED[] = {
     {"a struct an operation takes behind a pointer that grew", "contract a 1\n" ONE TAKES("pointer", "struct") NOTE,
      "contract a 2\n" ONE TAKES("pointer", "struct") NOTE_GROWN, RECORD_GROWN, NULL},
     {"a record whose first line is damaged", "ontract a 1\n" ONE TWO, "contract a 1\n" ONE, RECORD_UNREADABLE,
-     "the record is damaged"},
+     "the record is damaged, or of an earlier form"},
     {"a record whose contract lost its revision", "contract a\n" ONE TWO, "contract a 1\n" ONE, RECORD_UNREADABLE,
-     "the record is damaged"},
+     "the record is damaged, or of an earlier form"},
     {"a record with a line of no kind", "contract a 1\n" ONE "  paramter\n", "contract a 1\n" ONE, RECORD_UNREADABLE,
-     "the record is damaged"},
+     "the record is damaged, or of an earlier form"},
     {"a struct behind a pointer that grew", "contract a 1\n" ONE NOTE HOLDER("pointer", "struct"),
      "contract a 2\n" ONE NOTE_GROWN HOLDER("pointer", "struct"), RECORD_GROWN, NULL},
     {"an enum with an entry more", "contract a 1\n" ONE ENUM, "contract a 2\n" ONE ENUM "  entry SHOUT 3\n",
@@ -183,7 +183,7 @@ static void refuses_a_damaged_record(void) {
     for (at = 0; at < sizeof DAMAGED / sizeof DAMAGED[0]; at++) {
         written_text why = {NULL, 0, 0, 0};
         CHECK(record_compare(&source, DAMAGED[at], current.bytes, &why) == RECORD_UNREADABLE);
-        check_reason("a damaged record", &why, "the record is damaged");
+        check_reason("a damaged record", &why, "the record is damaged, or of an earlier form");
         written_release(&why);
     }
     written_release(&current);

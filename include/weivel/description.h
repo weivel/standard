@@ -335,7 +335,10 @@ typedef struct weivel_standard_description {
 /** How deep `definitions` may nest below the description checked: a description nested deeper is refused. */
 #define WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT 8
 
-/** How many structs, each pointed at by the one before, a cancelling operation's input may lead through. */
+/**
+ * How many structs, each pointed at by the one before, a cancelling operation's input may lead through. It may rise and
+ * never falls.
+ */
 #define WEIVEL_STANDARD_DESCRIPTION_CANCEL_DEPTH_LIMIT 64
 
 /**

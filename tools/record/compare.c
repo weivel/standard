@@ -3,7 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DAMAGED "the record is damaged, so nothing can be compared with it: bring back the one last committed"
+#define DAMAGED \
+    "the record is damaged, or of an earlier form, so nothing can be compared with it: bring back the one last "       \
+    "committed, or, for an earlier form, write it anew with `weivel-record replace` in a commit of its own, once the " \
+    "weivel-record that wrote it finds nothing broken"
 
 /** Whole lines, from `start` up to `end`. */
 typedef struct span {

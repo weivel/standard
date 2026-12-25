@@ -106,12 +106,13 @@ static int check_tables(const carried_library *carried, written_text *why) {
 
 /* Copies of the standard's contracts. */
 
+static const standards_contract OWN[] = {{"weivel.config", weivel_standard_config_description},
+                                         {"weivel.secrets", weivel_standard_secrets_description},
+                                         {"weivel.paths", weivel_standard_paths_description},
+                                         {"weivel.log", weivel_standard_log_description},
+                                         {"weivel.events", weivel_standard_events_description}};
+
 static const weivel_standard_description *standards_description(const char *id) {
-    static const standards_contract OWN[] = {{"weivel.config", weivel_standard_config_description},
-                                             {"weivel.secrets", weivel_standard_secrets_description},
-                                             {"weivel.paths", weivel_standard_paths_description},
-                                             {"weivel.log", weivel_standard_log_description},
-                                             {"weivel.events", weivel_standard_events_description}};
     size_t at;
     for (at = 0; at < sizeof OWN / sizeof OWN[0]; at++) {
         if (strcmp(OWN[at].id, id) == 0) {
@@ -174,13 +175,44 @@ static int check_copy(const char *id, const weivel_standard_description *copy, w
     return verdict == RECORD_SAME || verdict == RECORD_GROWN;
 }
 
-static int check_nested_copies(const carried_library *carried, const weivel_standard_description *description,
-                               written_text *why) {
+/** A standard contract's definition, or one of another contract in the same text. */
+static int is_a_contracts(const carried_library *carried, const char *definition) {
+    size_t count = 0;
+    const weivel_standard_contract *all = weivel_standard_contracts_all(carried->contracts, &count);
+    size_t at;
+    for (at = 0; at < count; at++) {
+        if (strcmp(all[at].description->definition, definition) == 0) {
+            return 1;
+        }
+    }
+    for (at = 0; at < sizeof OWN / sizeof OWN[0]; at++) {
+        if (strcmp(OWN[at].describe()->definition, definition) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Without its line a copy counts as no contract, at revision 0, and no plugin would be held to it. */
+static int says_its_origin(const carried_library *carried, const weivel_standard_description *nested,
+                           const char *within, written_text *why) {
+    if (!is_a_contracts(carried, nested->definition)) {
+        return 1;
+    }
+    written_put(why, "`%s` below `%s` says no contract it was copied from. Fix: write `of <id> <revision>` below its "
+                "`definition` line",
+                nested->definition, within);
+    return 0;
+}
+
+static int check_nested_copies(const carried_library *carried, const char *within,
+                               const weivel_standard_description *description, written_text *why) {
     size_t at;
     for (at = 0; at < description->definition_count; at++) {
         const weivel_standard_description *nested = description->definitions[at];
         const char *id = weivel_standard_contract_origin(carried->contracts, nested);
-        if ((id != NULL && !check_copy(id, nested, why)) || !check_nested_copies(carried, nested, why)) {
+        if (!(id != NULL ? check_copy(id, nested, why) : says_its_origin(carried, nested, within, why)) ||
+            !check_nested_copies(carried, within, nested, why)) {
             return 0;
         }
     }
@@ -193,7 +225,7 @@ static int check_copies(const carried_library *carried, written_text *why) {
     size_t at;
     for (at = 0; at < count; at++) {
         if (!check_copy(all[at].id, all[at].description, why) ||
-            !check_nested_copies(carried, all[at].description, why)) {
+            !check_nested_copies(carried, all[at].id, all[at].description, why)) {
             return 0;
         }
     }

@@ -38,7 +38,9 @@ int describe_is_elsewhere(const describe_contract_request *request, const char *
 /**
  * Writes the text of the one contract into the empty `text`. REFUSED, at the definition, when its header states no
  * `@revision`, when a definition it nests is a contract of its own that no text of `elsewhere` holds, or when it reaches
- * itself; as describe_reach_of refuses; and with no file when the reader refuses what was written.
+ * itself; when the headers declare a nested contract otherwise than the text holding it; and as describe_reach_of
+ * refuses. REFUSED with no file when the texts say two things of one contract, when two versions of one definition meet
+ * in what is nested, and when the reader refuses what was written or reads it otherwise.
  */
 describe_outcome describe_contract(const describe_model *model, const describe_contract_request *request,
                                    written_text *text, describe_refusal *refusal);

@@ -6,7 +6,7 @@ endif()
 
 # What weivel-describe, weivel-record and weivel-library share: the writer of a text of contracts, and loading a library.
 function(contracts_library target standard)
-    add_library(${target} STATIC ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/carried.c ${CMAKE_CURRENT_SOURCE_DIR}/written.c
+    add_library(${target} STATIC ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/carried.c ${CMAKE_CURRENT_SOURCE_DIR}/compared.c ${CMAKE_CURRENT_SOURCE_DIR}/written.c
         ${CONTRACTS_LOADED_SOURCE})
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(${target} PUBLIC ${standard} ${CMAKE_DL_LIBS})

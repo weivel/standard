@@ -39,11 +39,20 @@ it, or the library itself, which makes one for each plugin at run time.
 ## What the reader refuses
 
 A fault is refused with the number of its line. Beyond a word, kind or column it does not know, it refuses another order
-than the form's, anything given twice, one function answering two contracts, a definition that reaches itself, one nothing reaches, and a text without its
-last line, which counts the lines before it. Four limits bound what a text can cost: 1024 contracts, 1024 structs in one
-definition, 32 structs held by value one inside the other, and 16384 lines in one contract once a definition nested in
-several is counted in each. They may rise and never fall, and a text at every one of them is read on a stack of
-128 KiB.
+than the form's, anything given twice, one function answering two contracts, a definition that reaches itself, one
+nothing reaches, and a text without its last line, which counts the lines before it.
+
+These limits bound what a text can cost. They may rise and never fall, and a text at every one of them is read on a
+stack of 128 KiB:
+
+| what | at most |
+|---|---|
+| contracts in a text | 1024 |
+| lines in a contract, a definition nested in several counted in each | 16384 |
+| structs in a definition | 1024 |
+| structs held by value, one inside the other | 32 |
+| definitions nested below a contract's own, one inside the other | 8 |
+| structs one behind the other that an input of a cancelling operation leads through | 64 |
 
 `test/fuzz/contracts_read_fuzz.c` is a libFuzzer harness for the reader, built with `-DWEIVEL_STANDARD_FUZZ=ON` under
 clang and begun from the texts of `test/contracts`.
@@ -54,16 +63,24 @@ clang and begun from the texts of `test/contracts`.
 
 - `check <library.json> [<library>]` loads the library beside the declaration, or the one named, and says whether the
   declaration and the text agree, every function is exported, each table has the size the text gives it and answers one
-  contract, and each contract copied from the standard says what the standard's does. An older revision passes when all
-  it says still stands.
+  contract, and each contract copied from the standard says what the standard's does. A copy without its `of` line is
+  refused when it is named like a contract of the standard's or of the same text.
 - `layout` prints every size and offset on this machine, of the standard's own structs ([structs.md](structs.md)) or of a
   library's or a text's.
 - `header` writes a C header of the contracts, which `weivel-describe` reads back as the same text when each struct
-  stands in the text after those it needs. A name C keeps for itself, and one name for two things, is refused.
+  stands in the text after those it needs. Structs that point at each other in a ring never can, and their header is
+  valid C that `weivel-describe` refuses. A name C keeps for itself, and one name for two things, is refused.
 - `text` prints the text a library carries.
 
 A text may be written by hand, by a generator of the library's language, or by `weivel-describe --text` from a C header
-([descriptions.md](descriptions.md)).
+([descriptions.md](descriptions.md)). Two things only its author can keep true:
+
+- **A revision too low for what the copy holds is accepted.** `check` lets a copy of an earlier revision pass when all it
+  says still stands, since a later revision only adds. It knows the newest revision alone, so a copy that says
+  `of weivel.config 1` and holds what revision 2 added passes as well. A plugin built from it asks for revision 1, may be
+  given a host at revision 1, and misses what it was built with. Copy a contract whole from one text, its `of` line
+  included, and never change the number by hand.
+- **The arguments of a function** are held to the text by a test that calls it, and by nothing else.
 
 ## Kept for good
 

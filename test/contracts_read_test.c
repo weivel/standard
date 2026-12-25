@@ -265,6 +265,7 @@ static const edit EDITS[] = {
     {"a marked line at a depth of its own", "\n  blocks\n", "\n  blocks\n      ? new\n", "      ? new", NULL, INVALID},
     {"a marked line indented by three", "\n  blocks\n", "\n  blocks\n   ? new\n", "   ? new", NULL, INVALID},
     {"a mark that touches its word", "\n  blocks\n", "\n  blocks\n  ?new\n", "  ?new", NULL, INVALID},
+    {"a marked word of the form after two blanks", "\n  blocks\n", "\n  blocks\n  ?  blocks\n", "  ?  blocks", NULL, INVALID},
     {"a marked line with a control character", "\n  blocks\n", "\n  blocks\n  ? a\tb\n", "  ? a\tb", NULL, INVALID},
     {"a control character below a marked line", "\n  blocks\n", "\n  blocks\n  ? new\n    a\tb\n", "    a\tb", NULL,
      INVALID},
