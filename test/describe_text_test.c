@@ -56,6 +56,17 @@ static const text_case CASES[] = {
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
     {"wire.txt", "wire.stoppable-subscriptions", "stoppable_subscriptions", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.takes-definition", "takes_definition", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.answers-definition", "answers_definition", PLUGINS, NULL,
+     {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.carries-definition", "carries_definition", PLUGINS, NULL,
+     {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.ninefold", "ninefold", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.subscriptions", "subscriptions", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.takes-offer", "takes_offer", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.cancellable", "cancellable", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.txt", "wire.receipt-cancellable", "receipt_cancellable", PLUGINS, NULL,
+     {SERVICES, TESTS "/wire/kinds.h"}, NULL},
 };
 
 static size_t header_count(const char *const *headers) {
