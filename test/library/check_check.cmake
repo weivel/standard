@@ -91,6 +91,9 @@ refuses_carried("a copy of the standard's that is another" "  parameter key text
 refuses_carried("a copy of a later revision than the standard has" "of weivel.config 1" "of weivel.config 9"
     "revision 9 of `weivel.config`")
 
+refuses_carried("a copy of the standard's that lost its line" "  of weivel.config 1\n" ""
+    "`weivel_standard_config` below `carried.scope` says no contract it was copied from")
+
 # Two contracts whose functions answer one table.
 string(REGEX MATCH "contract carried.counter.*\ncontract carried.heard" counter "${text}")
 string(REPLACE "\ncontract carried.heard" "" counter "${counter}")

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "compared.h"
 #include "contract_layout.h"
 #include "contract_origins.h"
 #include "reading.h"
@@ -314,6 +315,61 @@ static made_definition *find_made(making *state, const char *name) {
     return NULL;
 }
 
+static compared_side side_of(const describe_contract_request *request, const description_t *description) {
+    const compared_side side = {description, origin_of, (void *)request};
+    return side;
+}
+
+/** The texts given may repeat a contract, and may not say two things of it. */
+static describe_outcome check_texts_agree(making *state, const weivel_standard_contract *first) {
+    const compared_side chosen = side_of(state->request, first->description);
+    size_t text;
+    size_t at;
+    for (text = 0; text < state->request->elsewhere_count; text++) {
+        size_t count = 0;
+        const weivel_standard_contract *all = weivel_standard_contracts_all(state->request->elsewhere[text], &count);
+        for (at = 0; at < count; at++) {
+            const compared_side other = side_of(state->request, all[at].description);
+            const char *differs;
+            if (strcmp(all[at].description->definition, first->description->definition) != 0) {
+                continue;
+            }
+            differs = compared_difference(&chosen, &other);
+            differs = strcmp(all[at].id, first->id) != 0     ? "the id"
+                      : all[at].revision != first->revision ? "the revision"
+                                                             : differs;
+            if (differs != NULL) {
+                return describe_refuse(state->refusal, NULL, 0,
+                                       "the texts given hold `%s` twice and differ in %s; give the one this header was "
+                                       "written with",
+                                       first->description->definition, differs);
+            }
+        }
+    }
+    return DESCRIBE_DONE;
+}
+
+/** The library is compiled with the header, so a text saying otherwise promises a table the library does not fill. */
+static describe_outcome check_against_header(making *state, const describe_type *type,
+                                             const weivel_standard_contract *elsewhere,
+                                             const description_t *declared) {
+    const compared_side header = side_of(state->request, declared);
+    const compared_side text = side_of(state->request, elsewhere->description);
+    const char *differs;
+    if (declared->revision != elsewhere->revision) {
+        return describe_refuse(state->refusal, type->where.file, type->where.line,
+                               "`%s` is declared here at revision %u, and the text given holds `%s` at %u; give the text "
+                               "and the header of one revision",
+                               type->name, (unsigned)declared->revision, elsewhere->id, (unsigned)elsewhere->revision);
+    }
+    differs = compared_difference(&header, &text);
+    return differs == NULL ? DESCRIBE_DONE
+                           : describe_refuse(state->refusal, type->where.file, type->where.line,
+                                             "`%s` is declared here otherwise than the text given says of `%s` %u: `%s` "
+                                             "differs; give the text and the header of one version",
+                                             type->name, elsewhere->id, (unsigned)elsewhere->revision, differs);
+}
+
 /** A contract nested in another is only named by its id, which its header does not say and the text describing it does. */
 static describe_outcome check_nested(making *state, const char *name) {
     const describe_type *type = describe_model_type(state->model, name);
@@ -333,19 +389,11 @@ static describe_outcome check_nested(making *state, const char *name) {
     return DESCRIBE_DONE;
 }
 
-static describe_outcome make_definition(making *state, const char *name, int is_nested, const description_t **made) {
-    const weivel_standard_contract *elsewhere = is_nested ? contract_elsewhere(state->request, name) : NULL;
-    describe_outcome outcome = is_nested && elsewhere == NULL ? check_nested(state, name) : DESCRIBE_DONE;
-    made_definition *slot = find_made(state, name);
-    size_t at;
-    if (outcome != DESCRIBE_DONE) {
-        return outcome;
-    }
-    if (elsewhere != NULL || slot != NULL) {
-        *made = elsewhere != NULL ? elsewhere->description : slot->description;
-        return DESCRIBE_DONE;
-    }
-    at = state->definition_count;
+/** Makes the description of a definition the headers declare, met for the first time. */
+static describe_outcome make_declared(making *state, const char *name, const description_t **made) {
+    describe_outcome outcome;
+    made_definition *slot;
+    size_t at = state->definition_count;
     DESCRIBE_APPEND(state->definitions, state->definition_count, slot);
     if (slot == NULL || (slot->description = take(state, 1, sizeof *slot->description)) == NULL) {
         return DESCRIBE_OUT_OF_MEMORY;
@@ -354,6 +402,110 @@ static describe_outcome make_definition(making *state, const char *name, int is_
     *made = slot->description;
     outcome = make_description(state, name, slot->description);
     state->definitions[at].is_finished = 1;
+    return outcome;
+}
+
+/** Copies a contract from the texts, once they agree on it and, when the headers declare it, with the headers. */
+static describe_outcome copy_definition(making *state, const weivel_standard_contract *elsewhere,
+                                        const description_t **made) {
+    const describe_type *type = describe_model_type(state->model, elsewhere->description->definition);
+    const description_t *declared = NULL;
+    describe_outcome outcome = check_texts_agree(state, elsewhere);
+    *made = elsewhere->description;
+    if (outcome != DESCRIBE_DONE || type == NULL || !type->definition || find_made(state, type->name) != NULL) {
+        return outcome;
+    }
+    outcome = make_declared(state, type->name, &declared);
+    return outcome == DESCRIBE_DONE ? check_against_header(state, type, elsewhere, declared) : outcome;
+}
+
+static describe_outcome make_definition(making *state, const char *name, int is_nested, const description_t **made) {
+    const weivel_standard_contract *elsewhere = is_nested ? contract_elsewhere(state->request, name) : NULL;
+    const made_definition *slot = find_made(state, name);
+    describe_outcome outcome;
+    if (elsewhere != NULL) {
+        return copy_definition(state, elsewhere, made);
+    }
+    outcome = is_nested ? check_nested(state, name) : DESCRIBE_DONE;
+    if (outcome != DESCRIBE_DONE) {
+        return outcome;
+    }
+    if (slot != NULL) {
+        *made = slot->description;
+        return DESCRIBE_DONE;
+    }
+    return make_declared(state, name, made);
+}
+
+/* Definitions met twice. */
+
+/** Every description nested in one, each once, in the order they are met. */
+typedef struct met_definitions {
+    const description_t **items;
+    size_t count;
+} met_definitions;
+
+static describe_outcome meet(met_definitions *met, const description_t *description) {
+    size_t nested;
+    for (nested = 0; nested < description->definition_count; nested++) {
+        const description_t *item = description->definitions[nested];
+        const description_t **slot;
+        size_t at = 0;
+        while (at < met->count && met->items[at] != item) {
+            at++;
+        }
+        if (at < met->count) {
+            continue;
+        }
+        DESCRIBE_APPEND(met->items, met->count, slot);
+        if (slot == NULL) {
+            return DESCRIBE_OUT_OF_MEMORY;
+        }
+        *slot = item;
+        if (meet(met, item) != DESCRIBE_DONE) {
+            return DESCRIBE_OUT_OF_MEMORY;
+        }
+    }
+    return DESCRIBE_DONE;
+}
+
+/** A text holds a definition once, so two that differ would leave one nested where the other belongs. */
+static describe_outcome check_meeting(making *state, const description_t *first, const description_t *second) {
+    const compared_side one = side_of(state->request, first);
+    const compared_side other = side_of(state->request, second);
+    const char *first_id = origin_of((void *)state->request, first);
+    const char *second_id = origin_of((void *)state->request, second);
+    const char *differs = compared_difference(&one, &other);
+    int is_one_contract = first_id == NULL || second_id == NULL ? first_id == second_id
+                                                               : strcmp(first_id, second_id) == 0;
+    if (!is_one_contract || first->revision != second->revision) {
+        return describe_refuse(state->refusal, NULL, 0,
+                               "`%s` is nested twice, at `%s` %u and `%s` %u, and one text holds it once; give texts "
+                               "written with the same revision of it",
+                               first->definition, first_id == NULL ? "no contract" : first_id,
+                               (unsigned)first->revision, second_id == NULL ? "no contract" : second_id,
+                               (unsigned)second->revision);
+    }
+    return differs == NULL ? DESCRIBE_DONE
+                           : describe_refuse(state->refusal, NULL, 0,
+                                             "`%s` is nested twice and differs in `%s`, and one text holds it once; "
+                                             "give texts written with the same version of it",
+                                             first->definition, differs);
+}
+
+static describe_outcome check_meetings(making *state, const description_t *description) {
+    met_definitions met = {NULL, 0};
+    describe_outcome outcome = meet(&met, description);
+    size_t at;
+    size_t before;
+    for (at = 0; outcome == DESCRIBE_DONE && at < met.count; at++) {
+        for (before = 0; outcome == DESCRIBE_DONE && before < at; before++) {
+            if (strcmp(met.items[before]->definition, met.items[at]->definition) == 0) {
+                outcome = check_meeting(state, met.items[before], met.items[at]);
+            }
+        }
+    }
+    weivel_standard_memory_release((void *)met.items);
     return outcome;
 }
 
@@ -368,26 +520,67 @@ static void release_making(making *state) {
 
 /* The text. */
 
-/** Whoever reads the text applies every rule of it, so what the reader refuses is never written. */
-static describe_outcome check_written(const written_text *text, describe_refusal *refusal) {
+static const char *origin_in(void *context, const description_t *nested) {
+    return weivel_standard_contract_origin(context, nested);
+}
+
+/** What a text is to say: its contracts, and who names the ones nested in each. */
+typedef struct meant_contract {
+    const weivel_standard_contract *contract;
+    written_origin origin;
+    void *context;
+} meant_contract;
+
+/** The name of what the reader made otherwise of a contract than was meant, or NULL. */
+static const char *misread(const weivel_standard_contracts *read, const meant_contract *meant) {
+    const weivel_standard_contract *found = weivel_standard_contract_named(read, meant->contract->id);
+    const compared_side written = {meant->contract->description, meant->origin, meant->context};
+    compared_side answered = {NULL, origin_in, (void *)read};
+    if (found == NULL || found->revision != meant->contract->revision || found->table != meant->contract->table) {
+        return meant->contract->id;
+    }
+    answered.description = found->description;
+    return compared_difference(&written, &answered);
+}
+
+/**
+ * Whoever reads the text applies every rule of it, so what the reader refuses is never written, nor what it reads
+ * otherwise than it was meant.
+ */
+static describe_outcome check_written(const written_text *text, const meant_contract *meant, size_t count,
+                                      describe_refusal *refusal) {
     weivel_standard_contracts *read = NULL;
     weivel_standard_refusal why = WEIVEL_INIT(weivel_standard_refusal);
-    weivel_status status =
-        text->failed ? WEIVEL_STATUS_OUT_OF_MEMORY
-                     : weivel_standard_read_contracts(text->bytes, text->length, &read, &why);
+    weivel_status status = weivel_standard_read_contracts(text->bytes, text->length, &read, &why);
     describe_outcome outcome = status == WEIVEL_STATUS_OK ? DESCRIBE_DONE : DESCRIBE_OUT_OF_MEMORY;
-    weivel_standard_contracts_release(read);
+    size_t at;
     if (status == WEIVEL_STATUS_REFUSED) {
         outcome = describe_refuse(refusal, NULL, 0, "the text made of it is refused: %s; %s", why.detail, why.fix);
     }
+    for (at = 0; outcome == DESCRIBE_DONE && at < count; at++) {
+        const char *differs = misread(read, &meant[at]);
+        if (differs != NULL) {
+            outcome = describe_refuse(refusal, NULL, 0,
+                                      "the text made of `%s` reads back otherwise than it was meant, at `%s`, which is a "
+                                      "fault of weivel-describe; report it with the header",
+                                      meant[at].contract->id, differs);
+        }
+    }
+    weivel_standard_contracts_release(read);
     weivel_standard_refusal_release(&why);
     return outcome;
 }
 
-static describe_outcome finish(written_text *text, describe_refusal *refusal) {
+static describe_outcome write_contracts(const meant_contract *meant, size_t count, written_text *text,
+                                        describe_refusal *refusal) {
     describe_outcome outcome;
+    size_t at;
+    written_begin(text);
+    for (at = 0; at < count; at++) {
+        written_contract(text, meant[at].contract, meant[at].origin, meant[at].context);
+    }
     written_end(text);
-    outcome = check_written(text, refusal);
+    outcome = text->failed ? DESCRIBE_OUT_OF_MEMORY : check_written(text, meant, count, refusal);
     if (outcome != DESCRIBE_DONE) {
         written_release(text);
     }
@@ -398,9 +591,8 @@ static describe_outcome write_contract(const describe_contract_request *request,
                                        written_text *text, describe_refusal *refusal) {
     const weivel_standard_contract contract = {request->id, description->revision, request->table,
                                                request->answered_by, description};
-    written_begin(text);
-    written_contract(text, &contract, origin_of, (void *)request);
-    return finish(text, refusal);
+    const meant_contract meant = {&contract, origin_of, (void *)request};
+    return write_contracts(&meant, 1, text, refusal);
 }
 
 static describe_outcome check_revision(const describe_model *model, const char *definition,
@@ -429,28 +621,41 @@ describe_outcome describe_contract(const describe_model *model, const describe_c
         outcome = make_definition(&state, request->definition, 0, &made);
     }
     if (outcome == DESCRIBE_DONE) {
+        outcome = check_meetings(&state, made);
+    }
+    if (outcome == DESCRIBE_DONE) {
         outcome = write_contract(request, made, text, refusal);
     }
     release_making(&state);
     return outcome;
 }
 
-static const char *origin_in(void *context, const description_t *nested) {
-    return weivel_standard_contract_origin(context, nested);
-}
-
 describe_outcome describe_join(const weivel_standard_contracts *const *parts, size_t count, written_text *text,
                                describe_refusal *refusal) {
+    meant_contract *meant = NULL;
+    size_t meant_count = 0;
+    describe_outcome outcome = DESCRIBE_DONE;
     size_t part;
     size_t at;
     memset(refusal, 0, sizeof *refusal);
-    written_begin(text);
-    for (part = 0; part < count; part++) {
+    for (part = 0; outcome == DESCRIBE_DONE && part < count; part++) {
         size_t held = 0;
         const weivel_standard_contract *all = weivel_standard_contracts_all(parts[part], &held);
-        for (at = 0; at < held; at++) {
-            written_contract(text, &all[at], origin_in, (void *)parts[part]);
+        for (at = 0; outcome == DESCRIBE_DONE && at < held; at++) {
+            meant_contract *slot;
+            DESCRIBE_APPEND(meant, meant_count, slot);
+            if (slot == NULL) {
+                outcome = DESCRIBE_OUT_OF_MEMORY;
+            } else {
+                slot->contract = &all[at];
+                slot->origin = origin_in;
+                slot->context = (void *)parts[part];
+            }
         }
     }
-    return finish(text, refusal);
+    if (outcome == DESCRIBE_DONE) {
+        outcome = write_contracts(meant, meant_count, text, refusal);
+    }
+    weivel_standard_memory_release(meant);
+    return outcome;
 }

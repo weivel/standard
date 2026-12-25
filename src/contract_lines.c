@@ -208,7 +208,7 @@ static int is_marked(const char *content) {
 
 /** A mark lets an older reader pass a line over, so it may not stand before a word every reader of form 1 takes. */
 static int check_marked_word(const splitting *state, char *content) {
-    char *word = content + 1 + (content[1] == ' ');
+    char *word = content + 1 + strspn(content + 1, " ");
     contract_word known;
     word[strcspn(word, " ")] = '\0';
     return (!find_word(word, &known) && strcmp(word, END_WORD) != 0) ||
