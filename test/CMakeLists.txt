@@ -1,3 +1,4 @@
+include(own_standard.cmake)
 include(text_descriptions.cmake)
 
 function(standard_test name source)
@@ -165,7 +166,7 @@ standard_strict_warnings(weivel_standard_wire_probe)
 set_target_properties(weivel_standard_wire_probe PROPERTIES
     C_VISIBILITY_PRESET hidden
     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
-target_link_libraries(weivel_standard_wire_probe PRIVATE weivel_standard)
+own_standard(weivel_standard_wire_probe)
 text_descriptions(weivel_standard_wire_probe contracts/wire.contracts EXPORT WIRE_PROBE_API INCLUDE wire/probe.h
     wire.probe wire_probe_description
     wire.takes-definition wire_takes_definition_description
@@ -347,7 +348,7 @@ foreach(carried carried called)
         DEPENDS weivel-describe ${carried}/${carried}.contracts VERBATIM)
 endforeach()
 add_library(weivel_standard_carried SHARED carried/carried.c ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c)
-target_link_libraries(weivel_standard_carried PRIVATE weivel_standard)
+own_standard(weivel_standard_carried)
 standard_strict_warnings(weivel_standard_carried)
 
 weivel_test_contracts(weivel_standard_carried DECLARATION carried/library.json RECORD carried/recorded.contracts)
@@ -362,7 +363,7 @@ add_test(NAME library_layout
         -DPOINTER=${CMAKE_SIZEOF_VOID_P} -P ${CMAKE_CURRENT_SOURCE_DIR}/library/layout_check.cmake)
 
 add_library(weivel_standard_called SHARED called/called.c ${CMAKE_CURRENT_BINARY_DIR}/called_text.c)
-target_link_libraries(weivel_standard_called PRIVATE weivel_standard)
+own_standard(weivel_standard_called)
 standard_strict_warnings(weivel_standard_called)
 add_test(NAME library_call
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DLIBRARY=$<TARGET_FILE:weivel_standard_called>

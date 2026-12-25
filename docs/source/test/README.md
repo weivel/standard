@@ -66,6 +66,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [mirrors_memory_test.c](../../../test/mirrors_memory_test.c) - reading a mirror list with each allocation failing in turn
 - [mirrors_test.c](../../../test/mirrors_test.c) - the mirror list, expanding a template and loading from a file
 - [misnamed/](misnamed/) - a library whose build names a function for its table that it does not have
+- [own_standard.cmake](../../../test/own_standard.cmake) - a shared library of the tests keeping its copy of the standard to itself
 - [pattern_test.c](../../../test/pattern_test.c) - each pattern matcher against samples that must and must not match
 - [record/](record/) - the scripted run of `weivel-record`
 - [record_test.c](../../../test/record_test.c) - the record: writing it from a text, and what each kind of change to a contract is judged
