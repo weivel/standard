@@ -150,6 +150,9 @@ typedef struct probe {
     void (*release_refusal)(void *context, weivel_standard_service_refusal *refusal);
 } probe;
 
+/** The text of every contract the library describes, `test/contracts/wire.contracts`; `library.json` declares them. */
+WIRE_PROBE_API const char *wire_contracts(void);
+
 /** The probe's description, written by weivel-describe. */
 WIRE_PROBE_API const weivel_standard_description *wire_probe_description(void);
 

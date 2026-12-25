@@ -1,25 +1,36 @@
-# text_descriptions(<target> <text> [EXPORT <macro> INCLUDE <header>] <id> <symbol> [<id> <symbol>]...)
+# text_descriptions(<target> <text> [EXPORT <macro> INCLUDE <header> [TEXT <function>]] <id> <symbol> [<id> <symbol>]...)
 #
 # Gives <target> functions answering the descriptions of a text of test/contracts, `const weivel_standard_description
-# *<symbol>(void)` each, so a test names a contract by a symbol. The text stands in the target, as in a library.
+# *<symbol>(void)` each, so a test names a contract by a symbol. The text stands in the target, as in a library, which
+# with TEXT exports the function answering it, declared in <header>.
 function(text_descriptions target text)
-    cmake_parse_arguments(PARSE_ARGV 2 GIVEN "" "EXPORT;INCLUDE" "")
+    cmake_parse_arguments(PARSE_ARGV 2 GIVEN "" "EXPORT;INCLUDE;TEXT" "")
     get_filename_component(text ${text} ABSOLUTE)
     get_filename_component(name ${text} NAME_WE)
     set(directory ${CMAKE_CURRENT_BINARY_DIR}/text-descriptions/${target})
+    set(answers ${target}_${name}_text)
+    set(exported)
+    if(GIVEN_INCLUDE)
+        get_filename_component(include ${GIVEN_INCLUDE} ABSOLUTE)
+    endif()
+    if(GIVEN_TEXT)
+        set(answers ${GIVEN_TEXT})
+        set(exported ${GIVEN_EXPORT} ${include})
+    endif()
     file(MAKE_DIRECTORY ${directory})
     add_custom_command(OUTPUT ${directory}/${name}_text.c
-        COMMAND weivel-describe --embed ${directory}/${name}_text.c ${text} ${target}_${name}_text
+        COMMAND weivel-describe --embed ${directory}/${name}_text.c ${text} ${answers} ${exported}
         DEPENDS weivel-describe ${text} VERBATIM)
     set(source "#include <stdlib.h>\n#include <string.h>\n\n#include \"weivel/contracts.h\"\n")
     if(GIVEN_INCLUDE)
-        get_filename_component(include ${GIVEN_INCLUDE} ABSOLUTE)
         string(APPEND source "#include \"${include}\"\n")
     endif()
-    string(APPEND source "\nextern const char *${target}_${name}_text(void);\n\n"
-        "static const weivel_standard_description *described(const char *id) {\n"
+    if(NOT GIVEN_TEXT)
+        string(APPEND source "\nextern const char *${answers}(void);\n")
+    endif()
+    string(APPEND source "\nstatic const weivel_standard_description *described(const char *id) {\n"
         "    static weivel_standard_contracts *kept;\n"
-        "    const char *text = ${target}_${name}_text();\n"
+        "    const char *text = ${answers}();\n"
         "    if (kept == NULL && weivel_standard_read_contracts(text, strlen(text), &kept, NULL) != WEIVEL_STATUS_OK) {\n"
         "        abort();\n    }\n"
         "    return weivel_standard_contract_named(kept, id)->description;\n}\n")

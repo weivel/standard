@@ -393,6 +393,12 @@ DESCRIBED_API const char *described_one_address_contracts(void);
 /** Holds described.mirroring alone, which the library publishes for plugins. */
 DESCRIBED_API const char *described_published_contracts(void);
 
+/**
+ * Holds what the mirror and the walker serve as described.mirroring and described.walking, published for plugins, so a
+ * plugin of any language can provide both to another program.
+ */
+DESCRIBED_API const char *described_both_published_contracts(void);
+
 /** Ends in the middle of a contract. */
 DESCRIBED_API const char *described_cut_off_contracts(void);
 
