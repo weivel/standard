@@ -65,18 +65,18 @@ foreach(services_target describe_services_test describe_services_shared_test)
         weivel.scope services_test_scopes_description weivel.host services_test_host_description)
 endforeach()
 
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/described_text.c
-    COMMAND weivel-describe --embed ${CMAKE_CURRENT_BINARY_DIR}/described_text.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/contracts/described.contracts described_text
-    DEPENDS weivel-describe contracts/described.contracts VERBATIM)
-add_library(weivel_standard_described SHARED described/described.c described/variants.c
-    ${CMAKE_CURRENT_BINARY_DIR}/described_text.c)
-target_compile_definitions(weivel_standard_described PRIVATE DESCRIBED_BUILDING)
-target_link_libraries(weivel_standard_described PRIVATE weivel_standard)
+add_subdirectory(described)
 standard_strict_warnings(weivel_standard_described)
-set_target_properties(weivel_standard_described PROPERTIES
-    C_VISIBILITY_PRESET hidden
-    ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
+add_subdirectory(echo)
+standard_strict_warnings(weivel_standard_echo)
+standard_test(echo_test echo_test weivel_standard weivel_standard_echo)
+add_executable(echo_unload_test echo_unload_test.c)
+target_link_libraries(echo_unload_test PRIVATE weivel_standard ${CMAKE_DL_LIBS})
+target_include_directories(echo_unload_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_dependencies(echo_unload_test weivel_standard_echo)
+standard_strict_warnings(echo_unload_test)
+add_test(NAME echo_unload_test COMMAND echo_unload_test $<TARGET_FILE:weivel_standard_echo>)
+set_tests_properties(echo_unload_test PROPERTIES TIMEOUT 60)
 
 foreach(described_test described_description_test described_calls_test)
     add_executable(${described_test} ${described_test}.c described/loader.c)
