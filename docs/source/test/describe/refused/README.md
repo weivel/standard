@@ -68,6 +68,13 @@ One header per way a header can fall outside the description grammar, each of wh
 - [open_extern.h](../../../../../test/describe/refused/open_extern.h) - an `extern "C"` block that never closes
 - [other_void.h](../../../../../test/describe/refused/other_void.h) - a void pointer that is neither context nor storage
 - [own_doc_two_enums.h](../../../../../test/describe/refused/own_doc_two_enums.h) - a member's own doc naming two enums
+- [pragma_include.h](../../../../../test/describe/refused/pragma_include.h) - an include of Windows' header that packs what follows
+- [pragma_keyword_in_macro.h](../../../../../test/describe/refused/pragma_keyword_in_macro.h) - `__pragma` in a macro
+- [pragma_operator.h](../../../../../test/describe/refused/pragma_operator.h) - `_Pragma` before a struct
+- [pragma_operator_in_macro.h](../../../../../test/describe/refused/pragma_operator_in_macro.h) - `_Pragma` in a macro
+- [pragma_pack.h](../../../../../test/describe/refused/pragma_pack.h) - a struct between a push and a pop of the packing
+- [pragma_pack_spelled_apart.h](../../../../../test/describe/refused/pragma_pack_spelled_apart.h) - the same with a comment and a continuation inside the line
+- [pragma_unknown.h](../../../../../test/describe/refused/pragma_unknown.h) - a pragma not known to leave a struct's layout alone
 - [reach_handle.h](../../../../../test/describe/refused/reach_handle.h) - a handle reached with no release in the definition
 - [refusal_not_last.h](../../../../../test/describe/refused/refusal_not_last.h) - a refusal that is not the last parameter
 - [refusal_undeclared.h](../../../../../test/describe/refused/refusal_undeclared.h) - a refusal whose type is not declared

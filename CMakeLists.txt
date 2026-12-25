@@ -48,6 +48,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/closures.c
     src/described_paths.c
     src/contract_definitions.c
+    src/contract_layout.c
     src/contract_lines.c
     src/contract_nesting.c
     src/contract_words.c

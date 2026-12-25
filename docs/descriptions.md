@@ -153,6 +153,18 @@ second time over unchanged headers leaves the source untouched, its modification
 it is rebuilt. A refused header exits non-zero, prints the refusal as `<file>:<line>: <message>` and removes any source
 an earlier run left, so a stale source never outlives a run that could not replace it.
 
+## As a text
+
+`weivel-describe --text <file> --contract <id> --definition <struct>` writes [the text](contracts.md) of one contract from
+the same headers in place of a source, with one of `--answered-by <function>`, `--provided-by-plugins` and
+`--made-at-run-time` saying where the table comes from. The definition's header must state an `@revision`. A definition
+it nests that is a contract of its own is copied from the text describing it, given with `--text-of`, with that
+contract's id and revision; without that text it is refused, since a header does not say an id. `weivel-describe --join
+<file> <text>...` puts several texts together into the one a library carries. Both write only what the reader accepts.
+
+A preprocessor line that may move a struct's members refuses the header, in either use: a `#pragma` not known to be
+harmless, `_Pragma`, `__pragma` or an include of `pshpack*.h`.
+
 ## In a build
 
 `cmake/weivel_describe.cmake` provides `weivel_describe`, which runs the program at build time over named headers and

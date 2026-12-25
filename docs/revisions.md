@@ -36,6 +36,12 @@ replace` records anything: it is for a contract nobody outside its own projects 
 that uses it says so. An operation that begins or ceases to block, or gains a cancel, is recorded and breaks nothing,
 since every binding reads both from the description it is given.
 
+The record is [the text](contracts.md) a library carries, as it carries it, and for a library that still answers
+compiled descriptions the text written from them. The function answering a table may change without a new revision, since
+only the library's own text names it, while a table that comes from somewhere else is a break. A nested contract may be
+copied again at a later revision, never at an earlier one. A line an older reader may pass over breaks nothing, and
+adding or changing one still asks for a new revision.
+
 The record holds no offset and no size, so one is right on every platform. The standard holds its own services to one,
 `contracts/recorded.txt`, from the declaration beside it. `weivel.scope` and `weivel.host` are not in it: the standard
 exports no description of either, since each library serving one describes it itself.

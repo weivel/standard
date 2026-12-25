@@ -70,7 +70,8 @@ static const weivel_standard_description REMOTE = {.size = (uint32_t)sizeof(weiv
                                                     .blocking = NULL,
                                                     .blocking_count = 0,
                                                     .definitions = NULL,
-                                                    .definition_count = 0};
+                                                    .definition_count = 0,
+                                                    .revision = 1};
 
 const weivel_standard_description *probe_remote_description(void) {
     return &REMOTE;

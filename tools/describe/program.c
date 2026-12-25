@@ -4,16 +4,17 @@
 #include <string.h>
 
 #include "allocation.h"
-#include "files.h"
+#include "output.h"
 #include "platform.h"
 #include "reader.h"
+#include "text_program.h"
 #include "writer.h"
 
 static const char USAGE[] =
     "usage: weivel-describe --definition <struct> --symbol <function> --prefix <identifier prefix> --output <file.c>\n"
     "                       [--export <macro>] [--answered-by <function>] [--status <type>] [--refusal <type>]\n"
     "                       [--value <type>] [--tree <type>]\n"
-    "                       [--described-elsewhere <definition struct>]... <header>...\n";
+    "                       [--described-elsewhere <definition struct>]... <header>...\n" DESCRIBE_TEXT_USAGE;
 
 #define ELSEWHERE "--described-elsewhere"
 
@@ -153,53 +154,20 @@ static char **include_spellings(const char *const *headers, size_t count) {
     return includes;
 }
 
-static void print_refusal(const describe_refusal *refusal) {
-    if (refusal->file == NULL) {
-        fprintf(stderr, "weivel-describe: %s\n", refusal->message);
-    } else {
-        fprintf(stderr, "%s:%u: %s\n", refusal->file, (unsigned)refusal->line, refusal->message);
-    }
-}
-
-static int finish(describe_outcome outcome, describe_refusal *refusal, const char *output) {
-    describe_remove_file(output);
-    if (outcome == DESCRIBE_REFUSED) {
-        print_refusal(refusal);
-        describe_refusal_release(refusal);
-        return DESCRIBE_EXIT_REFUSED;
-    }
-    fprintf(stderr, "weivel-describe: out of memory\n");
-    return DESCRIBE_EXIT_FAILED;
-}
-
-/**
- * @implNote An unchanged source is left untouched so its modification time stays, and a build does not recompile
- * every description whenever weivel-describe itself is rebuilt.
- */
-static weivel_standard_files_outcome holds_already(const char *path, const describe_text *source, int *same) {
-    char *bytes = NULL;
-    size_t length = 0;
-    weivel_standard_files_outcome outcome = weivel_standard_files_read(path, &bytes, &length);
-    *same = outcome == WEIVEL_STANDARD_FILES_DONE && length == source->length &&
-            memcmp(bytes, source->bytes, length) == 0;
-    weivel_standard_memory_release(bytes);
-    return outcome;
-}
-
 static int describe(options *chosen) {
     describe_model model;
     describe_refusal refusal;
     describe_text source;
     char **includes;
-    int same;
+    int code;
     describe_outcome outcome = describe_read(&model, chosen->headers, chosen->header_count, &chosen->names, &refusal);
     if (outcome != DESCRIBE_DONE) {
-        return finish(outcome, &refusal, chosen->output);
+        return describe_finish(outcome, &refusal, chosen->output);
     }
     includes = include_spellings(chosen->headers, chosen->header_count);
     if (includes == NULL) {
         describe_model_release(&model);
-        return finish(DESCRIBE_OUT_OF_MEMORY, &refusal, chosen->output);
+        return describe_finish(DESCRIBE_OUT_OF_MEMORY, &refusal, chosen->output);
     }
     chosen->service.includes = (const char *const *)includes;
     chosen->service.include_count = chosen->header_count;
@@ -207,25 +175,19 @@ static int describe(options *chosen) {
     describe_arguments_release(includes, chosen->header_count);
     describe_model_release(&model);
     if (outcome != DESCRIBE_DONE) {
-        return finish(outcome, &refusal, chosen->output);
+        return describe_finish(outcome, &refusal, chosen->output);
     }
-    if (holds_already(chosen->output, &source, &same) == WEIVEL_STANDARD_FILES_OUT_OF_MEMORY) {
-        describe_text_release(&source);
-        return finish(DESCRIBE_OUT_OF_MEMORY, &refusal, chosen->output);
-    }
-    if (!same && !describe_write_file(chosen->output, source.bytes, source.length)) {
-        describe_text_release(&source);
-        describe_remove_file(chosen->output);
-        fprintf(stderr, "weivel-describe: %s cannot be written\n", chosen->output);
-        return DESCRIBE_EXIT_FAILED;
-    }
+    code = describe_put_output(chosen->output, source.bytes, source.length);
     describe_text_release(&source);
-    return DESCRIBE_EXIT_DESCRIBED;
+    return code;
 }
 
 int describe_program(char **arguments, size_t count) {
     options chosen;
     int code;
+    if (describe_is_for_texts(arguments, count)) {
+        return describe_text_program(arguments, count);
+    }
     memset(&chosen, 0, sizeof chosen);
     code = read_options(&chosen, arguments, count);
     if (code != DESCRIBE_EXIT_DESCRIBED) {
@@ -234,7 +196,7 @@ int describe_program(char **arguments, size_t count) {
     if (!collect_headers(&chosen, arguments, count)) {
         weivel_standard_memory_release((void *)chosen.headers);
         weivel_standard_memory_release((void *)chosen.elsewhere);
-        return finish(DESCRIBE_OUT_OF_MEMORY, NULL, chosen.output);
+        return describe_finish(DESCRIBE_OUT_OF_MEMORY, NULL, chosen.output);
     }
     code = describe(&chosen);
     weivel_standard_memory_release((void *)chosen.headers);

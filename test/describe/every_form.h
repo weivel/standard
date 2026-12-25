@@ -57,7 +57,7 @@ typedef struct probe_answer {
     void *storage;
 } probe_answer;
 
-/** The probe service. First shape ends at `release_refusal`. */
+/** The probe service. First shape ends at `release_refusal`. @revision 1 */
 typedef struct probe_definition {
     uint32_t size;
     void *context;

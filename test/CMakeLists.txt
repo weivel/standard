@@ -49,7 +49,9 @@ standard_test(describe_memory_test describe_memory_test weivel_describe_writer_t
 standard_test(describe_write_test describe_write_test weivel_describe_writer)
 standard_test(describe_program_memory_test describe_program_memory_test weivel_describe_writer_testing)
 target_compile_definitions(describe_program_memory_test PRIVATE
-    WEIVEL_DESCRIBE_PROGRAM_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/describe-program-memory.c")
+    WEIVEL_DESCRIBE_PROGRAM_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/describe-program-memory.c"
+    WEIVEL_DESCRIBE_TEXT="${CMAKE_CURRENT_SOURCE_DIR}/contracts/standard.txt"
+    WEIVEL_DESCRIBE_SCOPE_HEADER="${PROJECT_SOURCE_DIR}/include/weivel/scope.h")
 foreach(describe_target describe_test describe_memory_test describe_write_test describe_program_memory_test)
     target_compile_definitions(${describe_target} PRIVATE
         WEIVEL_DESCRIBE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/describe"
@@ -386,5 +388,17 @@ weivel_describe(contracts_described_test
 if(NOT WIN32)
     target_link_libraries(contracts_described_test PRIVATE ${CMAKE_THREAD_LIBS_INIT})
 endif()
+
+# What weivel-describe writes as text, held against the same texts.
+contracts_test(describe_text_test describe_text_test weivel_describe_writer)
+target_compile_definitions(describe_text_test PRIVATE WEIVEL_STANDARD_HEADERS="${PROJECT_SOURCE_DIR}/include/weivel"
+    WEIVEL_DESCRIBE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/describe" WEIVEL_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}")
+
+foreach(scenario written joined unchanged refused usage)
+    add_test(NAME describe_program_text_${scenario}
+        COMMAND ${CMAKE_COMMAND} -DSCENARIO=${scenario} -DDESCRIBE=$<TARGET_FILE:weivel-describe>
+            -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/describe -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-text
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/text_check.cmake)
+endforeach()
 
 contracts_test(contracts_bound_test contracts_bound_test weivel_standard_testing weivel_standard_described)

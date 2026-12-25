@@ -77,6 +77,15 @@ struct probe_definition probe_definition sized 2
 enum probe_definition probe_mode
   entry PROBE_FAST 1
   entry PROBE_SLOW 2
+contract probe.remote 1
+  provided-by-plugins
+definition probe_remote 1
+operation probe_remote ping status
+  parameter context context input none - - -
+  parameter pong u64 answer none - - -
+struct probe_remote probe_remote sized 2
+  member size u32 none - - -
+  member context context none - - -
 contract probe.lender 1
   provided-by-plugins
 definition probe_lender 2
@@ -103,6 +112,7 @@ struct probe_counter probe_counter sized 2
   member size u32 none - - -
   member context context none - - -
 definition probe_remote 1
+  of probe.remote 1
 operation probe_remote ping status
   parameter context context input none - - -
   parameter pong u64 answer none - - -
@@ -150,4 +160,4 @@ struct probe_waiter probe_waiter sized 2
 enum probe_waiter probe_volume
   entry PROBE_QUIET 1
   entry PROBE_LOUD 2
-end 152
+end 162
