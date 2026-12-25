@@ -101,9 +101,11 @@ static int run_check(const subject *asked, written_text *why) {
     if (!library_check(&asked->carried, why)) {
         return fail(why);
     }
-    if (asked->contracts != NULL) {
-        weivel_standard_contracts_all(asked->contracts, &count);
+    if (asked->contracts == NULL) {
+        printf("every function the declaration names is exported, and it carries no text to check\n");
+        return LIBRARY_EXIT_DONE;
     }
+    weivel_standard_contracts_all(asked->contracts, &count);
     printf("the library and what it says of itself agree: %lu contracts\n", (unsigned long)count);
     return LIBRARY_EXIT_DONE;
 }
