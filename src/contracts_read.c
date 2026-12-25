@@ -1,6 +1,7 @@
 #include "weivel/contracts.h"
 
 #include "allocation.h"
+#include "contract_origins.h"
 #include "contract_reading.h"
 #include "described_paths.h"
 #include "lock.h"
@@ -16,12 +17,20 @@ typedef union taken_block {
     uint64_t whole;
 } taken_block;
 
+/** A nested description copied from the contract `id`. */
+typedef struct nested_origin {
+    struct nested_origin *next;
+    const weivel_standard_description *nested;
+    const char *id;
+} nested_origin;
+
 struct weivel_standard_contracts {
     weivel_standard_lock *lock;
     size_t holds;
     /** The text's copy, which every name points into. */
     char *bytes;
     taken_block *taken;
+    nested_origin *origins;
     weivel_standard_contract *contracts;
     size_t contract_count;
 };
@@ -49,6 +58,23 @@ static void *take(void *context, size_t count, size_t size) {
     block->next = set->taken;
     set->taken = block;
     return block + 1;
+}
+
+static int note_origin(contract_reading *state, weivel_standard_contracts *set, const contract_definition *nested) {
+    void *taken = NULL;
+    nested_origin *origin;
+    if (nested->origin == NULL) {
+        return 1;
+    }
+    if (!contract_take_items(state, 1, sizeof *origin, &taken)) {
+        return 0;
+    }
+    origin = taken;
+    origin->nested = nested->description;
+    origin->id = nested->origin;
+    origin->next = set->origins;
+    set->origins = origin;
+    return 1;
 }
 
 /* Layout. */
@@ -265,7 +291,7 @@ static int make_descriptions(contract_reading *state, contract_definition *defin
         return 0;
     }
     for (at = 0; at < count; at++) {
-        if (!lay_out_definition(state, &definitions[at])) {
+        if (!lay_out_definition(state, &definitions[at]) || !note_origin(state, state->context, &definitions[at])) {
             return 0;
         }
     }
@@ -437,6 +463,15 @@ const weivel_standard_contract *weivel_standard_contracts_all(const weivel_stand
                                                               size_t *count) {
     *count = contracts == NULL ? 0 : contracts->contract_count;
     return contracts == NULL ? NULL : contracts->contracts;
+}
+
+const char *weivel_standard_contract_origin(const weivel_standard_contracts *contracts,
+                                            const weivel_standard_description *nested) {
+    const nested_origin *origin = contracts->origins;
+    while (origin != NULL && origin->nested != nested) {
+        origin = origin->next;
+    }
+    return origin == NULL ? NULL : origin->id;
 }
 
 void weivel_standard_contracts_keep(weivel_standard_contracts *contracts) {

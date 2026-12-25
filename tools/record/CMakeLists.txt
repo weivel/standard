@@ -5,18 +5,18 @@ function(record_library target standard)
     standard_strict_warnings(${target})
 endfunction()
 
-record_library(weivel_record weivel_standard_undescribed)
+record_library(weivel_record weivel_contracts)
 
 if(WIN32)
-    set(record_platform symbols_windows.c ${PROJECT_SOURCE_DIR}/tools/describe/platform_windows.c)
+    set(record_platform ${PROJECT_SOURCE_DIR}/tools/describe/platform_windows.c)
 else()
-    set(record_platform symbols_posix.c ${PROJECT_SOURCE_DIR}/tools/describe/platform_posix.c
+    set(record_platform ${PROJECT_SOURCE_DIR}/tools/describe/platform_posix.c
         ${PROJECT_SOURCE_DIR}/tools/describe/text.c)
 endif()
 
 add_executable(weivel-record main.c ${record_platform})
 target_include_directories(weivel-record PRIVATE ${PROJECT_SOURCE_DIR}/tools/describe)
-target_link_libraries(weivel-record PRIVATE weivel_record ${CMAKE_DL_LIBS})
+target_link_libraries(weivel-record PRIVATE weivel_record)
 if(WIN32)
     target_link_libraries(weivel-record PRIVATE shell32)
 endif()

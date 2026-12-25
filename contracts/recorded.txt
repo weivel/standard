@@ -1,4 +1,6 @@
+weivel-contracts 1
 contract weivel.config 1
+  provided-by-plugins
 definition weivel_standard_config 6
 operation weivel_standard_config all status
   parameter context context input none - - -
@@ -79,6 +81,7 @@ enum weivel_standard_config weivel_standard_setting_kind
   entry WEIVEL_STANDARD_SETTING_NUMBER 2
   entry WEIVEL_STANDARD_SETTING_BOOLEAN 3
 contract weivel.secrets 1
+  provided-by-plugins
 definition weivel_standard_secrets 5
 operation weivel_standard_secrets remove status
   parameter context context input none - - -
@@ -118,6 +121,7 @@ struct weivel_standard_secrets weivel_standard_secrets sized 2
   member size u32 none - - -
   member context context none - - -
 contract weivel.paths 1
+  provided-by-plugins
 definition weivel_standard_paths 3
 operation weivel_standard_paths cache status
   parameter context context input none - - -
@@ -132,6 +136,7 @@ struct weivel_standard_paths weivel_standard_paths sized 2
   member size u32 none - - -
   member context context none - - -
 contract weivel.log 1
+  provided-by-plugins
 definition weivel_standard_log 2
 operation weivel_standard_log write status
   parameter context context input none - - -
@@ -157,6 +162,7 @@ enum weivel_standard_log weivel_standard_log_level
   entry WEIVEL_STANDARD_LOG_WARN 4
   entry WEIVEL_STANDARD_LOG_ERROR 5
 contract weivel.events 1
+  provided-by-plugins
 definition weivel_standard_events 4
 operation weivel_standard_events publish status
   parameter context context input none - - -
@@ -196,3 +202,4 @@ struct weivel_standard_event_listener weivel_standard_event sized 5
 struct weivel_standard_event_listener weivel_standard_event_listener sized 2
   member size u32 none - - -
   member context context none - - -
+end 204

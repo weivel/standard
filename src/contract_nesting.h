@@ -19,6 +19,8 @@ typedef struct contract_definition {
     size_t line;
     size_t lines;
     size_t operations_in_first_shape;
+    /** The contract a nested one was copied from, NULL for none. */
+    const char *origin;
 } contract_definition;
 
 /** Hands out `count` zeroed items that live as long as the descriptions; NULL when memory runs out. */

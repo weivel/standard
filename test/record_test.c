@@ -29,6 +29,30 @@ typedef struct compared_case {
 } compared_case;
 
 static const compared_case COMPARED[] = {
+    {"another function answering", "contract a 1\n  answered-by one\n" ONE, "contract a 1\n  answered-by two\n" ONE,
+     RECORD_GROWN, NULL},
+    {"a table from somewhere else", "contract a 1\n  answered-by one\n" ONE, "contract a 2\n  made-at-run-time\n" ONE,
+     RECORD_BREAKS, "its table was answered-by and is made-at-run-time"},
+    {"a nested definition of a later revision", "contract a 1\n" ONE "definition nested 0\n  of b 1\n",
+     "contract a 2\n" ONE "definition nested 0\n  of b 2\n", RECORD_GROWN, NULL},
+    {"a nested definition of a later revision under the same", "contract a 1\n" ONE "definition nested 0\n  of b 1\n",
+     "contract a 1\n" ONE "definition nested 0\n  of b 2\n", RECORD_BREAKS, "raise `@revision`"},
+    {"a nested definition of an earlier revision", "contract a 1\n" ONE "definition nested 0\n  of b 2\n",
+     "contract a 2\n" ONE "definition nested 0\n  of b 1\n", RECORD_BREAKS,
+     "the definition `nested` is copied from an earlier revision or another contract"},
+    {"a nested definition of another contract", "contract a 1\n" ONE "definition nested 0\n  of b 1\n",
+     "contract a 2\n" ONE "definition nested 0\n  of c 1\n", RECORD_BREAKS, "or another contract"},
+    {"a nested definition that lost its contract", "contract a 1\n" ONE "definition nested 0\n  of b 1\n",
+     "contract a 2\n" ONE "definition nested 0\n", RECORD_BREAKS, "or another contract"},
+    {"a marked line added under the same revision", "contract a 1\n" ONE NOTE,
+     "contract a 1\n" ONE NOTE "  ? new\n    below\n", RECORD_BREAKS, "raise `@revision`"},
+    {"marked lines added, one between members", "contract a 1\n" ONE NOTE,
+     "contract a 2\n" ONE "? here\nstruct probe note sized 2\n  member size u32 none - - -\n    ? new\n"
+     "  member text text none - - -\n  ? new\n    below\n", RECORD_GROWN, NULL},
+    {"a marked line gone", "contract a 1\n" ONE NOTE "  ? new\n    below\n", "contract a 2\n" ONE NOTE, RECORD_GROWN,
+     NULL},
+    {"a cancel copying something else", "contract a 1\n" ONE "  cancels second\n    copy a b\n" TWO,
+     "contract a 2\n" ONE "  cancels second\n    copy a c\n" TWO, RECORD_GROWN, NULL},
     {"nothing changed", "contract a 1\n" ONE NOTE ENUM, "contract a 1\n" ONE NOTE ENUM, RECORD_SAME, NULL},
     {"the record in the other line ending", "contract a 1\r\ndefinition probe 1\r\n", "contract a 1\ndefinition"
      " probe 1\n",
@@ -72,7 +96,6 @@ static const compared_case COMPARED[] = {
      "contract a 2\n" ONE TAKES("array", "struct") NOTE_GROWN, RECORD_BREAKS, "held by value or in an array"},
     {"a struct an operation takes behind a pointer that grew", "contract a 1\n" ONE TAKES("pointer", "struct") NOTE,
      "contract a 2\n" ONE TAKES("pointer", "struct") NOTE_GROWN, RECORD_GROWN, NULL},
-    {"an empty record", "", "contract a 1\n" ONE, RECORD_UNREADABLE, "the record is damaged"},
     {"a record whose first line is damaged", "ontract a 1\n" ONE TWO, "contract a 1\n" ONE, RECORD_UNREADABLE,
      "the record is damaged"},
     {"a record whose contract lost its revision", "contract a\n" ONE TWO, "contract a 1\n" ONE, RECORD_UNREADABLE,
@@ -101,13 +124,26 @@ static const compared_case COMPARED[] = {
      " facts"},
 };
 
-static const weivel_standard_description *describes_nothing(void *context, const char *symbol) {
-    (void)context;
-    (void)symbol;
-    return NULL;
+/** The lines of a case as a whole text: each contract that says nothing of its table is one plugins provide. */
+static written_text whole_text(const char *lines) {
+    static const char PLAIN[] = "  provided-by-plugins\n";
+    written_text text = {NULL, 0, 0, 0};
+    written_begin(&text);
+    while (*lines != '\0') {
+        size_t length = strcspn(lines, "\n") + 1;
+        const char *next = lines + length;
+        written_put(&text, "%.*s", (int)length, lines);
+        if (strncmp(lines, "contract ", 9) == 0 && strncmp(next, "  answered-by", 13) != 0 &&
+            strncmp(next, "  made-at-run-time", 18) != 0) {
+            written_put(&text, "%s", PLAIN);
+        }
+        lines = next;
+    }
+    written_end(&text);
+    return text;
 }
 
-static void check_reason(const char *name, const record_text *why, const char *wanted) {
+static void check_reason(const char *name, const written_text *why, const char *wanted) {
     const char *reason = why->bytes == NULL ? "" : why->bytes;
     if (wanted == NULL ? reason[0] != '\0' : strstr(reason, wanted) == NULL) {
         fprintf(stderr, "%s: the reason is \"%s\", wanted \"%s\"\n", name, reason, wanted == NULL ? "" : wanted);
@@ -117,15 +153,38 @@ static void check_reason(const char *name, const record_text *why, const char *w
 
 static void compares(const compared_case *item) {
     static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
-    record_source source = {&NO_LIBRARY, describes_nothing, NULL};
-    record_text why = {NULL, 0, 0, 0};
-    record_verdict verdict = record_compare(&source, item->recorded, item->current, &why);
+    record_source source = {&NO_LIBRARY, NULL, 0, NULL, NULL, NULL};
+    written_text why = {NULL, 0, 0, 0};
+    written_text recorded = whole_text(item->recorded);
+    written_text current = whole_text(item->current);
+    record_verdict verdict = record_compare(&source, recorded.bytes, current.bytes, &why);
     if (verdict != item->verdict) {
         fprintf(stderr, "%s: verdict %d, wanted %d\n", item->name, (int)verdict, (int)item->verdict);
         check_failures++;
     }
     check_reason(item->name, &why, item->why);
-    record_text_release(&why);
+    written_release(&why);
+    written_release(&recorded);
+    written_release(&current);
+}
+
+/** A record cut off, of the form before, or with another number of lines is compared with nothing. */
+static void refuses_a_damaged_record(void) {
+    static const char *const DAMAGED[] = {
+        "", "contract a 1\n" ONE, "weivel-contracts 1\ncontract a 1\n  provided-by-plugins\n" ONE,
+        "weivel-contracts 1\ncontract a 1\n  provided-by-plugins\n" ONE "end 5\n",
+        "weivel-contracts 2\ncontract a 1\n  provided-by-plugins\n" ONE "end 6\n"};
+    static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
+    record_source source = {&NO_LIBRARY, NULL, 0, NULL, NULL, NULL};
+    written_text current = whole_text("contract a 1\n" ONE);
+    size_t at;
+    for (at = 0; at < sizeof DAMAGED / sizeof DAMAGED[0]; at++) {
+        written_text why = {NULL, 0, 0, 0};
+        CHECK(record_compare(&source, DAMAGED[at], current.bytes, &why) == RECORD_UNREADABLE);
+        check_reason("a damaged record", &why, "the record is damaged");
+        written_release(&why);
+    }
+    written_release(&current);
 }
 
 /** Before `later`, four bytes of padding ended this struct where a pointer is eight bytes, and none where it is four. */
@@ -192,30 +251,39 @@ static weivel_standard_library publishing(const weivel_standard_library_contract
 }
 
 static const char *const PADDED_RECORD =
-    "contract a 2\ndefinition probe 1\noperation probe first status\n  parameter context context input none - - -\n"
+    "weivel-contracts 1\ncontract a 2\n  provided-by-plugins\ndefinition probe 1\noperation probe first status\n  parameter context context input none - - -\n"
     "  parameter note pointer input struct note - -\nstruct probe probe sized 2\n  member size u32 none - - -\n"
     "  member context context none - - -\nstruct probe note sized 2\n  member size u32 none - - -\n"
-    "  member text text none - - -\n  member flag u32 none - - -\n  member later u32 none - - -\n";
+    "  member text text none - - -\n  member flag u32 none - - -\n  member later u32 none - - -\nend 15\n";
+
+/** Reads the one contract the library declares through `describe` and renders it. */
+static record_verdict render_declared(const weivel_standard_library *library, record_describe describe,
+                                      const void *context, written_text *text, written_text *why) {
+    weivel_standard_contract contract;
+    size_t count = 0;
+    record_verdict verdict = record_read_declared(library, describe, (void *)context, &contract, &count, why);
+    record_source source = {library, &contract, count, NULL, NULL, NULL};
+    return verdict == RECORD_SAME ? record_render(&source, text, why) : verdict;
+}
 
 static void renders_a_description(void) {
     weivel_standard_library_contract contract = {"a", "padded_description", 2};
     weivel_standard_library library = publishing(&contract);
-    record_source source = {&library, describes_padded, (void *)&PADDED};
-    record_text text = {NULL, 0, 0, 0};
-    record_text why = {NULL, 0, 0, 0};
-    CHECK(record_render(&source, &text, &why) == RECORD_SAME);
+    written_text text = {NULL, 0, 0, 0};
+    written_text why = {NULL, 0, 0, 0};
+    CHECK(render_declared(&library, describes_padded, &PADDED, &text, &why) == RECORD_SAME);
     check_text(text.bytes, PADDED_RECORD, "the record of a description");
-    record_text_release(&text);
+    written_release(&text);
     contract.revision = 1;
-    CHECK(record_render(&source, &text, &why) == RECORD_UNREADABLE);
+    CHECK(render_declared(&library, describes_padded, &PADDED, &text, &why) == RECORD_UNREADABLE);
     check_reason("another revision than the header's", &why, "is declared at revision 1 and its header says 2");
-    record_text_release(&text);
-    record_text_release(&why);
+    written_release(&text);
+    written_release(&why);
     contract.description = "misspelt";
-    CHECK(record_render(&source, &text, &why) == RECORD_UNREADABLE);
+    CHECK(render_declared(&library, describes_padded, &PADDED, &text, &why) == RECORD_UNREADABLE);
     check_reason("a symbol the library lacks", &why, "exports no `misspelt`");
-    record_text_release(&text);
-    record_text_release(&why);
+    written_release(&text);
+    written_release(&why);
 }
 
 /** What lies past the `size` of a description built before those fields were added is not the description's. */
@@ -223,37 +291,61 @@ static void reads_nothing_past_the_size_of_a_description(void) {
     weivel_standard_library_contract contract = {"a", "padded_description", 0};
     weivel_standard_library library = publishing(&contract);
     weivel_standard_description shorter = PADDED;
-    record_source source = {&library, describes_padded, &shorter};
-    record_text text = {NULL, 0, 0, 0};
-    record_text why = {NULL, 0, 0, 0};
+    written_text text = {NULL, 0, 0, 0};
+    written_text why = {NULL, 0, 0, 0};
     shorter.size = (uint32_t)offsetof(weivel_standard_description, blocking);
     shorter.blocking_count = SIZE_MAX;
     shorter.definition_count = SIZE_MAX;
     shorter.borrowing_count = SIZE_MAX;
     shorter.cancel_count = SIZE_MAX;
-    CHECK(record_render(&source, &text, &why) == RECORD_SAME);
+    CHECK(render_declared(&library, describes_padded, &shorter, &text, &why) == RECORD_SAME);
     check_reason("a description of an earlier shape", &why, NULL);
-    record_text_release(&text);
-    record_text_release(&why);
+    written_release(&text);
+    written_release(&why);
 }
 
 /** Growing `note` by `later` alone puts it where `sizeof` ended before on a 64-bit platform. */
 static void refuses_a_struct_grown_into_its_padding(void) {
-    static const char *const LAST = "  member later u32 none - - -\n";
-    weivel_standard_library_contract contract = {"a", "padded_description", 2};
-    weivel_standard_library library = publishing(&contract);
-    record_source source = {&library, describes_padded, (void *)&PADDED};
-    record_text recorded = {NULL, 0, 0, 0};
-    record_text why = {NULL, 0, 0, 0};
+    static const char *const BEFORE = "weivel-contracts 1\ncontract a 1";
+    static const char *const LAST = "  member later u32 none - - -\nend 15\n";
+    static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
+    static const weivel_standard_contract PUBLISHED = {
+        "a", 2, WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS, NULL, &PADDED};
+    record_source source = {&NO_LIBRARY, &PUBLISHED, 1, NULL, NULL, NULL};
+    written_text recorded = {NULL, 0, 0, 0};
+    written_text why = {NULL, 0, 0, 0};
     record_verdict verdict;
-    record_put(&recorded, "contract a 1%.*s",
-               (int)(strlen(PADDED_RECORD) - strlen("contract a 2") - strlen(LAST)),
-               PADDED_RECORD + strlen("contract a 2"));
+    written_put(&recorded, "%s%.*send 14\n", BEFORE, (int)(strlen(PADDED_RECORD) - strlen(BEFORE) - strlen(LAST)),
+                PADDED_RECORD + strlen(BEFORE));
     verdict = record_compare(&source, recorded.bytes, PADDED_RECORD, &why);
     CHECK(verdict == (PADS_NOTE ? RECORD_BREAKS : RECORD_GROWN));
     check_reason("a struct grown into its padding", &why, PADS_NOTE ? "the struct `note` grew into the padding" : NULL);
-    record_text_release(&recorded);
-    record_text_release(&why);
+    written_release(&recorded);
+    written_release(&why);
+}
+
+/** The one writer says the origin of a nested contract, and refuses to leave one out it was not told. */
+static const char *names_the_origin(void *context, const weivel_standard_description *nested) {
+    (void)nested;
+    return context;
+}
+
+static void writes_the_origin_of_a_nested_contract(void) {
+    weivel_standard_description nested = PADDED;
+    const weivel_standard_description *const nests[] = {&nested};
+    weivel_standard_description outer = PADDED;
+    weivel_standard_contract contract = {"a", 1, WEIVEL_STANDARD_CONTRACT_ANSWERED, "answers", &outer};
+    written_text text = {NULL, 0, 0, 0};
+    nested.definition = "note";
+    outer.definitions = nests;
+    outer.definition_count = 1;
+    CHECK(written_contract(&text, &contract, names_the_origin, (void *)"b.c") == NULL);
+    CHECK(strstr(text.bytes, "contract a 1\n  answered-by answers\ndefinition probe") != NULL);
+    CHECK(strstr(text.bytes, "\ndefinition note 0\n  of b.c 2\noperation") != NULL);
+    check_text(written_contract(&text, &contract, names_the_origin, NULL), "note", "the nested contract of no id");
+    nested.revision = 0;
+    CHECK(written_contract(&text, &contract, NULL, NULL) == NULL);
+    written_release(&text);
 }
 
 int main(void) {
@@ -263,6 +355,8 @@ int main(void) {
     for (at = 0; at < sizeof COMPARED / sizeof COMPARED[0]; at++) {
         compares(&COMPARED[at]);
     }
+    refuses_a_damaged_record();
+    writes_the_origin_of_a_nested_contract();
     renders_a_description();
     reads_nothing_past_the_size_of_a_description();
     refuses_a_struct_grown_into_its_padding();

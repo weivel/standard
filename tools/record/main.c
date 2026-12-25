@@ -2,10 +2,11 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "carried.h"
 #include "files.h"
+#include "loaded.h"
 #include "platform.h"
 #include "record.h"
-#include "symbols.h"
 
 /**
  * @file
@@ -23,35 +24,19 @@ typedef struct request {
     const char *record;
 } request;
 
+typedef const weivel_standard_description *(*description_function)(void);
+
 static int fail(const char *what, const char *path) {
     fprintf(stderr, "weivel-record: %s %s\n", what, path);
     return RECORD_EXIT_FAILED;
 }
 
 static const weivel_standard_description *describe(void *context, const char *symbol) {
-    record_description_symbol function = record_symbol(context, symbol);
+    description_function function = (description_function)loaded_symbol(context, symbol);
     return function == NULL ? NULL : function();
 }
 
-static int read_declaration(const char *path, weivel_standard_library *library) {
-    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
-    char *bytes = NULL;
-    size_t length = 0;
-    weivel_status status;
-    if (weivel_standard_files_read(path, &bytes, &length) != WEIVEL_STANDARD_FILES_DONE) {
-        return fail("cannot read", path);
-    }
-    status = weivel_standard_read_library(bytes, length, library, &refusal);
-    weivel_standard_memory_release(bytes);
-    if (status != WEIVEL_STATUS_OK) {
-        fprintf(stderr, "%s: %s\n", path, refusal.detail == NULL ? "it cannot be read" : refusal.detail);
-        weivel_standard_refusal_release(&refusal);
-        return RECORD_EXIT_REFUSED;
-    }
-    return RECORD_EXIT_DONE;
-}
-
-static int tell(const request *asked, record_verdict verdict, const record_text *why) {
+static int tell(const request *asked, record_verdict verdict, const written_text *why) {
     switch (verdict) {
     case RECORD_SAME:
         return RECORD_EXIT_DONE;
@@ -69,8 +54,8 @@ static int tell(const request *asked, record_verdict verdict, const record_text 
 }
 
 /** What stands in the record compared with what the library holds; a record that is not there yet is grown from none. */
-static record_verdict compare_with_file(const request *asked, const record_source *source, const record_text *current,
-                                        record_text *why) {
+static record_verdict compare_with_file(const request *asked, const record_source *source, const written_text *current,
+                                        written_text *why) {
     char *recorded = NULL;
     size_t length = 0;
     weivel_standard_file_kind kind = WEIVEL_STANDARD_FILE_UNKNOWN;
@@ -85,7 +70,7 @@ static record_verdict compare_with_file(const request *asked, const record_sourc
     case WEIVEL_STANDARD_FILES_OUT_OF_MEMORY:
         return RECORD_OUT_OF_MEMORY;
     default:
-        record_put(why, "%s cannot be read", asked->record);
+        written_put(why, "%s cannot be read", asked->record);
         return RECORD_UNREADABLE;
     }
     verdict = record_compare(source, recorded, current->bytes == NULL ? "" : current->bytes, why);
@@ -94,8 +79,8 @@ static record_verdict compare_with_file(const request *asked, const record_sourc
 }
 
 static int carry_out(const request *asked, const record_source *source) {
-    record_text current = {NULL, 0, 0, 0};
-    record_text why = {NULL, 0, 0, 0};
+    written_text current = {NULL, 0, 0, 0};
+    written_text why = {NULL, 0, 0, 0};
     record_verdict verdict = record_render(source, &current, &why);
     int code;
     if (verdict == RECORD_SAME && strcmp(asked->mode, "replace") != 0) {
@@ -110,30 +95,49 @@ static int carry_out(const request *asked, const record_source *source) {
     } else {
         code = tell(asked, verdict, &why);
     }
-    record_text_release(&current);
-    record_text_release(&why);
+    written_release(&current);
+    written_release(&why);
     return code;
 }
 
+/** A library that answers compiled descriptions, each read by the symbol its declaration names. */
+static int carry_out_declared(const request *asked, carried_library *carried) {
+    size_t room = carried->declaration.service_count + carried->declaration.contract_count;
+    weivel_standard_contract *contracts = weivel_standard_memory_allocate_zeroed(room + 1, sizeof *contracts);
+    record_source source = {&carried->declaration, contracts, 0, NULL, NULL, NULL};
+    written_text why = {NULL, 0, 0, 0};
+    record_verdict verdict;
+    int code;
+    if (contracts == NULL) {
+        return fail("out of memory reading", asked->declaration);
+    }
+    verdict = record_read_declared(&carried->declaration, describe, carried->module, contracts, &source.contract_count,
+                                   &why);
+    code = verdict == RECORD_SAME ? carry_out(asked, &source) : tell(asked, verdict, &why);
+    written_release(&why);
+    weivel_standard_memory_release(contracts);
+    return code;
+}
+
+static int carry_out_text(const request *asked, const carried_library *carried) {
+    record_source source = {&carried->declaration, NULL, 0, carried->text, NULL, NULL};
+    source.contracts = weivel_standard_contracts_all(carried->contracts, &source.contract_count);
+    return carry_out(asked, &source);
+}
+
 static int run(const request *asked) {
-    weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
-    record_source source;
-    void *module;
-    int code = read_declaration(asked->declaration, &library);
-    if (code != RECORD_EXIT_DONE) {
-        return code;
-    }
-    module = record_open(asked->library);
-    if (module == NULL) {
-        code = fail("cannot load", asked->library);
+    carried_library carried;
+    written_text why = {NULL, 0, 0, 0};
+    int code;
+    if (!carried_open(asked->declaration, asked->library, &carried, &why) ||
+        (carried.text != NULL && !carried_agrees(&carried, &why))) {
+        fprintf(stderr, "weivel-record: %s\n", why.bytes == NULL ? "out of memory" : why.bytes);
+        code = why.failed ? RECORD_EXIT_FAILED : RECORD_EXIT_REFUSED;
     } else {
-        source.library = &library;
-        source.describe = describe;
-        source.context = module;
-        code = carry_out(asked, &source);
-        record_close(module);
+        code = carried.text != NULL ? carry_out_text(asked, &carried) : carry_out_declared(asked, &carried);
     }
-    weivel_standard_library_release(&library);
+    carried_close(&carried);
+    written_release(&why);
     return code;
 }
 
