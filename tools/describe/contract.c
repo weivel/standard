@@ -211,8 +211,35 @@ static int make_types(making *state, const describe_reach *reach, description_t 
 
 /* Definitions. */
 
-static const weivel_standard_contract *contract_elsewhere(const describe_contract_request *request,
-                                                          const char *definition) {
+static const description_t *nested_contract(const weivel_standard_contracts *text, const description_t *description,
+                                            const char *definition) {
+    const description_t *found = NULL;
+    size_t at;
+    for (at = 0; found == NULL && at < description->definition_count; at++) {
+        const description_t *nested = description->definitions[at];
+        int is_wanted = strcmp(nested->definition, definition) == 0 &&
+                        weivel_standard_contract_origin(text, nested) != NULL;
+        found = is_wanted ? nested : nested_contract(text, nested, definition);
+    }
+    return found;
+}
+
+/** The copy of a contract that no text describes as its own and one nests, whose `of` line says what it is. */
+static const description_t *copied_elsewhere(const describe_contract_request *request, const char *definition) {
+    const description_t *found = NULL;
+    size_t text;
+    size_t at;
+    for (text = 0; found == NULL && text < request->elsewhere_count; text++) {
+        size_t count = 0;
+        const weivel_standard_contract *all = weivel_standard_contracts_all(request->elsewhere[text], &count);
+        for (at = 0; found == NULL && at < count; at++) {
+            found = nested_contract(request->elsewhere[text], all[at].description, definition);
+        }
+    }
+    return found;
+}
+
+static const description_t *contract_elsewhere(const describe_contract_request *request, const char *definition) {
     size_t text;
     size_t at;
     for (text = 0; text < request->elsewhere_count; text++) {
@@ -220,7 +247,7 @@ static const weivel_standard_contract *contract_elsewhere(const describe_contrac
         const weivel_standard_contract *all = weivel_standard_contracts_all(request->elsewhere[text], &count);
         for (at = 0; at < count; at++) {
             if (strcmp(all[at].description->definition, definition) == 0) {
-                return &all[at];
+                return all[at].description;
             }
         }
     }
@@ -321,8 +348,9 @@ static compared_side side_of(const describe_contract_request *request, const des
 }
 
 /** The texts given may repeat a contract, and may not say two things of it. */
-static describe_outcome check_texts_agree(making *state, const weivel_standard_contract *first) {
-    const compared_side chosen = side_of(state->request, first->description);
+static describe_outcome check_texts_agree(making *state, const description_t *first) {
+    const compared_side chosen = side_of(state->request, first);
+    const char *id = origin_of((void *)state->request, first);
     size_t text;
     size_t at;
     for (text = 0; text < state->request->elsewhere_count; text++) {
@@ -331,18 +359,18 @@ static describe_outcome check_texts_agree(making *state, const weivel_standard_c
         for (at = 0; at < count; at++) {
             const compared_side other = side_of(state->request, all[at].description);
             const char *differs;
-            if (strcmp(all[at].description->definition, first->description->definition) != 0) {
+            if (strcmp(all[at].description->definition, first->definition) != 0) {
                 continue;
             }
             differs = compared_difference(&chosen, &other);
-            differs = strcmp(all[at].id, first->id) != 0     ? "the id"
+            differs = strcmp(all[at].id, id) != 0            ? "the id"
                       : all[at].revision != first->revision ? "the revision"
                                                              : differs;
             if (differs != NULL) {
                 return describe_refuse(state->refusal, NULL, 0,
                                        "the texts given hold `%s` twice and differ in %s; give the one this header was "
                                        "written with",
-                                       first->description->definition, differs);
+                                       first->definition, differs);
             }
         }
     }
@@ -351,23 +379,23 @@ static describe_outcome check_texts_agree(making *state, const weivel_standard_c
 
 /** The library is compiled with the header, so a text saying otherwise promises a table the library does not fill. */
 static describe_outcome check_against_header(making *state, const describe_type *type,
-                                             const weivel_standard_contract *elsewhere,
-                                             const description_t *declared) {
+                                             const description_t *elsewhere, const description_t *declared) {
     const compared_side header = side_of(state->request, declared);
-    const compared_side text = side_of(state->request, elsewhere->description);
+    const compared_side text = side_of(state->request, elsewhere);
+    const char *id = origin_of((void *)state->request, elsewhere);
     const char *differs;
     if (declared->revision != elsewhere->revision) {
         return describe_refuse(state->refusal, type->where.file, type->where.line,
                                "`%s` is declared here at revision %u, and the text given holds `%s` at %u; give the text "
                                "and the header of one revision",
-                               type->name, (unsigned)declared->revision, elsewhere->id, (unsigned)elsewhere->revision);
+                               type->name, (unsigned)declared->revision, id, (unsigned)elsewhere->revision);
     }
     differs = compared_difference(&header, &text);
     return differs == NULL ? DESCRIBE_DONE
                            : describe_refuse(state->refusal, type->where.file, type->where.line,
                                              "`%s` is declared here otherwise than the text given says of `%s` %u: `%s` "
                                              "differs; give the text and the header of one version",
-                                             type->name, elsewhere->id, (unsigned)elsewhere->revision, differs);
+                                             type->name, id, (unsigned)elsewhere->revision, differs);
 }
 
 /** A contract nested in another is only named by its id, which its header does not say and the text describing it does. */
@@ -382,7 +410,7 @@ static describe_outcome check_nested(making *state, const char *name) {
     }
     if (type != NULL && type->revision != 0) {
         return describe_refuse(state->refusal, type->where.file, type->where.line,
-                               "`%s` is a contract of its own, nested in `%s`, and no text given says which; describe "
+                               "`%s` is a contract of its own, which `%s` reaches, and no text given says which; describe "
                                "it first and give its text",
                                name, state->request->definition);
     }
@@ -406,12 +434,11 @@ static describe_outcome make_declared(making *state, const char *name, const des
 }
 
 /** Copies a contract from the texts, once they agree on it and, when the headers declare it, with the headers. */
-static describe_outcome copy_definition(making *state, const weivel_standard_contract *elsewhere,
-                                        const description_t **made) {
-    const describe_type *type = describe_model_type(state->model, elsewhere->description->definition);
+static describe_outcome copy_definition(making *state, const description_t *elsewhere, const description_t **made) {
+    const describe_type *type = describe_model_type(state->model, elsewhere->definition);
     const description_t *declared = NULL;
     describe_outcome outcome = check_texts_agree(state, elsewhere);
-    *made = elsewhere->description;
+    *made = elsewhere;
     if (outcome != DESCRIBE_DONE || type == NULL || !type->definition || find_made(state, type->name) != NULL) {
         return outcome;
     }
@@ -420,9 +447,12 @@ static describe_outcome copy_definition(making *state, const weivel_standard_con
 }
 
 static describe_outcome make_definition(making *state, const char *name, int is_nested, const description_t **made) {
-    const weivel_standard_contract *elsewhere = is_nested ? contract_elsewhere(state->request, name) : NULL;
+    const description_t *elsewhere = is_nested ? contract_elsewhere(state->request, name) : NULL;
     const made_definition *slot = find_made(state, name);
     describe_outcome outcome;
+    if (is_nested && elsewhere == NULL) {
+        elsewhere = copied_elsewhere(state->request, name);
+    }
     if (elsewhere != NULL) {
         return copy_definition(state, elsewhere, made);
     }
