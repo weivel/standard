@@ -101,7 +101,6 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library_service, host_only);
     SIZE(weivel_standard_library_service);
     FIELD(weivel_standard_library_contract, capability);
-    FIELD(weivel_standard_library_contract, description);
     FIELD(weivel_standard_library_contract, revision);
     SIZE(weivel_standard_library_contract);
     FIELD(weivel_standard_library_made, id);
@@ -114,7 +113,6 @@ static void print_library_layouts(void) {
     FIELD(weivel_standard_library, services);
     FIELD(weivel_standard_library, service_count);
     FIELD(weivel_standard_library, storage);
-    FIELD(weivel_standard_library, descriptions);
     FIELD(weivel_standard_library, contracts);
     FIELD(weivel_standard_library, contract_count);
     FIELD(weivel_standard_library, described_by);
@@ -576,7 +574,6 @@ static void print_description_layouts(void) {
     FIELD(weivel_standard_description, blocking_count);
     FIELD(weivel_standard_description, definitions);
     FIELD(weivel_standard_description, definition_count);
-    FIELD(weivel_standard_description, answered_by);
     FIELD(weivel_standard_description, borrowing);
     FIELD(weivel_standard_description, borrowing_count);
     FIELD(weivel_standard_description, cancels);

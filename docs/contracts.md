@@ -22,9 +22,9 @@ each other's place show only in a test that calls them.
 The text names members in order and says no offset and no size. The reader lays each struct out by the rule C compilers
 follow for a plain struct: members in order, each at its own alignment, a definition's functions after its members. The
 library runs in the process that reads its text, so the platform is the same and one text is right on all. That code is
-`src/natural_layout.c`, which also lays out a description received from another process ([wire.md](wire.md)).
-`test/contracts_described_test.c` holds every description this repository compiles against the text saying the same,
-field by field and by fingerprint, on every platform CI builds.
+`src/natural_layout.c`, which also lays out a description received from another process ([wire.md](wire.md)). The
+`text_offsets` tests hold every text of `test/contracts` against the offsets the compiler chose for its headers, on every
+platform CI builds.
 
 ## What a set is
 
@@ -87,5 +87,5 @@ A text may be written by hand, by a generator of the library's language, or by `
 
 ## Kept for good
 
-The header lists the six rules by which the form grows. `test/contracts/form-1.txt` is a text of form 1 with every
+The header lists the six rules by which the form grows. `test/contracts/form-1.contracts` is a text of form 1 with every
 word of it and marked lines at every depth. It is never changed, and every later reader must read it as this one does.

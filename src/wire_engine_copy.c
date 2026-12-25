@@ -171,7 +171,7 @@ weivel_standard_description *engine_description_copy(const weivel_standard_descr
     memset(copy, 0, sizeof *copy);
     memcpy(copy, description, description->size < sizeof *copy ? description->size : sizeof *copy);
     copy->size = (uint32_t)sizeof *copy;
-    copy->answered_by = NULL;
+
     copy->definition = copy_text(description->definition, &failed);
     copy_types(copy, &failed);
     copy_enums(copy, &failed);

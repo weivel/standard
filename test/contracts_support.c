@@ -235,15 +235,6 @@ static void same_parts(comparing *state, const weivel_standard_description *one,
     }
 }
 
-static int same_nested(const char *where, const weivel_standard_description *one,
-                       const weivel_standard_description *other) {
-    if (one->answered_by != other->answered_by) {
-        fprintf(stderr, "%s: the nested %s differs in the function answering it\n", where, one->definition);
-        return 0;
-    }
-    return contracts_same_description(where, one, other);
-}
-
 int contracts_same_description(const char *where, const weivel_standard_description *one,
                                const weivel_standard_description *other) {
     comparing state = {where, 0};
@@ -258,7 +249,7 @@ int contracts_same_description(const char *where, const weivel_standard_descript
     if (same_list(&state, "definition", one->definition, "definitions", one->definitions, one->definition_count,
                   other->definitions, other->definition_count)) {
         for (at = 0; at < one->definition_count; at++) {
-            same = same_nested(where, one->definitions[at], other->definitions[at]) && same;
+            same = contracts_same_description(where, one->definitions[at], other->definitions[at]) && same;
         }
     }
     return state.differences == 0 && same;

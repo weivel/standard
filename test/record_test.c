@@ -241,69 +241,38 @@ static const weivel_standard_description PADDED = {.size = (uint32_t)sizeof(weiv
                                                    .operation_count = 1,
                                                    .revision = 2};
 
-static const weivel_standard_description *describes_padded(void *context, const char *symbol) {
-    return strcmp(symbol, "padded_description") == 0 ? (const weivel_standard_description *)context : NULL;
-}
-
-static weivel_standard_library publishing(const weivel_standard_library_contract *contract) {
-    weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
-    library.contracts = contract;
-    library.contract_count = 1;
-    return library;
-}
-
 static const char *const PADDED_RECORD =
     "weivel-contracts 1\ncontract a 2\n  provided-by-plugins\ndefinition probe 1\noperation probe first status\n  parameter context context input none - - -\n"
     "  parameter note pointer input struct note - -\nstruct probe probe sized 2\n  member size u32 none - - -\n"
     "  member context context none - - -\nstruct probe note sized 2\n  member size u32 none - - -\n"
     "  member text text none - - -\n  member flag u32 none - - -\n  member later u32 none - - -\nend 15\n";
 
-/** Reads the one contract the library declares through `describe` and renders it. */
-static record_verdict render_declared(const weivel_standard_library *library, record_describe describe,
-                                      const void *context, written_text *text, written_text *why) {
-    weivel_standard_contract contract;
-    size_t count = 0;
-    record_verdict verdict = record_read_declared(library, describe, (void *)context, &contract, &count, why);
-    record_source source = {library, &contract, count, NULL};
-    return verdict == RECORD_SAME && !record_render(&source, text) ? RECORD_OUT_OF_MEMORY : verdict;
+/** The text a library carries is its record, but for the last line, which counts its bytes functions too. */
+static void renders_what_a_library_carries(void) {
+    static const weivel_standard_library_function ECHO_FUNCTION = {"echo", "carried_echo", WEIVEL_STANDARD_FUNCTION_BYTES, 2};
+    static const weivel_standard_library_service SERVICE = {"bytes.echo", &ECHO_FUNCTION, 1, 3, 0};
+    weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
+    record_source source = {&library, NULL, 0, PADDED_RECORD};
+    written_text text = {NULL, 0, 0, 0};
+    CHECK(record_render(&source, &text));
+    check_text(text.bytes, PADDED_RECORD, "the record of a text");
+    written_release(&text);
+    memset(&text, 0, sizeof text);
+    library.services = &SERVICE;
+    library.service_count = 1;
+    CHECK(record_render(&source, &text));
+    CHECK(strstr(text.bytes, "\ncontract bytes.echo 3\nfunction echo bytes 2\nend 17\n") != NULL);
+    written_release(&text);
 }
 
-static void renders_a_description(void) {
-    weivel_standard_library_contract contract = {"a", "padded_description", 2};
-    weivel_standard_library library = publishing(&contract);
+/** A library of bytes functions alone carries no text, and is recorded by its functions. */
+static void renders_a_library_without_a_text(void) {
+    static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
+    const record_source source = {&NO_LIBRARY, NULL, 0, NULL};
     written_text text = {NULL, 0, 0, 0};
-    written_text why = {NULL, 0, 0, 0};
-    CHECK(render_declared(&library, describes_padded, &PADDED, &text, &why) == RECORD_SAME);
-    check_text(text.bytes, PADDED_RECORD, "the record of a description");
+    CHECK(record_render(&source, &text));
+    check_text(text.bytes, "weivel-contracts 1\nend 1\n", "the record of nothing");
     written_release(&text);
-    contract.revision = 1;
-    CHECK(render_declared(&library, describes_padded, &PADDED, &text, &why) == RECORD_UNREADABLE);
-    check_reason("another revision than the header's", &why, "is declared at revision 1 and its header says 2");
-    written_release(&text);
-    written_release(&why);
-    contract.description = "misspelt";
-    CHECK(render_declared(&library, describes_padded, &PADDED, &text, &why) == RECORD_UNREADABLE);
-    check_reason("a symbol the library lacks", &why, "exports no `misspelt`");
-    written_release(&text);
-    written_release(&why);
-}
-
-/** What lies past the `size` of a description built before those fields were added is not the description's. */
-static void reads_nothing_past_the_size_of_a_description(void) {
-    weivel_standard_library_contract contract = {"a", "padded_description", 0};
-    weivel_standard_library library = publishing(&contract);
-    weivel_standard_description shorter = PADDED;
-    written_text text = {NULL, 0, 0, 0};
-    written_text why = {NULL, 0, 0, 0};
-    shorter.size = (uint32_t)offsetof(weivel_standard_description, blocking);
-    shorter.blocking_count = SIZE_MAX;
-    shorter.definition_count = SIZE_MAX;
-    shorter.borrowing_count = SIZE_MAX;
-    shorter.cancel_count = SIZE_MAX;
-    CHECK(render_declared(&library, describes_padded, &shorter, &text, &why) == RECORD_SAME);
-    check_reason("a description of an earlier shape", &why, NULL);
-    written_release(&text);
-    written_release(&why);
 }
 
 /** Growing `note` by `later` alone puts it where `sizeof` ended before on a 64-bit platform. */
@@ -350,23 +319,6 @@ static void writes_the_origin_of_a_nested_contract(void) {
     written_release(&text);
 }
 
-/** A compiled description says no id for a contract it nests, and is recorded without one. */
-static void renders_a_nested_contract_without_its_id(void) {
-    weivel_standard_description nested = PADDED;
-    const weivel_standard_description *const nests[] = {&nested};
-    weivel_standard_description outer = PADDED;
-    static const weivel_standard_library NO_LIBRARY = WEIVEL_INIT(weivel_standard_library);
-    const weivel_standard_contract contract = {"a", 2, WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS, NULL, &outer};
-    const record_source source = {&NO_LIBRARY, &contract, 1, NULL};
-    written_text text = {NULL, 0, 0, 0};
-    nested.definition = "note";
-    outer.definitions = nests;
-    outer.definition_count = 1;
-    CHECK(record_render(&source, &text));
-    CHECK(text.bytes != NULL && strstr(text.bytes, "\ndefinition note 0\noperation") != NULL);
-    written_release(&text);
-}
-
 int main(void) {
     padded_probe probe = {(uint32_t)sizeof(padded_probe), NULL, first};
     size_t at;
@@ -376,9 +328,8 @@ int main(void) {
     }
     refuses_a_damaged_record();
     writes_the_origin_of_a_nested_contract();
-    renders_a_nested_contract_without_its_id();
-    renders_a_description();
-    reads_nothing_past_the_size_of_a_description();
+    renders_what_a_library_carries();
+    renders_a_library_without_a_text();
     refuses_a_struct_grown_into_its_padding();
     return check_summary("record_test");
 }

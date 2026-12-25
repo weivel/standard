@@ -1,11 +1,12 @@
 {
   "importName": "weivel-standard",
   "version": "1",
-  "contracts": [
-    { "capability": "weivel.config", "revision": 1, "description": "weivel_standard_config_description" },
-    { "capability": "weivel.secrets", "revision": 1, "description": "weivel_standard_secrets_description" },
-    { "capability": "weivel.paths", "revision": 1, "description": "weivel_standard_paths_description" },
-    { "capability": "weivel.log", "revision": 1, "description": "weivel_standard_log_description" },
-    { "capability": "weivel.events", "revision": 1, "description": "weivel_standard_events_description" }
+  "describedBy": "weivel_standard_own_contracts",
+  "madeAtRunTime": [
+    { "id": "weivel.config", "revision": 1 },
+    { "id": "weivel.secrets", "revision": 1 },
+    { "id": "weivel.paths", "revision": 1 },
+    { "id": "weivel.log", "revision": 1 },
+    { "id": "weivel.events", "revision": 1 }
   ]
 }

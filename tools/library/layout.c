@@ -57,7 +57,6 @@ static const shown_member DESCRIPTION[] = {MEMBER(weivel_standard_description, s
                                            MEMBER(weivel_standard_description, blocking_count, "size"),
                                            MEMBER(weivel_standard_description, definitions, "array"),
                                            MEMBER(weivel_standard_description, definition_count, "size"),
-                                           MEMBER(weivel_standard_description, answered_by, "function"),
                                            MEMBER(weivel_standard_description, borrowing, "texts"),
                                            MEMBER(weivel_standard_description, borrowing_count, "size"),
                                            MEMBER(weivel_standard_description, cancels, "array"),

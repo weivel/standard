@@ -38,3 +38,13 @@ void weivel_standard_lock_wait(weivel_standard_lock *lock) {
 void weivel_standard_lock_wake_waiters(weivel_standard_lock *lock) {
     WakeAllConditionVariable(&lock->condition);
 }
+
+static SRWLOCK once = SRWLOCK_INIT;
+
+void weivel_standard_once_acquire(void) {
+    AcquireSRWLockExclusive(&once);
+}
+
+void weivel_standard_once_release(void) {
+    ReleaseSRWLockExclusive(&once);
+}

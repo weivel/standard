@@ -16,8 +16,8 @@
 
 #define GIVEN_ROOM (64 * 1024)
 
-/** The bytes of carried.txt and a NUL, written by the build. */
-extern const char carried_text[];
+/** The text of carried.contracts, whose source the build writes. */
+extern const char *carried_text(void);
 
 static uint64_t counted;
 
@@ -51,7 +51,7 @@ CARRIED_API int32_t carried_echo(const uint8_t *input, size_t input_length, uint
 CARRIED_API void carried_release(uint8_t *buffer);
 
 const char *carried_contracts(void) {
-    return carried_text;
+    return carried_text();
 }
 
 const char *carried_no_contracts(void) {

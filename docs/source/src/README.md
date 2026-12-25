@@ -46,6 +46,7 @@ The implementation of the library, one file per part and a few helpers they shar
 - [named_index.h](../../../src/named_index.h) - the index, allocated or in a place given
 - [natural_layout.c](../../../src/natural_layout.c) - the offsets and sizes of a description's structs by this platform's C rules
 - [natural_layout.h](../../../src/natural_layout.h) - laying one struct out, a held one first
+- [own_descriptions.c](../../../src/own_descriptions.c) - the descriptions of the standard's own contracts, read once from the text it carries
 - [patterns.c](../../../src/patterns.c) - the hand-written matchers for the schema's `pattern` strings, the capability id's shared with the library declaration, whose service ids use the same grammar
 - [patterns.h](../../../src/patterns.h) - the matchers' declarations and what each decides
 - [report.c](../../../src/report.c) - building refusals: field paths, formatted texts and the filled refusal

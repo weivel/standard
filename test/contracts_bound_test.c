@@ -19,7 +19,7 @@ typedef struct bound_table {
 } bound_table;
 
 static weivel_standard_contracts *read_library_text(void) {
-    char *text = contracts_fixture("described.txt");
+    char *text = contracts_fixture("described.contracts");
     weivel_standard_contracts *contracts = NULL;
     CHECK(weivel_standard_read_contracts(text, strlen(text), &contracts, NULL) == WEIVEL_STATUS_OK);
     free(text);

@@ -30,9 +30,7 @@ const char *built_end(built_text *text);
 void built_release(built_text *text);
 
 /**
- * Whether the two say the same in every field, the ones they nest included. `answered_by` is left out of the outermost,
- * where a text names a function and a compiled description points at one, and compared in those nested, which name none.
- * Prints each difference with where it is.
+ * Whether the two say the same in every field, the ones they nest included. Prints each difference with where it is.
  */
 int contracts_same_description(const char *where, const weivel_standard_description *one,
                                const weivel_standard_description *other);

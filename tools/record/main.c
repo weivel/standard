@@ -24,16 +24,9 @@ typedef struct request {
     const char *record;
 } request;
 
-typedef const weivel_standard_description *(*description_function)(void);
-
 static int fail(const char *what, const char *path) {
     fprintf(stderr, "weivel-record: %s %s\n", what, path);
     return RECORD_EXIT_FAILED;
-}
-
-static const weivel_standard_description *describe(void *context, const char *symbol) {
-    description_function function = (description_function)loaded_symbol(context, symbol);
-    return function == NULL ? NULL : function();
 }
 
 static int tell(const request *asked, record_verdict verdict, const written_text *why) {
@@ -100,41 +93,18 @@ static int carry_out(const request *asked, const record_source *source) {
     return code;
 }
 
-/** A library that answers compiled descriptions, each read by the symbol its declaration names. */
-static int carry_out_declared(const request *asked, carried_library *carried) {
-    size_t room = carried->declaration.service_count + carried->declaration.contract_count;
-    weivel_standard_contract *contracts = weivel_standard_memory_allocate_zeroed(room + 1, sizeof *contracts);
-    record_source source = {&carried->declaration, contracts, 0, NULL};
-    written_text why = {NULL, 0, 0, 0};
-    record_verdict verdict;
-    int code;
-    if (contracts == NULL) {
-        return fail("out of memory reading", asked->declaration);
-    }
-    verdict = record_read_declared(&carried->declaration, describe, carried->module, contracts, &source.contract_count,
-                                   &why);
-    code = verdict == RECORD_SAME ? carry_out(asked, &source) : tell(asked, verdict, &why);
-    written_release(&why);
-    weivel_standard_memory_release(contracts);
-    return code;
-}
-
-static int carry_out_text(const request *asked, const carried_library *carried) {
-    record_source source = {&carried->declaration, NULL, 0, carried->text};
-    source.contracts = weivel_standard_contracts_all(carried->contracts, &source.contract_count);
-    return carry_out(asked, &source);
-}
-
 static int run(const request *asked) {
     carried_library carried;
+    record_source source = {&carried.declaration, NULL, 0, NULL};
     written_text why = {NULL, 0, 0, 0};
     int code;
-    if (!carried_open(asked->declaration, asked->library, &carried, &why) ||
-        (carried.text != NULL && !carried_agrees(&carried, &why))) {
+    if (!carried_open(asked->declaration, asked->library, &carried, &why) || !carried_agrees(&carried, &why)) {
         fprintf(stderr, "weivel-record: %s\n", why.bytes == NULL ? "out of memory" : why.bytes);
         code = why.failed ? RECORD_EXIT_FAILED : RECORD_EXIT_REFUSED;
     } else {
-        code = carried.text != NULL ? carry_out_text(asked, &carried) : carry_out_declared(asked, &carried);
+        source.carried = carried.text;
+        source.contracts = weivel_standard_contracts_all(carried.contracts, &source.contract_count);
+        code = carry_out(asked, &source);
     }
     carried_close(&carried);
     written_release(&why);

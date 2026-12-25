@@ -1,17 +1,18 @@
-# -DSCENARIO=<written|joined|unchanged|refused|usage> -DDESCRIBE=<weivel-describe> -DFIXTURES=<test/describe>
+# -DSCENARIO=<written|joined|embedded|unchanged|refused|usage> -DDESCRIBE=<weivel-describe> -DFIXTURES=<test/describe>
 # -DWORK=<scratch directory>
 #
 # Runs weivel-describe for texts as an author's build does. written: a contract nesting another library's is written from
-# its header and that library's text. joined: two texts are put together in the order given. unchanged: a second run
+# its header and that library's text. joined: two texts are put together in the order given. embedded: a
+# text becomes a C source with the function answering it, which is left untouched by a second run. unchanged: a second run
 # leaves the text untouched, its modification time included. refused: a fault exits 1, is printed, and leaves no text an
 # earlier run wrote. usage: a call missing an option, or mixing the texts' options with the sources', exits 2.
 
 cmake_minimum_required(VERSION 3.15)
 file(REMOVE_RECURSE ${WORK}/${SCENARIO})
 file(MAKE_DIRECTORY ${WORK}/${SCENARIO})
-set(remote ${WORK}/${SCENARIO}/remote.txt)
-set(lender ${WORK}/${SCENARIO}/lender.txt)
-set(whole ${WORK}/${SCENARIO}/whole.txt)
+set(remote ${WORK}/${SCENARIO}/remote.contracts)
+set(lender ${WORK}/${SCENARIO}/lender.contracts)
+set(whole ${WORK}/${SCENARIO}/whole.contracts)
 
 function(run_describe wanted_code wanted_words)
     execute_process(COMMAND ${DESCRIBE} ${ARGN} WORKING_DIRECTORY ${FIXTURES}
@@ -60,6 +61,21 @@ elseif(SCENARIO STREQUAL "joined")
     if(EXISTS ${whole})
         message(FATAL_ERROR "a refused join left ${whole} behind")
     endif()
+elseif(SCENARIO STREQUAL "embedded")
+    set(source ${WORK}/${SCENARIO}/remote.c)
+    run_describe(0 "" --embed ${source} ${remote} remote_contracts REMOTE_API ${FIXTURES}/nested_remote.h)
+    expect_text(${source} "#include \"${FIXTURES}/nested_remote.h\"" "const char *remote_contracts(void) {")
+    file(TIMESTAMP ${source} first "%s" UTC)
+    execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 1.5)
+    run_describe(0 "" --embed ${source} ${remote} remote_contracts REMOTE_API ${FIXTURES}/nested_remote.h)
+    file(TIMESTAMP ${source} second "%s" UTC)
+    if(NOT first STREQUAL second)
+        message(FATAL_ERROR "embedding an unchanged text rewrote ${source}")
+    endif()
+    run_describe(1 "nested.h: line 1 is not" --embed ${source} nested.h remote_contracts)
+    if(EXISTS ${source})
+        message(FATAL_ERROR "a refused text left ${source} behind")
+    endif()
 elseif(SCENARIO STREQUAL "unchanged")
     file(TIMESTAMP ${remote} first "%s" UTC)
     execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 1.5)
@@ -75,8 +91,8 @@ elseif(SCENARIO STREQUAL "refused")
     if(EXISTS ${lender})
         message(FATAL_ERROR "a refused header left ${lender} behind")
     endif()
-    run_describe(1 "missing.txt: it cannot be read" --text ${lender} --contract probe.lender --definition probe_lender
-        --provided-by-plugins --text-of missing.txt nested_remote.h nested.h)
+    run_describe(1 "missing.contracts: it cannot be read" --text ${lender} --contract probe.lender --definition probe_lender
+        --provided-by-plugins --text-of missing.contracts nested_remote.h nested.h)
     run_describe(1 "nested.h: line 1 is not" --join ${whole} nested.h)
 elseif(SCENARIO STREQUAL "usage")
     run_describe(2 "--contract and --definition are required" --text ${lender} --definition probe_lender nested.h)
@@ -88,6 +104,9 @@ elseif(SCENARIO STREQUAL "usage")
         --symbol probe nested.h)
     run_describe(2 "is missing its value" --text ${lender} nested.h --contract)
     run_describe(2 "no text was named" --join ${whole})
+    run_describe(2 "a text and a function are required" --embed ${whole} ${remote})
+    run_describe(2 "a text and a header are required" --offsets ${whole})
+    run_describe(2 "the first option says what to write" --definition probe_lender nested.h)
     if(EXISTS ${lender} OR EXISTS ${whole})
         message(FATAL_ERROR "a call refused for its usage wrote a text")
     endif()

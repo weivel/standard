@@ -86,7 +86,7 @@
 /** Where a contract's function table comes from. 0 is nowhere. The numbers are append-only. */
 typedef enum weivel_standard_contract_table {
     WEIVEL_STANDARD_CONTRACT_NO_TABLE = 0,
-    /** An exported function of the library answers it, `const void *f(void)`, the one `answered_by` names. */
+    /** An exported function of the library answers it, `const void *f(void)`, the one `answered_by` of the contract names. */
     WEIVEL_STANDARD_CONTRACT_ANSWERED = 1,
     /** The library has none: it publishes the contract for plugins to implement. */
     WEIVEL_STANDARD_CONTRACT_PROVIDED_BY_PLUGINS = 2,
@@ -106,10 +106,7 @@ typedef struct weivel_standard_contract {
     uint32_t table;
     /** The exported function answering the table of an ANSWERED contract, NULL for any other. */
     const char *answered_by;
-    /**
-     * Laid out for this platform and passed by weivel_standard_description_check. Its own `answered_by` is NULL, as in
-     * every description it nests, since a text can only name a function.
-     */
+    /** Laid out for this platform and passed by weivel_standard_description_check. */
     const weivel_standard_description *description;
 } weivel_standard_contract;
 

@@ -1,3 +1,5 @@
+include(text_descriptions.cmake)
+
 function(standard_test name source)
     add_executable(${name} ${source}.c)
     target_link_libraries(${name} PRIVATE ${ARGN})
@@ -46,65 +48,35 @@ endforeach()
 
 standard_test(describe_test describe_test weivel_describe_reader)
 standard_test(describe_memory_test describe_memory_test weivel_describe_writer_testing)
-standard_test(describe_write_test describe_write_test weivel_describe_writer)
 standard_test(describe_program_memory_test describe_program_memory_test weivel_describe_writer_testing)
 target_compile_definitions(describe_program_memory_test PRIVATE
     WEIVEL_DESCRIBE_PROGRAM_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/describe-program-memory.c"
-    WEIVEL_DESCRIBE_TEXT="${CMAKE_CURRENT_SOURCE_DIR}/contracts/standard.txt"
+    WEIVEL_DESCRIBE_TEXT="${CMAKE_CURRENT_SOURCE_DIR}/contracts/standard.contracts"
     WEIVEL_DESCRIBE_SCOPE_HEADER="${PROJECT_SOURCE_DIR}/include/weivel/scope.h")
-foreach(describe_target describe_test describe_memory_test describe_write_test describe_program_memory_test)
+foreach(describe_target describe_test describe_memory_test describe_program_memory_test)
     target_compile_definitions(${describe_target} PRIVATE
         WEIVEL_DESCRIBE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/describe"
         WEIVEL_DESCRIBE_SERVICES_HEADER="${PROJECT_SOURCE_DIR}/include/weivel/services.h")
 endforeach()
-target_sources(describe_write_test PRIVATE describe/golden/probe.c describe/golden/nested.c describe/golden/scanned.c
-    describe/golden/cancels.c
-    describe/remote.c)
-target_include_directories(describe_write_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/describe)
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/describe-actual)
-target_compile_definitions(describe_write_test PRIVATE
-    WEIVEL_DESCRIBE_ACTUAL="${CMAKE_CURRENT_BINARY_DIR}/describe-actual")
-
-standard_test(describe_elsewhere_test describe_elsewhere_test weivel_standard)
-target_sources(describe_elsewhere_test PRIVATE describe/remote.c)
-target_include_directories(describe_elsewhere_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/describe)
-weivel_describe(describe_elsewhere_test
-    HEADERS describe/nested_remote.h describe/nested.h
-    PREFIX elsewhere_
-    SERVICE probe_lender SYMBOL elsewhere_lender_description
-    DESCRIBED_ELSEWHERE probe_remote)
-
 standard_test(describe_services_test describe_services_test weivel_standard)
 standard_test(describe_services_shared_test describe_services_test weivel_standard_shared)
 foreach(services_target describe_services_test describe_services_shared_test)
-    set(headers ${PROJECT_SOURCE_DIR}/include/weivel)
-    weivel_describe(${services_target}
-        HEADERS ${headers}/services.h ${headers}/scope.h ${headers}/host.h ${headers}/descriptions.h
-        PREFIX services_test_
-        SERVICE weivel_standard_scopes SYMBOL services_test_scopes_description
-            ANSWERED_BY services_test_scopes_definition
-        SERVICE weivel_standard_host SYMBOL services_test_host_description
-            ANSWERED_BY services_test_host_definition
-        DESCRIBED_ELSEWHERE weivel_standard_config weivel_standard_secrets weivel_standard_paths weivel_standard_log)
-    if(NOT WIN32)
-        target_link_libraries(${services_target} PRIVATE ${CMAKE_THREAD_LIBS_INIT})
-    endif()
+    text_descriptions(${services_target} contracts/services.contracts
+        weivel.scope services_test_scopes_description weivel.host services_test_host_description)
 endforeach()
 
-add_library(weivel_standard_described SHARED described/described.c described/broken.c)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/described_text.c
+    COMMAND weivel-describe --embed ${CMAKE_CURRENT_BINARY_DIR}/described_text.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/contracts/described.contracts described_text
+    DEPENDS weivel-describe contracts/described.contracts VERBATIM)
+add_library(weivel_standard_described SHARED described/described.c described/variants.c
+    ${CMAKE_CURRENT_BINARY_DIR}/described_text.c)
 target_compile_definitions(weivel_standard_described PRIVATE DESCRIBED_BUILDING)
+target_link_libraries(weivel_standard_described PRIVATE weivel_standard)
 standard_strict_warnings(weivel_standard_described)
 set_target_properties(weivel_standard_described PROPERTIES
     C_VISIBILITY_PRESET hidden
     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
-weivel_describe(weivel_standard_described
-    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h described/described.h
-    PREFIX described_generated_
-    EXPORT DESCRIBED_API
-    SERVICE described_mirror SYMBOL described_mirror_description ANSWERED_BY described_mirror_definition
-    SERVICE described_mirror SYMBOL described_mirror_without_halve_description
-        ANSWERED_BY described_mirror_without_halve_definition
-    SERVICE described_walker SYMBOL described_walker_description ANSWERED_BY described_walker_definition)
 
 foreach(described_test described_description_test described_calls_test)
     add_executable(${described_test} ${described_test}.c described/loader.c)
@@ -124,34 +96,9 @@ add_test(NAME record_program
         -DDECLARATION=${CMAKE_CURRENT_SOURCE_DIR}/described/library.json -DWORK=${CMAKE_CURRENT_BINARY_DIR}/record-program
         -P ${CMAKE_CURRENT_SOURCE_DIR}/record/program_check.cmake)
 set_tests_properties(record_program PROPERTIES TIMEOUT 60)
-weivel_record_contracts(weivel_standard_described DECLARATION described/library.json RECORD described/contracts.txt)
-weivel_record_contracts(weivel_standard_shared
-    DECLARATION ${PROJECT_SOURCE_DIR}/contracts/library.json RECORD ${PROJECT_SOURCE_DIR}/contracts/recorded.txt)
-
-foreach(scenario refused usage elsewhere answered unchanged)
-    add_test(NAME describe_program_${scenario}
-        COMMAND ${CMAKE_COMMAND} -DSCENARIO=${scenario} -DDESCRIBE=$<TARGET_FILE:weivel-describe>
-            -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/describe -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-program
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/program_check.cmake)
-endforeach()
-
-set(describe_compiler)
-if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
-    set(describe_compiler -DCOMPILER=${CMAKE_C_COMPILER})
-endif()
-add_test(NAME describe_function_refuses_another_directory
-    COMMAND ${CMAKE_COMMAND} -DSTANDARD=${PROJECT_SOURCE_DIR} -DCORE=${WEIVEL_CORE_SOURCE_DIR}
-        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-elsewhere -DGENERATOR=${CMAKE_GENERATOR}
-        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM} -DTOOLSET=${CMAKE_GENERATOR_TOOLSET} ${describe_compiler}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/function_check.cmake)
-set_tests_properties(describe_function_refuses_another_directory PROPERTIES TIMEOUT 300)
-foreach(scenario answered_twice answered_for_two)
-    add_test(NAME describe_function_refuses_${scenario}
-        COMMAND ${CMAKE_COMMAND} -DSCENARIO=${scenario} -DSTANDARD=${PROJECT_SOURCE_DIR}
-            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-arguments-${scenario} -DGENERATOR=${CMAKE_GENERATOR}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/arguments_check.cmake)
-    set_tests_properties(describe_function_refuses_${scenario} PROPERTIES TIMEOUT 120)
-endforeach()
+weivel_test_contracts(weivel_standard_described DECLARATION described/library.json RECORD described/recorded.contracts)
+weivel_test_contracts(weivel_standard_shared
+    DECLARATION ${PROJECT_SOURCE_DIR}/contracts/library.json RECORD ${PROJECT_SOURCE_DIR}/contracts/recorded.contracts)
 
 function(layout_test name source)
     standard_test(${name} ${source} ${ARGN})
@@ -214,25 +161,19 @@ standard_strict_warnings(weivel_standard_wire_probe)
 set_target_properties(weivel_standard_wire_probe PROPERTIES
     C_VISIBILITY_PRESET hidden
     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/shared)
-weivel_describe(weivel_standard_wire_probe
-    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/probe.h
-    PREFIX wire_probe_described_
-    EXPORT WIRE_PROBE_API
-    SERVICE probe SYMBOL wire_probe_description)
-weivel_describe(weivel_standard_wire_probe
-    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/kinds.h
-    PREFIX wire_kinds_described_
-    EXPORT WIRE_PROBE_API
-    SERVICE takes_definition SYMBOL wire_takes_definition_description
-    SERVICE answers_definition SYMBOL wire_answers_definition_description
-    SERVICE carries_definition SYMBOL wire_carries_definition_description
-    SERVICE carries_description SYMBOL wire_carries_description_description
-    SERVICE ninefold SYMBOL wire_ninefold_description
-    SERVICE subscriptions SYMBOL wire_subscriptions_description
-    SERVICE takes_offer SYMBOL wire_takes_offer_description
-    SERVICE cancellable SYMBOL wire_cancellable_description
-    SERVICE receipt_cancellable SYMBOL wire_receipt_cancellable_description
-    SERVICE stoppable_subscriptions SYMBOL wire_stoppable_subscriptions_description)
+target_link_libraries(weivel_standard_wire_probe PRIVATE weivel_standard)
+text_descriptions(weivel_standard_wire_probe contracts/wire.contracts EXPORT WIRE_PROBE_API INCLUDE wire/probe.h
+    wire.probe wire_probe_description
+    wire.takes-definition wire_takes_definition_description
+    wire.answers-definition wire_answers_definition_description
+    wire.carries-definition wire_carries_definition_description
+    wire.carries-description wire_carries_description_description
+    wire.ninefold wire_ninefold_description
+    wire.subscriptions wire_subscriptions_description
+    wire.takes-offer wire_takes_offer_description
+    wire.cancellable wire_cancellable_description
+    wire.receipt-cancellable wire_receipt_cancellable_description
+    wire.stoppable-subscriptions wire_stoppable_subscriptions_description)
 
 function(wire_test name source)
     standard_test(${name} ${source} ${ARGN} weivel_standard_wire_probe)
@@ -263,10 +204,7 @@ target_link_libraries(wire_staged_test PRIVATE weivel_standard_libffi)
 standard_test(wire_release_test wire_release_test weivel_standard_testing weivel_standard_wire_probe)
 target_sources(wire_release_test PRIVATE test_threads.c wire/engine_pair.c wire/samples.c)
 target_link_libraries(wire_release_test PRIVATE weivel_standard_libffi)
-weivel_describe(wire_release_test
-    HEADERS ${PROJECT_SOURCE_DIR}/include/weivel/services.h wire/kinds.h wire/releasing.h
-    PREFIX releasing_described_
-    SERVICE releasing SYMBOL releasing_description)
+text_descriptions(wire_release_test contracts/wire.contracts wire.releasing releasing_description)
 standard_test(wire_driver_test wire_driver_test weivel_standard weivel_standard_wire_probe)
 target_sources(wire_driver_test PRIVATE test_threads.c wire/endpoints.c)
 target_include_directories(wire_driver_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -356,50 +294,41 @@ contracts_test(contracts_count_test contracts_count_test weivel_standard_testing
 target_sources(contracts_count_test PRIVATE test_threads.c)
 contracts_test(contracts_memory_test contracts_memory_test weivel_standard_testing)
 
-# Every description the compiler lays out in this build, held against the text that says the same.
-contracts_test(contracts_described_test contracts_described_test weivel_standard weivel_standard_wire_probe
-    weivel_standard_described)
-target_sources(contracts_described_test PRIVATE describe/remote.c)
-target_include_directories(contracts_described_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/describe)
+# The fingerprint two programs agree on over the wire, as it was when these texts were first read.
+contracts_test(contracts_fingerprints_test contracts_fingerprints_test weivel_standard)
+
 set(headers ${PROJECT_SOURCE_DIR}/include/weivel)
-weivel_describe(contracts_described_test
-    HEADERS ${headers}/services.h ${headers}/scope.h ${headers}/host.h ${headers}/descriptions.h
-    PREFIX described_services_
-    SERVICE weivel_standard_scopes SYMBOL contracts_scopes_description
-    SERVICE weivel_standard_host SYMBOL contracts_host_description
-    DESCRIBED_ELSEWHERE weivel_standard_config weivel_standard_secrets weivel_standard_paths weivel_standard_log)
-weivel_describe(contracts_described_test
-    HEADERS describe/nested_remote.h describe/nested.h
-    PREFIX described_lender_
-    SERVICE probe_lender SYMBOL contracts_lender_description
-    DESCRIBED_ELSEWHERE probe_remote)
-weivel_describe(contracts_described_test
-    HEADERS ${headers}/services.h wire/kinds.h wire/releasing.h
-    PREFIX described_releasing_
-    SERVICE releasing SYMBOL contracts_releasing_description)
-weivel_describe(contracts_described_test
-    HEADERS ${headers}/services.h describe/every_form.h
-    PREFIX described_every_form_
-    SERVICE probe_definition SYMBOL contracts_every_form_description)
-weivel_describe(contracts_described_test
-    HEADERS describe/cancels.h
-    PREFIX described_waiter_
-    SERVICE probe_waiter SYMBOL contracts_waiter_description)
-if(NOT WIN32)
-    target_link_libraries(contracts_described_test PRIVATE ${CMAKE_THREAD_LIBS_INIT})
-endif()
+text_offsets(contracts/standard.contracts ${headers}/services.h ${headers}/events.h)
+text_offsets(contracts/services.contracts ${headers}/services.h ${headers}/scope.h ${headers}/host.h)
+text_offsets(contracts/forms.contracts ${headers}/services.h describe/every_form.h describe/nested_remote.h
+    describe/nested.h describe/cancels.h)
+text_offsets(contracts/described.contracts ${headers}/services.h described/described.h)
+text_offsets(contracts/wire.contracts ${headers}/services.h wire/probe.h wire/kinds.h wire/releasing.h)
 
 # What weivel-describe writes as text, held against the same texts.
 contracts_test(describe_text_test describe_text_test weivel_describe_writer)
 target_compile_definitions(describe_text_test PRIVATE WEIVEL_STANDARD_HEADERS="${PROJECT_SOURCE_DIR}/include/weivel"
     WEIVEL_DESCRIBE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/describe" WEIVEL_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}")
 
-foreach(scenario written joined unchanged refused usage)
+foreach(scenario written joined embedded unchanged refused usage)
     add_test(NAME describe_program_text_${scenario}
         COMMAND ${CMAKE_COMMAND} -DSCENARIO=${scenario} -DDESCRIBE=$<TARGET_FILE:weivel-describe>
             -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/describe -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-text
             -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/text_check.cmake)
 endforeach()
+
+foreach(scenario no_origin two_origins no_header nothing_to_carry export_alone another_directory)
+    add_test(NAME describe_function_refuses_${scenario}
+        COMMAND ${CMAKE_COMMAND} -DSCENARIO=${scenario} -DSTANDARD=${PROJECT_SOURCE_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-arguments-${scenario} -DGENERATOR=${CMAKE_GENERATOR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/arguments_check.cmake)
+endforeach()
+add_test(NAME describe_offsets_find_a_difference
+    COMMAND ${CMAKE_COMMAND} -DCOMPARE=${PROJECT_SOURCE_DIR}/cmake/compare_offsets.cmake
+        -DPROGRAM=$<TARGET_FILE:text_offsets_described> -DLIBRARY=$<TARGET_FILE:weivel-library>
+        -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/contracts/described.contracts
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/describe-offsets
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/describe/offsets_check.cmake)
 
 # weivel-library: a header made from each text read back, and a library carrying its text checked as its author does.
 contracts_test(library_header_test library_header_test weivel_describe_writer weivel_library)
@@ -407,30 +336,27 @@ target_compile_definitions(library_header_test PRIVATE WEIVEL_STANDARD_HEADERS="
 
 contracts_test(library_header_memory_test library_header_memory_test weivel_library_testing)
 
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c
-    COMMAND ${CMAKE_COMMAND} -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.txt
-        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/carried_text.c -DNAME=carried_text -P ${CMAKE_CURRENT_SOURCE_DIR}/carried/embed.cmake
-    DEPENDS carried/carried.txt carried/embed.cmake VERBATIM)
+foreach(carried carried called)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${carried}_text.c
+        COMMAND weivel-describe --embed ${CMAKE_CURRENT_BINARY_DIR}/${carried}_text.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/${carried}/${carried}.contracts ${carried}_text
+        DEPENDS weivel-describe ${carried}/${carried}.contracts VERBATIM)
+endforeach()
 add_library(weivel_standard_carried SHARED carried/carried.c ${CMAKE_CURRENT_BINARY_DIR}/carried_text.c)
 target_link_libraries(weivel_standard_carried PRIVATE weivel_standard)
 standard_strict_warnings(weivel_standard_carried)
 
-weivel_record_contracts(weivel_standard_carried DECLARATION carried/library.json RECORD carried/recorded.txt)
+weivel_test_contracts(weivel_standard_carried DECLARATION carried/library.json RECORD carried/recorded.contracts)
 add_test(NAME library_check
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DLIBRARY=$<TARGET_FILE:weivel_standard_carried>
         -DCARRIED=${CMAKE_CURRENT_SOURCE_DIR}/carried -DWORK=${CMAKE_CURRENT_BINARY_DIR}/library-check
         -P ${CMAKE_CURRENT_SOURCE_DIR}/library/check_check.cmake)
 add_test(NAME library_layout
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DLIBRARY=$<TARGET_FILE:weivel_standard_carried>
-        -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.txt
+        -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/carried/carried.contracts
         -DDECLARATION=${CMAKE_CURRENT_SOURCE_DIR}/carried/library.json -DDOC=${PROJECT_SOURCE_DIR}/docs/structs.md
         -DPOINTER=${CMAKE_SIZEOF_VOID_P} -P ${CMAKE_CURRENT_SOURCE_DIR}/library/layout_check.cmake)
 
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/called_text.c
-    COMMAND ${CMAKE_COMMAND} -DTEXT=${CMAKE_CURRENT_SOURCE_DIR}/called/called.contracts
-        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/called_text.c -DNAME=called_text
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/carried/embed.cmake
-    DEPENDS called/called.contracts carried/embed.cmake VERBATIM)
 add_library(weivel_standard_called SHARED called/called.c ${CMAKE_CURRENT_BINARY_DIR}/called_text.c)
 target_link_libraries(weivel_standard_called PRIVATE weivel_standard)
 standard_strict_warnings(weivel_standard_called)

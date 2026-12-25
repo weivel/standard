@@ -25,7 +25,7 @@ static void hold_and_let_go(void *argument) {
 
 /** Whichever thread lets go last frees the set, and none frees it before. */
 static void is_counted_from_every_thread(void) {
-    char *text = contracts_fixture("form-1.txt");
+    char *text = contracts_fixture("form-1.contracts");
     weivel_standard_contracts *contracts = NULL;
     started_thread threads[THREADS];
     size_t at;

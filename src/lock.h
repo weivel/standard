@@ -19,6 +19,10 @@ void weivel_standard_lock_wait(weivel_standard_lock *lock);
 /** Wakes every thread waiting on the lock's condition. */
 void weivel_standard_lock_wake_waiters(weivel_standard_lock *lock);
 
+/** The one lock that is never made, for what a library makes once and keeps. */
+void weivel_standard_once_acquire(void);
+void weivel_standard_once_release(void);
+
 /** @implNote MSVC spells C11's thread storage its own way in C. */
 #if defined(_MSC_VER)
 #define WEIVEL_STANDARD_THREAD_LOCAL __declspec(thread)
