@@ -155,13 +155,14 @@ an earlier run left, so a stale source never outlives a run that could not repla
 
 ## As a text
 
-`weivel-describe --text <file> --contract <id> --definition <struct>` writes [the text](contracts.md) of one contract from
-the same headers in place of a source, with one of `--answered-by <function>`, `--provided-by-plugins` and
+`weivel-describe --text <file> --contract <id> --definition <struct>` writes [the text](contracts.md) of one contract
+from the same headers in place of a source, with one of `--answered-by <function>`, `--provided-by-plugins` and
 `--made-at-run-time` saying where the table comes from. The definition's header must state an `@revision`. A definition
 it nests that is a contract of its own is copied from the text describing it, given with `--text-of`, with that
-contract's id and revision; without that text it is refused, since a header does not say an id. `weivel-describe --join
-<file> <text>...` puts several texts together into the one a library carries, without the marked lines (`?`) of a text
-written by hand. Both write only what the reader accepts and reads back as it was meant.
+contract's id and revision, or from another given text that nests it; without either it is refused, since a header does
+not say an id. `weivel-describe --join <file> <text>...` puts several texts together into the one a library carries,
+without the marked lines (`?`) of a text written by hand. Both write only what the reader accepts and reads back as it
+was meant.
 
 Nothing is chosen silently where two sources disagree. A nested contract the headers declare as well must stand there at
 the revision and with the content the given text has, since the library is compiled with the header. Two texts that say
