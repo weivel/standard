@@ -1,0 +1,114 @@
+weivel-contracts 1
+contract carried.counter 2
+  answered-by carried_counter_table
+definition carried_counter 2
+operation carried_counter add status
+  parameter context context input none - - -
+  parameter amount u32 input none - - -
+operation carried_counter total status
+  parameter context context input none - - -
+  parameter total u64 answer none - - -
+operation carried_counter clear status
+  parameter context context input none - - -
+struct carried_counter carried_counter sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract carried.heard 1
+  provided-by-plugins
+definition carried_heard 1
+operation carried_heard hear status
+  parameter context context input none - - -
+  parameter word text input none - - -
+struct carried_heard carried_heard sized 2
+  member size u32 none - - -
+  member context context none - - -
+contract carried.scope 1
+  made-at-run-time
+definition carried_scope 1
+operation carried_scope settings status
+  parameter context context input none - - -
+  parameter config definition answer none weivel_standard_config - -
+struct carried_scope carried_scope sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition weivel_standard_config 6
+  of weivel.config 1
+operation weivel_standard_config all status
+  parameter context context input none - - -
+  parameter settings pointer answer struct weivel_standard_settings - release_settings
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config get status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter answer pointer answer struct weivel_standard_setting_answer - release_answer
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config set status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter value pointer input struct weivel_standard_setting_value - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config release_settings nothing
+  parameter context context input none - - -
+  parameter settings pointer answer struct weivel_standard_settings - -
+operation weivel_standard_config release_answer nothing
+  parameter context context input none - - -
+  parameter answer pointer answer struct weivel_standard_setting_answer - -
+operation weivel_standard_config release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+operation weivel_standard_config get_tree status
+  parameter context context input none - - -
+  parameter key text input none - - -
+  parameter tree value answer none - - release_tree
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config release_tree nothing
+  parameter context context input none - - -
+  parameter tree value answer none - - -
+operation weivel_standard_config settings_file status
+  parameter context context input none - - -
+  parameter file pointer answer struct weivel_standard_settings_file - release_settings_file
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_config release_settings_file nothing
+  parameter context context input none - - -
+  parameter file pointer answer struct weivel_standard_settings_file - -
+struct weivel_standard_config weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_setting_value unsized 0
+  member kind u32 none weivel_standard_setting_kind - -
+  member boolean u32 none - - -
+  member number f64 none - - -
+  member text text none - - -
+  member text_length size none - - -
+struct weivel_standard_config weivel_standard_setting unsized 0
+  member key text none - - -
+  member value struct none weivel_standard_setting_value - -
+struct weivel_standard_config weivel_standard_settings sized 4
+  member size u32 none - - -
+  member settings array struct weivel_standard_setting count -
+  member count size none - - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_setting_answer sized 3
+  member size u32 none - - -
+  member value struct none weivel_standard_setting_value - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_settings_file sized 3
+  member size u32 none - - -
+  member path text none - - -
+  member storage storage none - - -
+struct weivel_standard_config weivel_standard_config sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum weivel_standard_config weivel_standard_setting_kind
+  entry WEIVEL_STANDARD_SETTING_NONE 0
+  entry WEIVEL_STANDARD_SETTING_TEXT 1
+  entry WEIVEL_STANDARD_SETTING_NUMBER 2
+  entry WEIVEL_STANDARD_SETTING_BOOLEAN 3
+end 113

@@ -13,5 +13,6 @@ The weivel standard is the shared layer weivel ships beside its core: one C libr
 - [revisions.md](revisions.md) - the number each contract carries, what a revision may change, and the record that holds a library to it
 - [services.md](services.md) - the config, secrets, paths, log, scope and host definitions and the value tree they hand data in
 - [source/](source/) - the source mirror: one doc per source folder that holds code, and at its root how to build, test and run
+- [structs.md](structs.md) - the standard's own structs an author lays out in another language, and the numbers its names stand for
 - [validation.md](validation.md) - the three rules the validator applies beside the schema, V1 to V3
 - [wire.md](wire.md) - how a described call crosses between host processes: the encoding, what never crosses, untrusted bytes, and the transport

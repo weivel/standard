@@ -45,6 +45,12 @@ const char *written_contract(written_text *text, const weivel_standard_contract 
 /** The last line, which counts those before it. */
 void written_end(written_text *text);
 
+/** How many members the first shape of a struct holds, 0 for one without a leading `size`. */
+size_t written_members_in_first_shape(const weivel_standard_described_type *type);
+
+/** How many operations the first shape of the described definition holds. */
+size_t written_operations_in_first_shape(const weivel_standard_description *description);
+
 /** The description at `theirs` as this build knows it, each field past the `size` it states zero. */
 weivel_standard_description written_description(const weivel_standard_description *theirs);
 

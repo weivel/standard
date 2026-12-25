@@ -97,9 +97,9 @@ static int is_sized(const weivel_standard_described_type *type) {
            type->members[0].kind == WEIVEL_STANDARD_DESCRIBED_U32 && strcmp(type->members[0].name, "size") == 0;
 }
 
-static size_t members_in_first_shape(const weivel_standard_described_type *type) {
+size_t written_members_in_first_shape(const weivel_standard_described_type *type) {
     size_t count = 0;
-    while (count < type->member_count &&
+    while (is_sized(type) && count < type->member_count &&
            type->members[count].offset + type->members[count].size <= type->first_shape) {
         count++;
     }
@@ -109,7 +109,7 @@ static size_t members_in_first_shape(const weivel_standard_described_type *type)
 static void put_type(written_text *text, const char *definition, const weivel_standard_described_type *type) {
     size_t at;
     written_put(text, "struct %s %s %s %u\n", definition, type->name, is_sized(type) ? "sized" : "unsized",
-               is_sized(type) ? (unsigned)members_in_first_shape(type) : 0u);
+                (unsigned)written_members_in_first_shape(type));
     for (at = 0; at < type->member_count; at++) {
         const weivel_standard_described_member *member = &type->members[at];
         written_put(text, "  member %s %s %s %s %s %s\n", member->name,
@@ -126,7 +126,7 @@ static void put_enum(written_text *text, const char *definition, const weivel_st
     }
 }
 
-static size_t operations_in_first_shape(const weivel_standard_description *description) {
+size_t written_operations_in_first_shape(const weivel_standard_description *description) {
     size_t first_shape = 0;
     size_t count = 0;
     size_t at;
@@ -187,7 +187,7 @@ static void put_description(writing *state, const weivel_standard_description *t
     if (text->failed || is_put(text, state->begun, own.definition)) {
         return;
     }
-    written_put(text, "definition %s %u\n", own.definition, (unsigned)operations_in_first_shape(&own));
+    written_put(text, "definition %s %u\n", own.definition, (unsigned)written_operations_in_first_shape(&own));
     if (is_nested) {
         put_origin(state, theirs, own.definition, own.revision);
     }
