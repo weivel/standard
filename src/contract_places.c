@@ -68,15 +68,19 @@ static int belongs_to(const contract_text *text, size_t at, size_t above) {
     return text->lines[at].depth > text->lines[above].depth;
 }
 
-/** The line of the item numbered `index` among those beginning with `word` below the line at `above`, or `above`. */
-static size_t item_line(const contract_text *text, size_t above, contract_word word, size_t index) {
+/**
+ * Moves `*line` to that of the item numbered `index` among those beginning with `word` below it; 0 when there is none.
+ */
+static int step_to_item(const contract_text *text, contract_word word, size_t index, size_t *line) {
+    size_t above = *line;
     size_t at;
     for (at = above + 1; at < text->line_count && belongs_to(text, at, above); at++) {
         if (text->lines[at].word == word && index-- == 0) {
-            return at;
+            *line = at;
+            return 1;
         }
     }
-    return above;
+    return 0;
 }
 
 const contract_line *contract_line_at(const contract_text *text, size_t contract,
@@ -87,9 +91,10 @@ const contract_line *contract_line_at(const contract_text *text, size_t contract
         const listed_part *part;
         path = take_step(path, &step);
         part = part_of(&step);
-        if (part != NULL) {
-            at = item_line(text, at, part->word, step.index);
-        } else if (step.is_indexed && is_step(&step, "definitions") && step.index < description->definition_count) {
+        if (part != NULL && !step_to_item(text, part->word, step.index, &at)) {
+            break;
+        }
+        if (step.is_indexed && is_step(&step, "definitions") && step.index < description->definition_count) {
             description = description->definitions[step.index];
             at = definition_line(text, contract, description->definition);
         }

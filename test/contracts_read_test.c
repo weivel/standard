@@ -285,6 +285,9 @@ static const edit EDITS[] = {
     {"an unknown word at the margin", "\nenum words_definition words_mode\n", "\nunion words_definition words_mode\n",
      "union words_definition words_mode", NULL, INVALID},
     {"an unknown kind", "member words u64", "member words u128", "  member words u128 none - - -", NULL, INVALID},
+    {"no role", "parameter mode u32 input", "parameter mode u32 none", "  parameter mode u32 none none words_mode - -",
+     NULL, INVALID},
+    {"no return", "watch status", "watch none", "operation words_definition watch none", NULL, INVALID},
     {"no kind", "member words u64", "member words none", "  member words none none - - -", NULL, INVALID},
     {"an unknown role", "parameter mode u32 input", "parameter mode u32 output",
      "  parameter mode u32 output none words_mode - -", NULL, INVALID},
@@ -514,6 +517,34 @@ static void refuses_every_edit(const char *text) {
     free(plain);
 }
 
+/** The answer to a word a column does not know has to hold every word it does, but `none`. */
+static void answers_an_unknown_word_with(const char *text, const char *from, const char *to, const char *words) {
+    const edit change = {from, from, to, NULL, NULL, INVALID};
+    char *plain = without_marked_lines(text);
+    char *made = edited(plain, &change);
+    weivel_standard_contracts *contracts = NULL;
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    CHECK(weivel_standard_read_contracts(made, strlen(made), &contracts, &refusal) == WEIVEL_STATUS_REFUSED);
+    if (refusal.fix == NULL || strstr(refusal.fix, words) == NULL) {
+        fprintf(stderr, "answered \"%s\", and not with \"%s\"\n", refusal.fix == NULL ? "" : refusal.fix, words);
+        check_failures++;
+    }
+    weivel_standard_refusal_release(&refusal);
+    free(made);
+    free(plain);
+}
+
+static void answers_every_unknown_word_with_the_words_of_its_column(const char *text) {
+    answers_an_unknown_word_with(text, "member words u64", "member words u128",
+                                 "write one of u32, u64, i64, f64, size, text, texts, bytes, struct, pointer, array, "
+                                 "value, handle, context, storage, definition, description, described-definition in");
+    answers_an_unknown_word_with(text, "parameter mode u32 input", "parameter mode u32 output",
+                                 "write one of input, answer, refusal in");
+    answers_an_unknown_word_with(text, "watch status", "watch number", "write one of status, nothing in");
+    answers_an_unknown_word_with(text, "member every array struct", "member every array union",
+                                 "write one of none, struct, value, u32, u64, i64, f64, size in");
+}
+
 /** A marked line may be passed over, so one that would say a thing of the form is a mistake an older reader hides. */
 static void refuses_a_marked_word_of_the_form(const char *text) {
     static const char *const WORDS[] = {"contract",  "answered-by", "provided-by-plugins", "made-at-run-time",
@@ -730,6 +761,7 @@ int main(void) {
     }
     refuses_a_text_cut_at_any_line_end(text);
     refuses_every_edit(text);
+    answers_every_unknown_word_with_the_words_of_its_column(text);
     refuses_a_marked_word_of_the_form(text);
     refuses_a_wrong_end(text);
     nests_as_deep_as_a_description_may();
