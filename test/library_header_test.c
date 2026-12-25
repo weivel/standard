@@ -104,7 +104,7 @@ static void describes_back(const weivel_standard_contracts *contracts, const wei
 
 static void says_the_same_as_its_text(const char *file) {
     weivel_standard_contracts *contracts = read_fixture(file);
-    weivel_standard_contracts *standard = read_fixture("standard.txt");
+    weivel_standard_contracts *standard = read_fixture("standard.contracts");
     written_text header = {NULL, 0, 0, 0};
     written_text why = {NULL, 0, 0, 0};
     size_t count = 0;
@@ -192,7 +192,7 @@ static void makes(const header_case *item) {
 }
 
 int main(void) {
-    static const char *const FILES[] = {"forms.txt", "services.txt", "described.txt", "wire.txt", "standard.txt"};
+    static const char *const FILES[] = {"forms.contracts", "services.contracts", "described.contracts", "wire.contracts", "standard.contracts"};
     size_t at;
     for (at = 0; at < sizeof FILES / sizeof FILES[0]; at++) {
         says_the_same_as_its_text(FILES[at]);

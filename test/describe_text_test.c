@@ -32,42 +32,42 @@ typedef struct text_case {
 #define SERVICES STANDARD "/services.h"
 
 static const text_case CASES[] = {
-    {"standard.txt", "weivel.config", "weivel_standard_config", MADE, NULL, {SERVICES}, NULL},
-    {"standard.txt", "weivel.secrets", "weivel_standard_secrets", MADE, NULL, {SERVICES}, NULL},
-    {"standard.txt", "weivel.paths", "weivel_standard_paths", MADE, NULL, {SERVICES}, NULL},
-    {"standard.txt", "weivel.log", "weivel_standard_log", MADE, NULL, {SERVICES}, NULL},
-    {"standard.txt", "weivel.events", "weivel_standard_events", MADE, NULL, {SERVICES, STANDARD "/events.h"}, NULL},
-    {"services.txt", "weivel.scope", "weivel_standard_scopes", ANSWERED, "services_test_scopes_definition",
-     {SERVICES, STANDARD "/scope.h"}, "standard.txt"},
-    {"services.txt", "weivel.host", "weivel_standard_host", ANSWERED, "services_test_host_definition",
+    {"standard.contracts", "weivel.config", "weivel_standard_config", MADE, NULL, {SERVICES}, NULL},
+    {"standard.contracts", "weivel.secrets", "weivel_standard_secrets", MADE, NULL, {SERVICES}, NULL},
+    {"standard.contracts", "weivel.paths", "weivel_standard_paths", MADE, NULL, {SERVICES}, NULL},
+    {"standard.contracts", "weivel.log", "weivel_standard_log", MADE, NULL, {SERVICES}, NULL},
+    {"standard.contracts", "weivel.events", "weivel_standard_events", MADE, NULL, {SERVICES, STANDARD "/events.h"}, NULL},
+    {"services.contracts", "weivel.scope", "weivel_standard_scopes", ANSWERED, "services_test_scopes_definition",
+     {SERVICES, STANDARD "/scope.h"}, "standard.contracts"},
+    {"services.contracts", "weivel.host", "weivel_standard_host", ANSWERED, "services_test_host_definition",
      {SERVICES, STANDARD "/host.h"}, NULL},
-    {"forms.txt", "probe.every-form", "probe_definition", ANSWERED, "probe_definition_of",
+    {"forms.contracts", "probe.every-form", "probe_definition", ANSWERED, "probe_definition_of",
      {SERVICES, DESCRIBE "/every_form.h"}, NULL},
-    {"forms.txt", "probe.remote", "probe_remote", PLUGINS, NULL, {DESCRIBE "/nested_remote.h"}, NULL},
-    {"forms.txt", "probe.lender", "probe_lender", PLUGINS, NULL,
-     {DESCRIBE "/nested_remote.h", DESCRIBE "/nested.h"}, "forms.txt"},
-    {"forms.txt", "probe.waiter", "probe_waiter", MADE, NULL, {DESCRIBE "/cancels.h"}, NULL},
-    {"described.txt", "described-mirror", "described_mirror", ANSWERED, "described_mirror_definition",
+    {"forms.contracts", "probe.remote", "probe_remote", PLUGINS, NULL, {DESCRIBE "/nested_remote.h"}, NULL},
+    {"forms.contracts", "probe.lender", "probe_lender", PLUGINS, NULL,
+     {DESCRIBE "/nested_remote.h", DESCRIBE "/nested.h"}, "forms.contracts"},
+    {"forms.contracts", "probe.waiter", "probe_waiter", MADE, NULL, {DESCRIBE "/cancels.h"}, NULL},
+    {"described.contracts", "described-mirror", "described_mirror", ANSWERED, "described_mirror_definition",
      {SERVICES, TESTS "/described/described.h"}, NULL},
-    {"described.txt", "described-walker", "described_walker", ANSWERED, "described_walker_definition",
+    {"described.contracts", "described-walker", "described_walker", ANSWERED, "described_walker_definition",
      {SERVICES, TESTS "/described/described.h"}, NULL},
-    {"wire.txt", "wire.probe", "probe", PLUGINS, NULL, {SERVICES, TESTS "/wire/probe.h"}, NULL},
-    {"wire.txt", "wire.carries-description", "carries_description", PLUGINS, NULL,
+    {"wire.contracts", "wire.probe", "probe", PLUGINS, NULL, {SERVICES, TESTS "/wire/probe.h"}, NULL},
+    {"wire.contracts", "wire.carries-description", "carries_description", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.stoppable-subscriptions", "stoppable_subscriptions", PLUGINS, NULL,
+    {"wire.contracts", "wire.stoppable-subscriptions", "stoppable_subscriptions", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.takes-definition", "takes_definition", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.answers-definition", "answers_definition", PLUGINS, NULL,
+    {"wire.contracts", "wire.takes-definition", "takes_definition", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.contracts", "wire.answers-definition", "answers_definition", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.carries-definition", "carries_definition", PLUGINS, NULL,
+    {"wire.contracts", "wire.carries-definition", "carries_definition", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.ninefold", "ninefold", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.subscriptions", "subscriptions", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.takes-offer", "takes_offer", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.cancellable", "cancellable", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
-    {"wire.txt", "wire.releasing", "releasing", MADE, NULL,
+    {"wire.contracts", "wire.ninefold", "ninefold", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.contracts", "wire.subscriptions", "subscriptions", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.contracts", "wire.takes-offer", "takes_offer", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.contracts", "wire.cancellable", "cancellable", PLUGINS, NULL, {SERVICES, TESTS "/wire/kinds.h"}, NULL},
+    {"wire.contracts", "wire.releasing", "releasing", MADE, NULL,
      {SERVICES, TESTS "/wire/kinds.h", TESTS "/wire/releasing.h"}, NULL},
-    {"wire.txt", "wire.receipt-cancellable", "receipt_cancellable", PLUGINS, NULL,
+    {"wire.contracts", "wire.receipt-cancellable", "receipt_cancellable", PLUGINS, NULL,
      {SERVICES, TESTS "/wire/kinds.h"}, NULL},
 };
 
@@ -341,7 +341,7 @@ static void copies(const copied_case *item) {
 /* Putting texts together. */
 
 static void joins_the_texts_of_a_library(void) {
-    static const char *const FILES[] = {"services.txt", "forms.txt"};
+    static const char *const FILES[] = {"services.contracts", "forms.contracts"};
     weivel_standard_contracts *read[2];
     const weivel_standard_contracts *parts[2];
     describe_refusal refusal;

@@ -15,8 +15,8 @@
 
 #define FIRST_SHAPE(type, last) (offsetof(type, last) + sizeof(((type *)0)->last))
 
-/** The bytes of called.contracts and a NUL, written by the build. */
-extern const char called_text[];
+/** The text of called.contracts, whose source the build writes. */
+extern const char *called_text(void);
 
 CALLED_API const char *called_contracts(void);
 CALLED_API const void *called_table_of(void);
@@ -276,7 +276,7 @@ static const called_table TABLE = {(uint32_t)sizeof(called_table),
                                    later};
 
 const char *called_contracts(void) {
-    return called_text;
+    return called_text();
 }
 
 const void *called_table_of(void) {

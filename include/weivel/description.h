@@ -3,17 +3,14 @@
 
 /**
  * @file
- * The language-neutral description a C library answers for one service's definition: the definition's structs and
- * enums, and each operation with its parameters, so a language that cannot read a C header binds the definition from
- * it. A library declares the symbol that answers it as its service's `description` in `library.json`, or, for a
- * definition it publishes for plugins to implement and serves no implementation of, as a `contracts` entry's
- * `description` beside the entry's `capability` id. The symbol is `const weivel_standard_description *f(void)`,
- * answering a static, read-only description that lives until the library is unloaded. No part of it is JSON.
+ * The language-neutral description of one contract's definition: its structs and enums, and each operation with its
+ * parameters, so any language binds the definition from it. A library carries its contracts as a text
+ * (`weivel/contracts.h`), and the reader makes each into this struct.
  *
  * Conventions, beside `weivel/standard.h`'s and `weivel/services.h`'s:
  *
- * - Source. Every offset and size is the library's own `offsetof` and `sizeof` from the same compile as the
- *   definition, so a description is right for the platform it was built on and for no other.
+ * - Source. Every offset and size is computed for the platform the reader runs on, by the rule its C compilers follow,
+ *   so a description is right for the process it was made in and for no other.
  * - Size. The description begins with its `size`, the library setting it to `sizeof` the struct as it was compiled;
  *   a reader reads it up to that `size`, what lies beyond taking its default, and one below its first shape is
  *   malformed. Every other struct here is an array element: it carries no size and never grows, and anything a later
@@ -24,10 +21,8 @@
  * - Kinds. The kinds below are append-only: a published kind keeps its number and none is reused. A binding that
  *   meets a kind it does not know refuses the whole description rather than binding part of it.
  * - Trust. A binding calls weivel_standard_description_check before it reads anything else of a description, and
- *   binds nothing of one the check refuses. A host then calls weivel_standard_description_answers with the definition
- *   the service's definition symbol answered, and loads no service whose description describes another definition.
- *   The one exception is a DESCRIPTION carried beside a DESCRIBED_DEFINITION: no function answers a definition made at
- *   run time, so it is checked by weivel_standard_description_check alone and its `answered_by` is never read.
+ *   binds nothing of one the check refuses. Every description of a set weivel_standard_read_contracts answered has
+ *   passed it.
  */
 
 #include <stddef.h>
@@ -107,7 +102,7 @@ typedef enum weivel_standard_described_kind {
     /**
      * `const weivel_standard_description *`: the description of a DESCRIBED_DEFINITION beside it, made by the
      * provider, or NULL for none. A binding passes it to weivel_standard_description_check before it reads anything
-     * of it, and never reads its `answered_by`. Nothing releases it: it lives as long as the struct holding it. A
+     * of it. Nothing releases it: it lives as long as the struct holding it. A
      * member only.
      */
     WEIVEL_STANDARD_DESCRIBED_DESCRIPTION = 17,
@@ -302,14 +297,6 @@ typedef struct weivel_standard_description {
     const struct weivel_standard_description *const *definitions;
     size_t definition_count;
     /**
-     * The library function answering the definition this describes, as `const void *f(void)`, the same symbol a
-     * service declares as its definition. Set for a description a service declares; not read when the description is
-     * nested in `definitions` or declared by a `contracts` entry, so one description may serve as all three. NULL in a
-     * description only ever nested, as the standard's config, secrets, paths and log descriptions are.
-     * weivel_standard_description_check does not police it; weivel_standard_description_answers does.
-     */
-    const void *(*answered_by)(void);
-    /**
      * The names of the operations that lend a definition handed in for the call alone: its provider never calls it
      * after the call returns. Each takes a DEFINITION input, directly or in a struct an input points at. A description
      * whose `size` ends before it lists none.
@@ -392,22 +379,5 @@ typedef struct weivel_standard_description {
  */
 WEIVEL_STANDARD_API weivel_status weivel_standard_description_check(const weivel_standard_description *description,
                                                                     weivel_standard_refusal *refusal);
-
-/**
- * Checks that `description` describes `definition`: `answered_by` is set and answers `definition`. Call it after
- * weivel_standard_description_check passed. Calls `answered_by` once. A description whose `size` ends before the end
- * of `answered_by`, at or inside it, reads it as NULL.
- *
- * @param description Required: the description a service declares.
- * @param definition Required: what the service's definition symbol answered.
- * @param refusal the caller's empty refusal, or NULL for none.
- * @return OK; MALFORMED, with path `answered_by`, MISSING_FIELD when it is NULL and INVALID_VALUE when it answers
- * another definition; MALFORMED_CALL at path "" for a NULL argument or a description below its first shape; MALFORMED,
- * the refusal left as it was, for a refusal below its first shape or still holding one; OUT_OF_MEMORY when the
- * refusal's texts cannot be made, the refusal left empty.
- */
-WEIVEL_STANDARD_API weivel_status weivel_standard_description_answers(const weivel_standard_description *description,
-                                                                      const void *definition,
-                                                                      weivel_standard_refusal *refusal);
 
 #endif

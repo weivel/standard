@@ -219,6 +219,9 @@ static int add_description(header_making *state, const weivel_standard_descripti
 }
 
 static int add_standards_names(header_making *state) {
+    if (weivel_standard_config_description() == NULL) {
+        return out_of_memory(state);
+    }
     return add_description(state, weivel_standard_config_description(), NULL, "weivel/services.h") &&
            add_description(state, weivel_standard_secrets_description(), NULL, "weivel/services.h") &&
            add_description(state, weivel_standard_paths_description(), NULL, "weivel/services.h") &&

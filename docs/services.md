@@ -51,8 +51,7 @@ id the provider names, a definition made for that plugin alone, and the descript
 knows nothing of what such a service does; it only lets a provider hand one plugin a definition no other plugin holds,
 which is the one way a definition can refuse what that plugin alone may not do. The description is required, since it is
 what lets a host program in any language bind a definition a provider in another made, with no code for that service; it
-is checked by `weivel_standard_description_check` alone, and its `answered_by` is never read, since no function answers
-a definition made for one plugin. The list is appended past the scope's first shape: a provider writes it only within
+is checked by `weivel_standard_description_check` alone, since no function answers a definition made for one plugin. The list is appended past the scope's first shape: a provider writes it only within
 the `size` the consumer handed in, and a program built against the standard's version 2 or later reads it, the oldest
 version the standard supports. The list, its ids and its descriptions live until the scope is released, and a further
 service is held to the Threads rule of `services.h` as every definition is.

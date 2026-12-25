@@ -39,7 +39,7 @@ struct weivel_standard_value_tree 72
 member weivel_standard_value_tree size u32 0 4
 member weivel_standard_value_tree root value 8 56
 member weivel_standard_value_tree storage storage 64 8
-struct weivel_standard_description 144
+struct weivel_standard_description 136
 member weivel_standard_description size u32 0 4
 member weivel_standard_description definition text 8 8
 member weivel_standard_description types array 16 8
@@ -52,12 +52,11 @@ member weivel_standard_description blocking texts 64 8
 member weivel_standard_description blocking_count size 72 8
 member weivel_standard_description definitions array 80 8
 member weivel_standard_description definition_count size 88 8
-member weivel_standard_description answered_by function 96 8
-member weivel_standard_description borrowing texts 104 8
-member weivel_standard_description borrowing_count size 112 8
-member weivel_standard_description cancels array 120 8
-member weivel_standard_description cancel_count size 128 8
-member weivel_standard_description revision u32 136 4
+member weivel_standard_description borrowing texts 96 8
+member weivel_standard_description borrowing_count size 104 8
+member weivel_standard_description cancels array 112 8
+member weivel_standard_description cancel_count size 120 8
+member weivel_standard_description revision u32 128 4
 struct weivel_standard_described_type 40
 member weivel_standard_described_type name text 0 8
 member weivel_standard_described_type size size 8 8

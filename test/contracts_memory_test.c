@@ -4,7 +4,7 @@
 #include "check.h"
 #include "contracts_support.h"
 
-static const char *const TEXTS[] = {"form-1.txt", "forms.txt", "services.txt"};
+static const char *const TEXTS[] = {"form-1.contracts", "forms.contracts", "services.contracts"};
 
 /** Each stops the reader at another place: in the lines, at a name, in the nesting, in the layout, in the check. */
 static const char *const REFUSED[] = {

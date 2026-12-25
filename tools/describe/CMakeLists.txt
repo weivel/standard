@@ -25,9 +25,9 @@ else()
 endif()
 
 function(describe_writer target reader)
-    add_library(${target} STATIC ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/writer.c
+    add_library(${target} STATIC ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/source.c
         ${CMAKE_CURRENT_SOURCE_DIR}/contract.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/output.c ${CMAKE_CURRENT_SOURCE_DIR}/text_program.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/output.c
         ${CMAKE_CURRENT_SOURCE_DIR}/program.c ${WEIVEL_DESCRIBE_PLATFORM_SOURCE})
     target_link_libraries(${target} PUBLIC ${reader})
     if(WIN32)

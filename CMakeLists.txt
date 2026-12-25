@@ -126,7 +126,7 @@ add_library(weivel_standard_objects OBJECT ${WEIVEL_STANDARD_SOURCES})
 standard_target(weivel_standard_objects)
 set_target_properties(weivel_standard_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# weivel-describe links this one, since weivel_standard holds the descriptions weivel-describe generates.
+# weivel-describe links this one, since weivel_standard carries a text weivel-describe writes.
 add_library(weivel_standard_undescribed STATIC EXCLUDE_FROM_ALL $<TARGET_OBJECTS:weivel_standard_objects>)
 standard_target(weivel_standard_undescribed)
 if(NOT WIN32)
@@ -160,24 +160,24 @@ add_subdirectory(tools/record)
 include(cmake/weivel_record.cmake)
 add_subdirectory(tools/library)
 
-function(standard_descriptions target)
+function(standard_carries_its_contracts target)
     set(headers ${PROJECT_SOURCE_DIR}/include/weivel)
-    weivel_describe(${target}
-        HEADERS ${headers}/services.h ${headers}/events.h ${headers}/descriptions.h
-        PREFIX standard_services_
-        EXPORT WEIVEL_STANDARD_API
-        SERVICE weivel_standard_config SYMBOL weivel_standard_config_description
-        SERVICE weivel_standard_secrets SYMBOL weivel_standard_secrets_description
-        SERVICE weivel_standard_paths SYMBOL weivel_standard_paths_description
-        SERVICE weivel_standard_log SYMBOL weivel_standard_log_description
-        SERVICE weivel_standard_events SYMBOL weivel_standard_events_description)
+    foreach(service config secrets paths log)
+        weivel_contract(${target} weivel.${service} DEFINITION weivel_standard_${service} MADE_AT_RUN_TIME
+            HEADERS ${headers}/services.h)
+    endforeach()
+    weivel_contract(${target} weivel.events DEFINITION weivel_standard_events MADE_AT_RUN_TIME
+        HEADERS ${headers}/services.h ${headers}/events.h)
+    weivel_carry_contracts(${target} FUNCTION weivel_standard_own_contracts
+        EXPORT WEIVEL_STANDARD_API INCLUDE ${headers}/standard_api.h)
+    target_sources(${target} PRIVATE src/own_descriptions.c)
     if(NOT WIN32)
         target_link_libraries(${target} PUBLIC ${CMAKE_THREAD_LIBS_INIT})
     endif()
 endfunction()
 
-foreach(described weivel_standard weivel_standard_testing weivel_standard_shared)
-    standard_descriptions(${described})
+foreach(carrying weivel_standard weivel_standard_testing weivel_standard_shared)
+    standard_carries_its_contracts(${carrying})
 endforeach()
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)

@@ -3,7 +3,7 @@
 #include "check.h"
 #include "contracts_support.h"
 
-#define KEPT_TEXT "form-1.txt"
+#define KEPT_TEXT "form-1.contracts"
 
 /** The kept text with its line ends as LF, whatever the checkout made of them. */
 static char *kept_text(void) {
@@ -68,7 +68,7 @@ static void reads_who_makes_each_table(const weivel_standard_contracts *kept) {
 static void reads_a_nested_revision_from_its_origin(const weivel_standard_contracts *kept) {
     const weivel_standard_contract *words = weivel_standard_contract_named(kept, "example.words");
     const weivel_standard_description *description = words == NULL ? NULL : words->description;
-    CHECK(description != NULL && description->revision == 1 && description->answered_by == NULL);
+    CHECK(description != NULL && description->revision == 1);
     CHECK(description != NULL && description->definition_count == 2);
     if (description == NULL || description->definition_count != 2) {
         return;

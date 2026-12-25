@@ -21,12 +21,9 @@
 
 #include "written.h"
 
-/** Answers the description a library's symbol answers, or NULL when it has no such symbol. */
-typedef const weivel_standard_description *(*record_describe)(void *context, const char *symbol);
-
 /**
- * What a library holds now: its declaration, its described contracts, and the text it carries, NULL for one that answers
- * compiled descriptions, whose text is written from them.
+ * What a library holds now: its declaration, the text it carries and the contracts read from it, NULL and none for a
+ * library of bytes functions alone.
  */
 typedef struct record_source {
     const weivel_standard_library *library;
@@ -42,16 +39,9 @@ typedef enum record_verdict {
     RECORD_GROWN = 1,
     RECORD_BREAKS = 2,
     RECORD_OUT_OF_MEMORY = 3,
-    /** A description is missing, malformed, or states another revision than the declaration. */
+    /** The record is no text that can be compared. */
     RECORD_UNREADABLE = 4
 } record_verdict;
-
-/**
- * Reads the compiled description of every contract the declaration names a symbol for into `contracts`, which has room
- * for each of its services and contracts, `*count` of them: SAME, or UNREADABLE with `why` filled, or OUT_OF_MEMORY.
- */
-record_verdict record_read_declared(const weivel_standard_library *library, record_describe describe, void *context,
-                                    weivel_standard_contract *contracts, size_t *count, written_text *why);
 
 /** Writes the record of `source` into the empty `text`; 0 when memory ran out. */
 int record_render(const record_source *source, written_text *text);

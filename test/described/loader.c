@@ -36,8 +36,8 @@ described_definition_symbol described_library_definition(described_library libra
     return (described_definition_symbol)find_function(library, name);
 }
 
-described_description_symbol described_library_description(described_library library, const char *name) {
-    return (described_description_symbol)find_function(library, name);
+described_text_symbol described_library_text(described_library library, const char *name) {
+    return (described_text_symbol)find_function(library, name);
 }
 
 int described_library_close(described_library library) {

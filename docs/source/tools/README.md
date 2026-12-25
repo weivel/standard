@@ -2,7 +2,7 @@ Programs that belong to the standard and are not part of the library. There are 
 
 <!-- generated: source-children -->
 - [contracts/](contracts/) - what the programs share: the writer of a text of contracts, and a built library with the text it carries
-- [describe/](describe/) - `weivel-describe`, its reader, model, writer and program
+- [describe/](describe/) - `weivel-describe`, its reader, model and program
 - [library/](library/) - `weivel-library`, which checks, lays out and prints a library that carries a text
 - [record/](record/) - `weivel-record`, which holds a library's contracts to the text committed of them
 <!-- end generated -->

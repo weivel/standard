@@ -42,8 +42,8 @@
  *   number; a `u32` count of operations, each its name, `u32` return and a `u32` count of parameters, each its name,
  *   `u32` kind, `u32` role, `u32` element and the three TEXTs; `blocking` then `borrowing`, each a `u32` count and its
  *   names; a `u32` count of `cancels`, each its `operation` and `cancelled` as TEXTs and a `u32` count of copies, each
- *   its `to` and `from` as TEXTs; a `u32` count of nested `definitions`, each in the same form. No offset, size, first shape or
- *   `answered_by` crosses: the reader lays the description out itself (weivel_standard_wire_decode) and checks it.
+ *   its `to` and `from` as TEXTs; a `u32` count of nested `definitions`, each in the same form. No offset, size or first
+ *   shape crosses: the reader lays the description out itself (weivel_standard_wire_decode) and checks it.
  * - An ANSWER that names a release and reaches a DEFINITION, a DESCRIPTION or a DESCRIBED_DEFINITION crosses a `u64`
  *   id before its value: the id the answering side keeps the answer under, 0 exactly when it holds none of them that
  *   is not NULL.
@@ -500,7 +500,7 @@ WEIVEL_STANDARD_API weivel_status weivel_standard_wire_decode(const weivel_stand
  * Two programs exchanging calls hand their fingerprints to the handshake (`weivel/wire_endpoint.h`), since the
  * encoding is positional and reads a revision it does not share as garbage. `blocking` takes no part, since it decides
  * how a call is made and not what its bytes mean, nor does `cancels`, which decides what the serving side does when a
- * connection drops, and neither does `answered_by`.
+ * connection drops.
  *
  * @param description checked with weivel_standard_description_check first. Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on MALFORMED.

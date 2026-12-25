@@ -9,7 +9,7 @@ file(MAKE_DIRECTORY ${WORK})
 get_filename_component(library_name ${LIBRARY} NAME)
 file(COPY ${LIBRARY} DESTINATION ${WORK})
 file(READ ${CARRIED}/library.json declaration)
-file(READ ${CARRIED}/carried.txt text)
+file(READ ${CARRIED}/carried.contracts text)
 string(REPLACE "\r" "" text "${text}")
 
 function(run_check name wanted_code wanted_words)

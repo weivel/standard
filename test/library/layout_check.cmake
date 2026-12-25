@@ -1,4 +1,4 @@
-# -DTOOL=<weivel-library> -DTEXT=<test/carried/carried.txt> -DDECLARATION=<library.json> -DLIBRARY=<the built library>
+# -DTOOL=<weivel-library> -DTEXT=<test/carried/carried.contracts> -DDECLARATION=<library.json> -DLIBRARY=<the built library>
 # -DDOC=<docs/structs.md> -DPOINTER=<bytes of a pointer>
 #
 # What `weivel-library layout` prints is what docs/structs.md shows an author, whole on a 64-bit machine and without its

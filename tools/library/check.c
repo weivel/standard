@@ -236,6 +236,10 @@ int library_check(const carried_library *carried, written_text *why) {
     if (carried->contracts == NULL) {
         return check_functions(carried, why);
     }
+    if (weivel_standard_config_description() == NULL) {
+        why->failed = 1;
+        return 0;
+    }
     return carried_agrees(carried, why) && check_functions(carried, why) && check_tables(carried, why) &&
            check_copies(carried, why);
 }

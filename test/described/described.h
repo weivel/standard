@@ -363,22 +363,38 @@ DESCRIBED_API const void *described_walker_definition(void);
 
 /**
  * Answers a mirror that does not offer `halve`, holding NULL there and every other operation the mirror's own, so a
- * binding shows what a call of an operation its provider does not offer does. It is described by
- * described_mirror_without_halve_description.
+ * binding shows what a call of an operation its provider does not offer does.
  */
 DESCRIBED_API const void *described_mirror_without_halve_definition(void);
 
-/** The mirror's description, written by weivel-describe, naming described_mirror_definition. */
-DESCRIBED_API const weivel_standard_description *described_mirror_description(void);
+/** The mirror's address once more, under another function's name. */
+DESCRIBED_API const void *described_mirror_again(void);
 
-/**
- * The description of the mirror without `halve`, written by weivel-describe from the same struct as the mirror's,
- * naming described_mirror_without_halve_definition, since a description names the one definition it describes.
- */
-DESCRIBED_API const weivel_standard_description *described_mirror_without_halve_description(void);
+/** The text of the library's contracts, `test/contracts/described.contracts`. */
+DESCRIBED_API const char *described_contracts(void);
 
-/** The walker's description, written by weivel-describe, naming described_walker_definition. */
-DESCRIBED_API const weivel_standard_description *described_walker_description(void);
+/* The same text with one change each (`variants.c`), so a host proves what it refuses and what it takes. */
+
+/** The mirror's table comes from described_mirror_without_halve_definition. */
+DESCRIBED_API const char *described_without_halve_contracts(void);
+
+/** Counts the visit's `steps` by `step_total`, which no member is. */
+DESCRIBED_API const char *described_broken_count_contracts(void);
+
+/** Lacks the nested description of the counter the walker lends. */
+DESCRIBED_API const char *described_broken_definition_contracts(void);
+
+/** Names the mirror's function for the walker and the walker's for the mirror, so each table has another size. */
+DESCRIBED_API const char *described_swapped_contracts(void);
+
+/** Holds described.mirroring as answered by described_mirror_again, so two contracts have one address. */
+DESCRIBED_API const char *described_one_address_contracts(void);
+
+/** Ends in the middle of a contract. */
+DESCRIBED_API const char *described_cut_off_contracts(void);
+
+/** States form 2, which no reader of today knows. */
+DESCRIBED_API const char *described_newer_contracts(void);
 
 #ifdef __cplusplus
 }

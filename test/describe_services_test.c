@@ -13,6 +13,7 @@
 #include "weivel/events.h"
 #include "weivel/host.h"
 #include "weivel/scope.h"
+#include "weivel/wire.h"
 #include "weivel/services.h"
 
 #define K(name) WEIVEL_STANDARD_DESCRIBED_##name
@@ -607,14 +608,15 @@ static void describes_without_nesting(const weivel_standard_description *descrip
     }
 }
 
-/** A description the standard exports is only ever nested, so it names no function. */
-static void describes_nested_only(const weivel_standard_description *description,
-                                  const expected_description *expected) {
-    describes_without_nesting(description, expected);
-    CHECK(description->answered_by == NULL);
+static int has_one_fingerprint(const weivel_standard_description *one, const weivel_standard_description *other) {
+    uint8_t first[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES] = {0};
+    uint8_t second[WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES] = {1};
+    CHECK(weivel_standard_wire_fingerprint(one, first, NULL) == WEIVEL_STATUS_OK);
+    CHECK(weivel_standard_wire_fingerprint(other, second, NULL) == WEIVEL_STATUS_OK);
+    return memcmp(first, second, sizeof first) == 0;
 }
 
-/** The scopes' description nests the four services by the very descriptions the standard exports for them. */
+/** The scopes' text nests a copy of each of the four services, which says what the standard's own does. */
 static void describes_scopes(void) {
     const weivel_standard_description *scopes = services_test_scopes_description();
     const weivel_standard_description *const services[] = {
@@ -626,14 +628,13 @@ static void describes_scopes(void) {
     }
     CHECK(scopes->definition_count == COUNT(services));
     for (at = 0; at < scopes->definition_count && at < COUNT(services); at++) {
-        if (scopes->definitions[at] != services[at]) {
-            fprintf(stderr, "scopes: definitions[%u] is not the exported description of %s\n", (unsigned)at,
+        if (!has_one_fingerprint(scopes->definitions[at], services[at])) {
+            fprintf(stderr, "scopes: definitions[%u] is not what the standard describes as %s\n", (unsigned)at,
                     shown(services[at] != NULL ? services[at]->definition : NULL));
             check_failures++;
         }
     }
     CHECK(services_test_scopes_description() == scopes);
-    CHECK(weivel_standard_description_answers(scopes, &SCOPES_DEFINITION, NULL) == WEIVEL_STATUS_OK);
 }
 
 /** The events' description is the standard's own, and nests the listener a plugin hands `subscribe`. */
@@ -642,7 +643,6 @@ static void describes_the_events(void) {
     if (!walk(events, &EVENTS)) {
         return;
     }
-    CHECK(events->answered_by == NULL);
     CHECK(events->definition_count == 1);
     if (events->definition_count == 1) {
         describes_without_nesting(events->definitions[0], &LISTENER);
@@ -652,15 +652,13 @@ static void describes_the_events(void) {
 static void describes_the_host(void) {
     const weivel_standard_description *host = services_test_host_description();
     describes_without_nesting(host, &HOST);
-    CHECK(weivel_standard_description_answers(host, &HOST_DEFINITION, NULL) == WEIVEL_STATUS_OK);
-    CHECK(weivel_standard_description_answers(host, &SCOPES_DEFINITION, NULL) == WEIVEL_STATUS_MALFORMED);
 }
 
 int main(void) {
-    describes_nested_only(weivel_standard_config_description(), &CONFIG);
-    describes_nested_only(weivel_standard_secrets_description(), &SECRETS);
-    describes_nested_only(weivel_standard_paths_description(), &PATHS);
-    describes_nested_only(weivel_standard_log_description(), &LOG);
+    describes_without_nesting(weivel_standard_config_description(), &CONFIG);
+    describes_without_nesting(weivel_standard_secrets_description(), &SECRETS);
+    describes_without_nesting(weivel_standard_paths_description(), &PATHS);
+    describes_without_nesting(weivel_standard_log_description(), &LOG);
     describes_scopes();
     describes_the_events();
     describes_the_host();
