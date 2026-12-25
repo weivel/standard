@@ -39,6 +39,14 @@ alike. A capability id has one grammar wherever it is written, lowercase words j
 capability is published once, and a contract's description answers no definition, so its answering
 function is not compared.
 
+## Beside a text
+
+A library that carries its contracts as [a text](contracts.md) names the function answering it in `describedBy`, and
+the declaration then says nothing the text says: a service of one table states `"kind": "definition"` and lists no
+functions, a contract states its capability and revision alone, and a `description` anywhere is refused. A service of
+bytes functions lists them as before, since no text describes bytes. `describedBy` is required as soon as a service
+states its kind, and refused in a library of bytes functions only, which has nothing to describe.
+
 Every service and every contract states its `revision`, a whole number from 1: which revision of its contract the
 library serves, as its header says it ([revisions.md](revisions.md)).
 

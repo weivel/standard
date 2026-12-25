@@ -77,6 +77,46 @@ static void ignores_a_former_schema_field(void) {
     weivel_standard_refusal_release(&refusal);
 }
 
+#define DESCRIBED_BY(described_by, members) \
+    "{'importName': 'echo', 'version': '1', " described_by members "}"
+
+#define TEXT_NAMED "'describedBy': 'echo_contracts', "
+
+/** Beside a text the declaration names what it offers, and the text says how each table is come by. */
+static void reads_a_declaration_described_by_a_text(void) {
+    weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
+    const char *json = json_of(DESCRIBED_BY(
+        TEXT_NAMED, "'release': 'echo_release', 'services': [{'id': 'echo', 'revision': 2, 'kind': 'definition',"
+                    " 'hostOnly': true}, {'id': 'twice', 'revision': 1, 'functions': [{'name': 'twice', 'symbol':"
+                    " 'echo_twice', 'kind': 'bytes'}]}], 'contracts': [{'capability': 'echo.heard', 'revision': 3}]"));
+    CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
+    check_text(library.described_by, "echo_contracts", "describedBy");
+    CHECK(library.service_count == 2 && library.contract_count == 1);
+    if (library.service_count == 2 && library.contract_count == 1) {
+        CHECK(library.services[0].function_count == 0 && library.services[0].functions == NULL);
+        CHECK(library.services[0].revision == 2 && library.services[0].host_only == 1);
+        CHECK(library.services[1].function_count == 1 && library.descriptions[0] == NULL);
+        check_text(library.contracts[0].capability, "echo.heard", "contracts[0].capability");
+        CHECK(library.contracts[0].description == NULL && library.contracts[0].revision == 3);
+    }
+    weivel_standard_library_release(&library);
+    CHECK(library.described_by == NULL);
+}
+
+/** A library of tables alone frees nothing, and one that only publishes contracts still carries a text. */
+static void reads_a_text_of_tables_or_contracts_alone(void) {
+    static const char *const DECLARATIONS[] = {
+        DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}]"),
+        DESCRIBED_BY(TEXT_NAMED, "'contracts': [{'capability': 'echo.heard', 'revision': 1}]")};
+    size_t at;
+    for (at = 0; at < sizeof DECLARATIONS / sizeof DECLARATIONS[0]; at++) {
+        weivel_standard_library library = WEIVEL_INIT(weivel_standard_library);
+        const char *json = json_of(DECLARATIONS[at]);
+        CHECK(weivel_standard_read_library(json, strlen(json), &library, NULL) == WEIVEL_STATUS_OK);
+        weivel_standard_library_release(&library);
+    }
+}
+
 typedef struct refused_case {
     const char *name;
     const char *json;
@@ -107,6 +147,49 @@ typedef struct refused_case {
 #define ONE_CONTRACT(fields) CONTRACTS("[{" fields "}]")
 
 static const refused_case REFUSED[] = {
+    {"a table without a text",
+     DESCRIBED_BY("", "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}]"),
+     WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "describedBy"},
+    {"a contract without a text or a description",
+     DESCRIBED_BY("", "'contracts': [{'capability': 'echo.heard', 'revision': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "contracts[0].description"},
+    {"a text of bytes functions alone",
+     DESCRIBED_BY(TEXT_NAMED, "'release': 'r', 'services': [{'id': 'echo', 'revision': 1, 'functions': [{'name':"
+                              " 'a', 'symbol': 'a', 'kind': 'bytes'}]}]"),
+     WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "describedBy"},
+    {"a text named by no identifier",
+     DESCRIBED_BY("'describedBy': 'echo-contracts', ", "'services': [{'id': 'echo', 'revision': 1, 'kind':"
+                                                       " 'definition'}]"),
+     WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "describedBy"},
+    {"a text named by a number",
+     DESCRIBED_BY("'describedBy': 7, ", "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}]"),
+     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "describedBy"},
+    {"a table with a function",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition', 'functions': []}]"),
+     WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions"},
+    {"a service of the kind bytes",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'bytes'}]"),
+     WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, "services[0].kind"},
+    {"a service whose kind is no text",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 1}]"),
+     WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, "services[0].kind"},
+    {"a definition's function beside a text",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'functions': [{'name': 'definition',"
+                              " 'symbol': 'echo_definition', 'kind': 'definition'}]}]"),
+     WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].functions"},
+    {"a table's description beside a text",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition', 'description':"
+                              " 'echo_description'}]"),
+     WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "services[0].description"},
+    {"a contract's description beside a text",
+     DESCRIBED_BY(TEXT_NAMED, "'contracts': [{'capability': 'echo.heard', 'revision': 1, 'description': 'd'}]"),
+     WEIVEL_STANDARD_REFUSAL_CONFLICTING_FIELD, "contracts[0].description"},
+    {"a table without a revision", DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'kind': 'definition'}]"),
+     WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "services[0].revision"},
+    {"a table beside a bytes function without a release",
+     DESCRIBED_BY(TEXT_NAMED, "'services': [{'id': 'echo', 'revision': 1, 'kind': 'definition'}, {'id': 'twice',"
+                              " 'revision': 1, 'functions': [{'name': 'a', 'symbol': 'a', 'kind': 'bytes'}]}]"),
+     WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, "release"},
     {"not json", "{'importName': ", WEIVEL_STANDARD_REFUSAL_MALFORMED_JSON, ""},
     {"not an object", "['echo']", WEIVEL_STANDARD_REFUSAL_WRONG_TYPE, ""},
     {"no importName", "{'version': '1', 'release': 'r', 'services': []}", WEIVEL_STANDARD_REFUSAL_MISSING_FIELD,
@@ -568,6 +651,8 @@ static void refuses_a_malformed_call(void) {
 int main(void) {
     size_t at;
     reads_a_declaration();
+    reads_a_declaration_described_by_a_text();
+    reads_a_text_of_tables_or_contracts_alone();
     ignores_a_former_schema_field();
     for (at = 0; at < sizeof REFUSED / sizeof REFUSED[0]; at++) {
         refuses_by_path(&REFUSED[at]);
