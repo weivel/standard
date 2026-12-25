@@ -1,0 +1,67 @@
+name: Tools
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tools:
+    uses: intisy/workflows/.github/workflows/publish-matrix.yml@fade5b26b31f5ae6c35d272f898e2b2e50665beb
+    with:
+      dry_run: ${{ github.ref_type != 'tag' }}
+      allow_untagged: ${{ github.ref_type != 'tag' }}
+      prerelease: true
+      draft: true
+      submodules: 'false'
+      configure: >-
+        fetch() { commit=$(jq -r --arg path "siblings/$1" '.dependencies[] | select(.path == $path).commit' repo.json |
+        tr -d '\r') && git init -q "siblings/$1" &&
+        git -C "siblings/$1" fetch -q --depth 1 "https://github.com/$2" "${commit:?repo.json names no commit of $1}" &&
+        git -C "siblings/$1" checkout -q FETCH_HEAD; } &&
+        fetch core weivel/core && fetch libffi libffi/libffi &&
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      build: >-
+        cmake --build build --config Release --target weivel-library weivel-describe &&
+        mkdir -p tools && cp build/bin/weivel-library* build/bin/weivel-describe* LICENSE tools/ &&
+        cp siblings/libffi/LICENSE tools/LICENSE-libffi &&
+        cd tools && cmake -E tar czf ../weivel-tools.tar.gz weivel-library weivel-describe LICENSE LICENSE-libffi
+      check: ./tools/weivel-library layout test/contracts/form-1.contracts
+      finalize: cd "$ASSET_DIR" && sha256sum * > SHA256SUMS
+      cells: |
+        [
+          {
+            "runner": "windows-latest",
+            "binary": "weivel-tools.zip",
+            "asset_name": "weivel-tools-windows-x64.zip",
+            "build": "cmake --build build --config Release --target weivel-library weivel-describe && mkdir -p tools && cp build/bin/Release/weivel-library.exe build/bin/Release/weivel-describe.exe LICENSE tools/ && cp siblings/libffi/LICENSE tools/LICENSE-libffi && cd tools && cmake -E tar cf ../weivel-tools.zip --format=zip weivel-library.exe weivel-describe.exe LICENSE LICENSE-libffi",
+            "check": "./tools/weivel-library.exe layout test/contracts/form-1.contracts"
+          },
+          {
+            "runner": "ubuntu-24.04",
+            "container": "almalinux:8",
+            "setup": "dnf install -y -q cmake gcc git jq make",
+            "binary": "weivel-tools.tar.gz",
+            "asset_name": "weivel-tools-linux-x64.tar.gz"
+          },
+          {
+            "runner": "ubuntu-24.04-arm",
+            "container": "almalinux:8",
+            "setup": "dnf install -y -q cmake gcc git jq make",
+            "binary": "weivel-tools.tar.gz",
+            "asset_name": "weivel-tools-linux-arm64.tar.gz"
+          },
+          {
+            "runner": "macos-latest",
+            "binary": "weivel-tools.tar.gz",
+            "asset_name": "weivel-tools-macos-arm64.tar.gz"
+          },
+          {
+            "runner": "macos-15-intel",
+            "binary": "weivel-tools.tar.gz",
+            "asset_name": "weivel-tools-macos-x64.tar.gz"
+          }
+        ]
