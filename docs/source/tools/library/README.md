@@ -6,7 +6,9 @@
 - [beside.h](../../../../tools/library/beside.h) - what the files on the command line are
 - [calls/](calls/) - `call`: a file of calls read, made ready and run
 - [check.c](../../../../tools/library/check.c) - symbols, table sizes, one table for each contract, and copies of the standard's contracts
-- [declared.c](../../../../tools/library/declared.c) - spelling a struct, an operation and an enum in C, and the names C keeps for itself
+- [checked.c](../../../../tools/library/checked.c) - what a made header asks of the types other headers declare: each spelled again as its contract says it, for the compiler to compare
+- [checked.h](../../../../tools/library/checked.h) - its declarations
+- [declared.c](../../../../tools/library/declared.c) - spelling a struct, an operation and an enum in C, and the names C, C++ and the headers keep for themselves
 - [declared.h](../../../../tools/library/declared.h) - one declaration as its doc and its body
 - [header.c](../../../../tools/library/header.c) - every name once, each struct after those it holds, and what the standard's headers and the author's own declare included
 - [layout.c](../../../../tools/library/layout.c) - the layout of a text's structs and of the standard's own

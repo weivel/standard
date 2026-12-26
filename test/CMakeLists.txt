@@ -359,7 +359,8 @@ set(made_beside ${CMAKE_CURRENT_BINARY_DIR}/beside)
 file(MAKE_DIRECTORY ${made_beside})
 add_custom_command(OUTPUT ${made_beside}/orchard_contracts.h
     COMMAND weivel-library header --from orchard.h orchard_refusal --from orchard.h orchard_fruit
-        --from orchard.h orchard_ladder --status orchard.h orchard_status
+        --from orchard.h orchard_ladder --from orchard.h orchard_ripeness --from orchard.h orchard_ear
+        --status orchard.h orchard_status
         ${CMAKE_CURRENT_SOURCE_DIR}/beside/orchard.contracts > ${made_beside}/orchard_contracts.h
     DEPENDS weivel-library beside/orchard.contracts VERBATIM)
 add_custom_target(made_beside DEPENDS ${made_beside}/orchard_contracts.h)
@@ -371,6 +372,47 @@ foreach(language c cpp)
     add_test(NAME header_beside_${language}_test COMMAND header_beside_${language}_test)
     set_tests_properties(header_beside_${language}_test PROPERTIES TIMEOUT 60)
 endforeach()
+
+# header_refuses(<name> <said> <from> <to> [<from> <to>]...): the made header beside orchard.h with each <from> made
+# <to> is not compiled, neither as C nor as C++, and the compiler says <said>.
+function(header_refuses name said)
+    set(directory ${made_beside}/${name})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/beside/orchard.h)
+    file(READ beside/orchard.h header)
+    math(EXPR last "${ARGC} - 1")
+    foreach(at RANGE 2 ${last} 2)
+        math(EXPR beside "${at} + 1")
+        set(from "${ARGV${at}}")
+        set(to "${ARGV${beside}}")
+        string(FIND "${header}" "${from}" found)
+        if(found EQUAL -1)
+            message(FATAL_ERROR "beside/orchard.h holds no `${from}`")
+        endif()
+        string(REPLACE "${from}" "${to}" header "${header}")
+    endforeach()
+    file(WRITE ${directory}/orchard.h "${header}")
+    foreach(language c cpp)
+        file(WRITE ${directory}/both.${language} "#include \"orchard_contracts.h\"\n")
+        add_library(header_${name}_${language} OBJECT EXCLUDE_FROM_ALL ${directory}/both.${language})
+        add_dependencies(header_${name}_${language} made_beside)
+        target_include_directories(header_${name}_${language} PRIVATE ${directory} ${made_beside})
+        add_test(NAME header_refuses_${name}_${language}
+            COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --config $<CONFIG>
+                --target header_${name}_${language})
+        set_tests_properties(header_refuses_${name}_${language} PROPERTIES TIMEOUT 120
+            PASS_REGULAR_EXPRESSION "${said}" RESOURCE_LOCK header_beside)
+    endforeach()
+endfunction()
+
+set(member_said "has another place or size than its contract says")
+header_refuses(member_moved "orchard_spot.tree ${member_said}" "uint32_t tree" "uint64_t tree")
+header_refuses(member_grown_into_padding "orchard_fruit.ripeness ${member_said}" "uint32_t ripeness"
+    "uint64_t ripeness")
+header_refuses(member_added "orchard_spot has another size than its contract says" "uint32_t tree"
+    "uint32_t tree, age")
+header_refuses(entry_renumbered "ORCHARD_RIPE has another number than its contract says" "RIPE = 1" "RIPE = 2")
+header_refuses(status_of_another_size "orchard_status has another size than its contract says"
+    "typedef enum orchard_status {" "typedef uint64_t orchard_status; enum {" "} orchard_status" "}")
 
 foreach(carried carried called)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${carried}_text.c

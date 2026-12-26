@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "checked.h"
 #include "contract_origins.h"
 #include "declared.h"
 #include "patterns.h"
@@ -22,10 +23,13 @@ typedef struct declared_name {
     /** The other header declaring it, NULL for one this header declares. */
     const char *include;
     int is_used;
+    /** Left to its header by the request, so what that declares is held to the text. */
+    int is_left;
     /** The id of the contract a definition is, NULL for any other struct. */
     const char *contract;
     const weivel_standard_description *description;
     const weivel_standard_described_type *type;
+    const weivel_standard_described_enum *enumeration;
     /** The structs it needs, `need_count` of the list's from `first_need` on. */
     size_t first_need;
     size_t need_count;
@@ -139,7 +143,7 @@ static int add_struct(header_making *state, const weivel_standard_description *d
     named.contract = strcmp(type->name, description->definition) == 0 ? contract : NULL;
     named.description = description;
     named.type = type;
-    declare_struct(&named.text, description, type, OWN_STATUS);
+    declare_struct(&named.text, description, type, type->name, OWN_STATUS);
     if (!add_name(state, &named)) {
         return 0;
     }
@@ -159,6 +163,7 @@ static int add_enum(header_making *state, const weivel_standard_described_enum *
     named.name = described->name;
     named.kind = NAME_OF_ENUM;
     named.include = include;
+    named.enumeration = described;
     declare_enum(&named.text, described);
     if (!add_name(state, &named)) {
         return 0;
@@ -198,8 +203,8 @@ static int add_description(header_making *state, const weivel_standard_descripti
     const char *reserved = declared_reserved_name(description);
     size_t at;
     if (reserved != NULL) {
-        written_put(state->why, "`%s` is a word of C or of the standard's headers, and `%s` gives it to something else. "
-                    "Fix: give it another name",
+        written_put(state->why, "`%s` is a word of C, of C++ or of the standard's headers, and `%s` gives it to "
+                    "something else. Fix: give it another name",
                     reserved, description->definition);
         return 0;
     }
@@ -287,13 +292,16 @@ static int leave_type(header_making *state, const declared_elsewhere *named) {
     }
     name->include = named->header;
     name->is_used = 1;
+    name->is_left = 1;
     return 1;
 }
 
+/** An enum stays, since a struct holds its number as a uint32_t and the header declaring the struct may not know it. */
 static size_t take_along(header_making *state, const char *type, const char *include, size_t *waiting, size_t count) {
     declared_name *name = type == NULL ? NULL : find_name(state, type);
-    if (name != NULL && name->include == NULL) {
+    if (name != NULL && name->include == NULL && name->kind != NAME_OF_ENUM) {
         name->include = include;
+        name->is_left = 1;
         waiting[count++] = (size_t)(name - state->names);
     }
     return count;
@@ -327,7 +335,7 @@ static size_t take_operations_along(header_making *state, const declared_name *n
     return count;
 }
 
-/** Leaves to its header every type the one named is made of, however far, but for one named with a header itself. */
+/** Leaves to its header every struct and handle the one named is made of, but for one named with a header itself. */
 static void leave_what_it_is_made_of(header_making *state, const char *type, size_t *waiting) {
     size_t count = 0;
     waiting[count++] = (size_t)(find_name(state, type) - state->names);
@@ -340,6 +348,12 @@ static void leave_what_it_is_made_of(header_making *state, const char *type, siz
     }
 }
 
+/** An enum of the text may be the status when the request leaves it to a header too. */
+static int is_name_of_the_text(const header_making *state, const char *type) {
+    const declared_name *name = find_name(state, type);
+    return name != NULL && !(name->is_left && name->kind == NAME_OF_ENUM);
+}
+
 static int check_status(header_making *state) {
     const declared_elsewhere *status = &state->request->status;
     if (status->type == NULL) {
@@ -350,6 +364,18 @@ static int check_status(header_making *state) {
     }
     if (!weivel_standard_matches_identifier(status->type, strlen(status->type))) {
         written_put(state->why, "`%s` is no name of a type. Fix: name the type operations answer", status->type);
+        return 0;
+    }
+    if (declared_is_reserved(status->type)) {
+        written_put(state->why, "`%s` is a word of C, of C++ or of the standard's headers, and no status of your own. "
+                    "Fix: name the type your header declares, or leave `--status` out to answer `weivel_status`",
+                    status->type);
+        return 0;
+    }
+    if (is_name_of_the_text(state, status->type)) {
+        written_put(state->why, "`%s` is declared by a contract or by the standard, and is no status. Fix: name the "
+                    "type your header declares for what operations answer",
+                    status->type);
         return 0;
     }
     return 1;
@@ -555,10 +581,8 @@ static void put_requested_includes(const header_making *state, written_text *tex
 }
 
 static void put_guard(written_text *text, const char *directive, const char *id) {
-    written_put(text, "%s WEIVEL_CONTRACTS_", directive);
-    for (; *id != '\0'; id++) {
-        written_put(text, "%c", *id >= 'a' && *id <= 'z' ? *id - 'a' + 'A' : *id == '.' || *id == '-' ? '_' : *id);
-    }
+    written_put(text, "%s ", directive);
+    checked_put_macro(text, id);
     written_put(text, "_H\n");
 }
 
@@ -574,6 +598,30 @@ static void put_beginning(const header_making *state, written_text *text) {
     put_include(text, "weivel/services.h", uses_include(state, "weivel/services.h"));
     put_include(text, "weivel/value.h", spells(state, "weivel_standard_value"));
     put_requested_includes(state, text);
+}
+
+/** Holds what the headers of the request declare to what the text says of it. */
+static void put_checks(const header_making *state, written_text *text) {
+    size_t count = 0;
+    const char *id = weivel_standard_contracts_all(state->contracts, &count)[0].id;
+    const char *status = state->request->status.type;
+    size_t at;
+    if (status == NULL && state->request->type_count == 0) {
+        return;
+    }
+    checked_begin(text, id);
+    if (status != NULL) {
+        checked_status(text, id, status);
+    }
+    for (at = 0; at < state->count; at++) {
+        const declared_name *name = &state->names[at];
+        if (name->is_left && name->kind == NAME_OF_ENUM) {
+            checked_enum(text, id, name->enumeration);
+        } else if (name->is_left && name->kind == NAME_OF_STRUCT) {
+            checked_struct(text, id, name->description, name->type, status == NULL ? OWN_STATUS : status);
+        }
+    }
+    checked_end(text, id);
 }
 
 static void put_ahead(const header_making *state, written_text *text) {
@@ -597,7 +645,7 @@ static void put_body(const header_making *state, written_text *text, const decla
         return;
     }
     memset(&spelled, 0, sizeof spelled);
-    declare_struct(&spelled, name->description, name->type, status);
+    declare_struct(&spelled, name->description, name->type, name->name, status);
     text->failed = text->failed || spelled.doc.failed || spelled.body.failed;
     if (!text->failed) {
         written_put(text, "%s", spelled.body.bytes);
@@ -618,6 +666,7 @@ static void put_declaration(const header_making *state, written_text *text, cons
 static void put_header(const header_making *state, written_text *text) {
     size_t at;
     put_beginning(state, text);
+    put_checks(state, text);
     put_ahead(state, text);
     for (at = 0; at < state->count; at++) {
         if (is_own(&state->names[at], NAME_OF_ENUM)) {

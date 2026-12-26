@@ -40,7 +40,9 @@ typedef struct header_request {
 /**
  * A C header declaring the contracts, which weivel-describe reads back as the same text when each struct stands in the
  * text after those it needs, as C asks. What the standard's headers declare is included and not declared again, and so
- * is each type of `request` with every type it is made of, since the header declaring it cannot do without those.
+ * is each type of `request` with every struct and handle it is made of, since the header declaring it cannot do without
+ * those; an enum stays unless the request names it. A compiler refuses the made header when one of them, or the status,
+ * is laid out or numbered otherwise than the text says.
  */
 int library_header(const weivel_standard_contracts *contracts, const header_request *request, written_text *text,
                    written_text *why);

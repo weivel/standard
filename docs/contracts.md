@@ -84,15 +84,22 @@ clang and begun from the texts of `test/contracts`.
   library's or a text's.
 - `header` writes a C header of the contracts, which `weivel-describe` reads back as the same text when each struct
   stands in the text after those it needs. Structs that point at each other in a ring never can, and their header is
-  valid C that `weivel-describe` refuses. A name C keeps for itself, and one name for two things, is refused.
+  valid C that `weivel-describe` refuses. A name C or C++ keeps for itself, and one name for two things, is
+  refused.
   - `header --from <header> <type>`, as often as needed and before the declaration or the text, leaves a type to a
     header of your own: a struct, an enum or a handle the text names. The made header includes yours and does not
-    declare the type, nor any type it is made of, since your header has to declare those as well.
+    declare the type, nor any struct or handle it is made of, since your header has to declare those as well.
+  - An enum such a struct holds the number of stays in the made header, since your struct holds a `uint32_t` and does
+    not need the enum. When your header declares it, name it with a `--from` of its own.
   - `header --status <header> <type>` names what your operations answer instead of `weivel_status`, which leaves out
-    `weivel/core.h`.
-  - Whether your header declares a type as the text says is not looked at. `weivel-describe --text` over your header
-    and the made one, with `--status` and `--refusal` naming your types, writes the text again to compare, its structs
-    in the order the headers declare them.
+    `weivel/core.h`. Its numbers must be those of `weivel_status`, whatever you call them: 0 done, 1 nothing to answer,
+    2 a malformed call, 3 refused, 4 out of memory. A host reads the number, and nothing can see that yours means
+    another.
+  - The made header checks yours when it is compiled as C11 or C++11, on each machine anew: the size of each struct left
+    to you, the place and size of each member, the number of each enum's entry, and the size of the status. A member of
+    another kind of the same size passes. `weivel-describe --text` over your header and the made one, with `--status`
+    and `--refusal` naming your types, writes the text again to compare those, its structs in the order the headers
+    declare them; it does not see the size or the numbers of a status.
 - `text` prints the text a library carries.
 - `call [--caller older|newer] [--wait <seconds>] <library.json> [<library>] <calls>` checks the library as `check` does,
   then calls it through its own text as [a file of calls](calls.md) says and compares every answer.

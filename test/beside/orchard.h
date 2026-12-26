@@ -26,6 +26,13 @@ typedef struct orchard_refusal {
     void *storage;
 } orchard_refusal;
 
+/** Who hears of what is picked. First shape ends at `hear`. */
+typedef struct orchard_ear {
+    uint32_t size;
+    void *context;
+    orchard_status (*hear)(void *context, const char *text);
+} orchard_ear;
+
 typedef struct orchard_ladder orchard_ladder;
 
 typedef enum orchard_ripeness { ORCHARD_GREEN = 0, ORCHARD_RIPE = 1 } orchard_ripeness;

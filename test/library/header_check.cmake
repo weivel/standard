@@ -27,7 +27,8 @@ run_header("a type no contract names" 1 "no contract names a type `orchard_pear`
 run_header("no other header" 0 "#include \"weivel/core.h\"" ${text})
 
 run_header("types of the project's header" 0 "#include \"orchard.h\"" --from orchard.h orchard_refusal
-    --from orchard.h orchard_fruit --from orchard.h orchard_ladder --status orchard.h orchard_status ${text})
+    --from orchard.h orchard_fruit --from orchard.h orchard_ladder --from orchard.h orchard_ripeness
+    --from orchard.h orchard_ear --status orchard.h orchard_status ${text})
 execute_process(COMMAND ${DESCRIBE} --text ${WORK}/back.contracts --contract orchard.picking
         --definition orchard_picking --answered-by orchard_picking_table --status orchard_status
         --refusal orchard_refusal ${BESIDE}/orchard.h ${WORK}/made.h

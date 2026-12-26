@@ -25,7 +25,7 @@ jobs:
         "https://api.github.com/repositories/$repository" | jq -r .clone_url | tr -d '\r') &&
         git init -q "$path" && git -C "$path" fetch -q --depth 1 "${url:?}" "${commit:?}" &&
         git -C "$path" checkout -q FETCH_HEAD || exit 1; done < pins.tsv &&
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEIVEL_STANDARD_TESTS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       build: >-
         cmake --build build --config Release --target weivel-library weivel-describe &&
         mkdir -p weivel-tools && cp build/bin/weivel-library build/bin/weivel-describe LICENSE weivel-tools &&

@@ -12,6 +12,10 @@ operation orchard_picking pick status
   parameter ladder handle input none orchard_ladder - leave
   parameter basket pointer answer struct orchard_basket - release_basket
   parameter refusal pointer refusal struct orchard_refusal - release_refusal
+operation orchard_picking listen status
+  parameter context context input none - - -
+  parameter ear definition input none orchard_ear - -
+  borrows
 operation orchard_picking leave nothing
   parameter context context input none - - -
   parameter ladder handle input none orchard_ladder - leave
@@ -43,4 +47,11 @@ struct orchard_picking orchard_picking sized 2
 enum orchard_picking orchard_ripeness
   entry ORCHARD_GREEN 0
   entry ORCHARD_RIPE 1
-end 45
+definition orchard_ear 1
+operation orchard_ear hear status
+  parameter context context input none - - -
+  parameter text text input none - - -
+struct orchard_ear orchard_ear sized 2
+  member size u32 none - - -
+  member context context none - - -
+end 56
