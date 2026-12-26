@@ -61,23 +61,33 @@ static void put_macros(written_text *text, const char *id) {
     written_put(text, "#endif\n");
 }
 
+/** The check that `type` behind a `char` stands where it does unpacked, by a struct named after `what`. */
+static void put_unpacked(written_text *text, const char *id, const char *what, const char *type) {
+    put_use(text, id, "PACKING");
+    put_added_name(text, id, what);
+    written_put(text, ", %s);\n", type);
+    put_use(text, id, "ASSERT");
+    written_put(text, "offsetof(struct ");
+    put_added_name(text, id, what);
+    written_put(text, ", second) == ");
+    put_use(text, id, "ALIGNMENT");
+    written_put(text, "%s),\n    \"structs are packed here, by a #pragma pack without its end or by the compiler's "
+                      "options\");\n", type);
+}
+
 /**
  * Packing in force would lay out the header's own spellings as it does the types they are compared with.
  *
- * @implNote The struct stands in a macro, since weivel-describe reads no member of the type `char`.
+ * @implNote The struct stands in a macro, since weivel-describe reads no member of the type `char`. A `long long` shows
+ * a pack of 4 where pointers have 4 bytes. i386 outside Windows aligns no member to more than 4, so that pack changes
+ * nothing there, and GCC before 8 states 8 for the type all the same.
  */
 static void put_packing(written_text *text, const char *id) {
-    put_directive(text, "define", id, "PACKING(name) struct name { char first; void *second; }\n");
-    put_use(text, id, "PACKING");
-    put_added_name(text, id, "packing");
-    written_put(text, ");\n");
-    put_use(text, id, "ASSERT");
-    written_put(text, "offsetof(struct ");
-    put_added_name(text, id, "packing");
-    written_put(text, ", second) == ");
-    put_use(text, id, "ALIGNMENT");
-    written_put(text, "void *),\n    \"structs are packed here, by a #pragma pack without its end or by the compiler's "
-                      "options\");\n");
+    put_directive(text, "define", id, "PACKING(name, type) struct name { char first; type second; }\n");
+    put_unpacked(text, id, "packing", "void *");
+    written_put(text, "#if defined(_WIN32) || !defined(__i386__)\n");
+    put_unpacked(text, id, "wide_packing", "long long");
+    written_put(text, "#endif\n");
 }
 
 void checked_begin(written_text *text, const char *id) {

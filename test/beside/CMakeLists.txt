@@ -81,6 +81,11 @@ header_refuses(members_swapped "orchard_refusal.detail ${member_said}" "*detail;
     "*held;" "*fix;")
 header_refuses(structs_packed "structs are packed here" "typedef enum orchard_status {"
     "#pragma pack(push, 1)\ntypedef enum orchard_status {")
+# A pack of 4 changes nothing where no type is aligned to more, as on Linux for i386.
+if(WIN32 OR CMAKE_C_SIZEOF_DATA_PTR EQUAL 8)
+    header_refuses(structs_packed_to_four "structs are packed here" "typedef enum orchard_status {"
+        "#pragma pack(push, 4)\ntypedef enum orchard_status {")
+endif()
 header_refuses(entry_renumbered "ORCHARD_RIPE has another number than its contract says" "RIPE = 1" "RIPE = 2")
 header_refuses(status_of_another_size "orchard_status has another size than its contract says"
     "typedef enum orchard_status {" "typedef uint64_t orchard_status; enum {" "} orchard_status" "}")
