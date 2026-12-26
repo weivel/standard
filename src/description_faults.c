@@ -224,7 +224,14 @@ static const described_fault FAULTS[DESCRIPTION_FAULT_COUNT] = {
          {"%s does not begin the definition's struct with its size, a U32 named size at offset 0",
           "declare the definition's first member as uint32_t size, and describe it first in %s"},
          {"%s begins the definition's own struct, which has to begin with its size",
-          "write `member size u32 none - - -` before %s, and `sized` in the `struct` line above it"}},
+          "let `member size u32 none - - -` be the first member, before %s, and write `sized` in the `struct` line "
+          "above it"}},
+    [FAULT_SIZE_OF_OTHER_KIND] =
+        {INVALID,
+         {"%s does not begin the definition's struct with its size, a U32 named size at offset 0",
+          "declare %s as uint32_t, and describe it as a U32 at offset 0"},
+         {"%s begins the definition's own struct, and is not of the kind `u32`",
+          "write %s as `member size u32 none - - -`, and `sized` in the `struct` line above it"}},
     [FAULT_OPERATION_NAMED_AS_MEMBER] =
         {DUPLICATE,
          {"%s repeats the name of a member of the definition's struct",
@@ -286,6 +293,10 @@ static const described_fault FAULTS[DESCRIPTION_FAULT_COUNT] = {
         {INVALID,
          {"%s is CONTEXT past the first parameter, the one the context is", "describe %s by the kind of what it is"},
          {"%s is `context` past the first parameter, the one the context is", "write the kind of what it is as %s"}},
+    [FAULT_CONTEXT_ROLE] =
+        {INVALID,
+         {"%s is not INPUT on the context, which every operation is handed", "set %s to INPUT"},
+         {"%s is not `input`, and the context is handed in", "write `input` as %s"}},
     [FAULT_NO_PARAMETER] =
         {INVALID,
          {"%s is empty, where every operation takes the context first", "describe the context as the first of %s"},
@@ -296,8 +307,13 @@ static const described_fault FAULTS[DESCRIPTION_FAULT_COUNT] = {
          {"%s is not CONTEXT, which every operation takes first",
           "describe the context as the operation's first parameter, so %s is CONTEXT"},
          {"%s is not `context`, which every operation takes first",
-          "write `parameter context context input none - - -` as the first parameter of the operation, before the "
+          "let `parameter context context input none - - -` be the first parameter of the operation, before the "
           "one with %s"}},
+    [FAULT_CONTEXT_OF_OTHER_KIND] =
+        {INVALID,
+         {"%s is not CONTEXT, which every operation takes first", "set %s to CONTEXT, and declare it as void *"},
+         {"%s is not `context`, which every operation takes first",
+          "write `context` as %s, so its line is `parameter context context input none - - -`"}},
     [FAULT_REFUSAL_NOT_LAST] =
         {INVALID,
          {"%s is a REFUSAL before the operation's last parameter",

@@ -757,6 +757,9 @@ static int begins_with_its_size(checking *state, const described_type *definitio
         member->offset == 0) {
         return 1;
     }
+    if (member != NULL && strcmp(member->name, "size") == 0 && member->kind != WEIVEL_STANDARD_DESCRIBED_U32) {
+        return refuse(state, FAULT_SIZE_OF_OTHER_KIND, &first);
+    }
     return refuse(state, FAULT_DEFINITION_WITHOUT_SIZE, member == NULL ? members : &first);
 }
 
@@ -900,11 +903,18 @@ static int takes_the_context_first(checking *state, const described_operation *o
     field_path parameters = {parent, "parameters", 0};
     field_path first = {&parameters, NULL, 0};
     field_path kind = {&first, "kind", 0};
+    field_path role = {&first, "role", 0};
     if (operation->parameter_count == 0) {
         return refuse(state, FAULT_NO_PARAMETER, &parameters);
     }
-    return operation->parameters[0].kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT ||
-           refuse(state, FAULT_FIRST_IS_NO_CONTEXT, &kind);
+    if (operation->parameters[0].kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT) {
+        return operation->parameters[0].role == WEIVEL_STANDARD_DESCRIBED_INPUT ||
+               refuse(state, FAULT_CONTEXT_ROLE, &role);
+    }
+    return refuse(state,
+                  strcmp(operation->parameters[0].name, "context") == 0 ? FAULT_CONTEXT_OF_OTHER_KIND
+                                                                       : FAULT_FIRST_IS_NO_CONTEXT,
+                  &kind);
 }
 
 /** A status operation's refusal, when it takes one, is its last parameter, and it takes no second. */
