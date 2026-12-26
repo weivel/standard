@@ -860,6 +860,43 @@ static void keep_another_user_out(void) {
 
 #endif
 
+/**
+ * Writes that find the other side gone leave what it sent before to be read. The accepted side writes, since a Windows
+ * pipe takes writes until the listening side's drain is over.
+ */
+static void an_answer_is_still_read_after_writes_found_the_other_side_gone(void) {
+    char endpoint[600];
+    echo_server server;
+    started_thread accepting;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer sent = empty_buffer();
+    weivel_standard_wire_buffer frame = empty_buffer();
+    uint64_t call = 0;
+    int writes;
+    memset(&server, 0, sizeof server);
+    flag_initialise(&server.connected);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    server.listener = listen_at(endpoint);
+    server.session = SESSION;
+    CHECK(thread_start(&accepting, accept_and_read_nothing, &server));
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(wait_for(&server.connected));
+    build_frame(&sent, 7, 1000, 5);
+    CHECK(weivel_standard_wire_write_frame(connection, sent.bytes, sent.length) == WEIVEL_STANDARD_WIRE_DONE);
+    weivel_standard_wire_connection_close(connection);
+    for (writes = 0; writes < 2; writes++) {
+        CHECK(weivel_standard_wire_write_frame(server.connection, sent.bytes, sent.length) ==
+              WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    }
+    sleep_milliseconds(50);
+    CHECK(weivel_standard_wire_read_frame(server.connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_DONE &&
+          frame_holds(&frame, 5, &call) && call == 7);
+    CHECK(weivel_standard_wire_read_frame(server.connection, NULL, &frame) == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    free(sent.bytes);
+    weivel_standard_wire_buffer_release(&frame);
+    stop_echo(&server, &accepting);
+}
+
 int main(void) {
     SESSION = session_of(TEST_SECRET, sizeof TEST_SECRET - 1, 0);
     WRONG_SESSION = session_of(TEST_WRONG_SECRET, sizeof TEST_WRONG_SECRET - 1, 0);
@@ -874,6 +911,7 @@ int main(void) {
     RUN_CASE(a_listener_closing_under_an_interrupted_connection_still_ends_it_whole);
     RUN_CASE(a_send_of_what_fits_never_waits_for_the_other_side_to_read);
     RUN_CASE(an_interrupt_ends_a_send_that_waits_for_room);
+    RUN_CASE(an_answer_is_still_read_after_writes_found_the_other_side_gone);
     RUN_CASE(many_writers_never_interleave_their_frames);
     RUN_CASE(a_frame_past_the_readers_limit_is_refused);
     RUN_CASE(malformed_calls_are_refused);
