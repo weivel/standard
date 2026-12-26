@@ -1,0 +1,47 @@
+name: Linux
+on:
+  push:
+    branches: [feature/send-on-linux]
+permissions:
+  contents: read
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tree: alone
+            commit: 2693da7
+            core: d2f6ec1317478ad351ba0f7a87db28819f1e75dd
+          - tree: set
+            commit: f5d2d86
+            core: 84f1d7957b58adc6b3cefbc8f5e31ccc7e243218
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIBFFI: 0051b11c99779f8aa9ea912919c8421dea3e7a24
+    steps:
+      - name: Build
+        run: |
+          set -eu
+          git clone -q "https://github.com/$GITHUB_REPOSITORY" source
+          git -C source checkout -q "$GITHUB_SHA"
+          git -C source worktree add -q --detach ../tree "${{ matrix.commit }}"
+          git clone -q https://github.com/weivel/core tree/siblings/core
+          git -C tree/siblings/core checkout -q "${{ matrix.core }}"
+          if [ "${{ matrix.tree }}" = set ]; then git -C tree/siblings/core apply "$PWD/source/.github/pump/core.patch"; fi
+          git clone -q https://github.com/libffi/libffi tree/siblings/libffi
+          git -C tree/siblings/libffi checkout -q "$LIBFFI"
+          cmake -S tree -B tree/build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build tree/build -j4
+      - name: Run the suite
+        run: ctest --test-dir tree/build --output-on-failure -j4
+      - name: See the emulated macOS send sleep before the mend
+        if: success() || failure()
+        run: |
+          set -eu
+          git -C tree checkout -q 6da0d44 -- src/wire_stream_posix.c
+          if [ "${{ matrix.tree }}" = set ]; then git -C tree checkout -q 0a08252 -- src/wire_stream_posix.c; fi
+          cmake --build tree/build --target wire_endpoint_darwin_test -j4
+          if tree/build/bin/wire_endpoint_darwin_test > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep "CHECK failed: wait_for(&sending.returned)" out.txt
