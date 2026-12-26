@@ -229,11 +229,11 @@ proved the secret, and logs at most one refusal per such connection and sixteen 
 The C defaults of every bound are in `weivel_standard_wire_engine_bounds`: 4096 entries and 4096 stand-ins per
 connection, 65536 kept answers and 16 MiB of them per stand-in, 256 received descriptions per connection and 1024 per
 program, 16 blocking and 64 non-blocking calls served per connection and 64 and 256 per export or import, feed-made
-frames high water 48 and bound 64, every queued frame but those giving something back high water 160 and bound 256,
-records high water 768 and bound 1024, 16384 stand-ins kept until destroy, 1024 mirrors per connection and 16384 per
-program, sixteen log records a second per connection, and a withdrawn provider's importers ended after 30 seconds. A
-served call keeps its place among the served calls until its answer is written, so a peer that stops reading stops being
-served.
+frames high water 48 and bound 64, every queued frame but those giving something back high water 160 and bound 256 (both
+follow the calls per connection when a host raises those alone), records high water 768 and bound 1024, 16384 stand-ins
+kept until destroy, 1024 mirrors per connection and 16384 per program, sixteen log records a second per connection, and
+a withdrawn provider's importers ended after 30 seconds. A served call keeps its place among the served calls until its
+answer is written, so a peer that stops reading stops being served.
 
 What ended is let go. A connection leaves the engine's list once its end completed and its last call returned, and
 its memory goes with its last holder. A stand-in whose holdings reach 0 under its contract's rules (a borrowed
