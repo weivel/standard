@@ -52,6 +52,12 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *st
 weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_stream *stream, void *bytes, size_t capacity,
                                                                       size_t *received);
 
+/**
+ * 1 when a receive would not wait: bytes arrived, or the stream ended. 0 on a stream a send found ended means the other
+ * side stopped receiving and stayed, since one that left has its end here to read.
+ */
+int weivel_standard_wire_stream_has_arrived(wire_stream *stream);
+
 /** Writes all `length` bytes; END_OF_STREAM when the other side has gone or the stream was interrupted. */
 weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length);
 

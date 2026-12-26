@@ -41,6 +41,9 @@ weivel_standard_wire_outcome weivel_standard_wire_receive(weivel_standard_wire_c
 weivel_standard_wire_outcome weivel_standard_wire_receive_some(weivel_standard_wire_connection *connection, void *bytes,
                                                                size_t capacity, size_t *received);
 
+/** 1 when weivel_standard_wire_receive_some would not wait: bytes arrived, or the stream ended. */
+int weivel_standard_wire_has_arrived(weivel_standard_wire_connection *connection);
+
 /** Writes what the transport takes now without waiting, under the connection's write lock; answers how many bytes. */
 size_t weivel_standard_wire_try_send(weivel_standard_wire_connection *connection, const void *bytes, size_t length);
 

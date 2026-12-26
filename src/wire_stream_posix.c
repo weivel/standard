@@ -623,6 +623,10 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_strea
     }
 }
 
+int weivel_standard_wire_stream_has_arrived(wire_stream *stream) {
+    return wait_readable(stream->socket, 0);
+}
+
 /**
  * 1 when a send would not wait. A poll that answers writable on macOS means the room is past the send low-water mark, so
  * a send takes part of the bytes rather than sleeping.

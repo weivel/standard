@@ -9,11 +9,15 @@
 #include "wire/probe.h"
 #include "wire_bytes.h"
 #include "weivel/wire_pump.h"
+#include "wire_endpoint_internal.h"
 #include "wire_engine_internal.h"
 #include "wire_pump_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__)
+#include <sys/socket.h>
+#endif
 
 /**
  * @file
@@ -1020,7 +1024,8 @@ static int await_served(pump_host *host, uint64_t id, uint32_t served) {
 
 /**
  * The exporter answers calls and ends the connection while the importer's reading is paused and its writer waits: the
- * write fails, and the answers that arrived before it are still read and told as they were given.
+ * write fails, and the answers that arrived before it are still read and told as they were given, though more frames
+ * waited than the importer's bound allows a connection that is read.
  *
  * @implNote Not on Windows, where a listener's pipe drops what a paused side has not read five seconds after the end,
  * and only then does the write fail.
@@ -1052,6 +1057,7 @@ static void check_answers_that_arrived_before_the_end_are_read(void) {
     gate_allow(&held, 1 + UNREAD_ANSWERS);
     CHECK(await_served(&exporter, exporting, served - UNREAD_ANSWERS));
     CHECK(reading_paused(&importer, importing));
+    ENGINE_OF(importer.engine)->bounds.frames_bound = UNREAD_ANSWERS;
     CHECK(exporter.pumping->end(exporter.pump, exporting) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(drain_until(&importer, &importer.ended));
     CHECK(field_of(&importer, &importer.answered_count) == calls);
@@ -1060,6 +1066,89 @@ static void check_answers_that_arrived_before_the_end_are_read(void) {
     free_pump_host(&importer);
     free_pump_host(&exporter);
     weivel_standard_lock_destroy(held.lock);
+}
+#endif
+
+#if defined(__linux__)
+#define RELAY_BYTES 4096
+#define RELAY_LOOK_MILLISECONDS 20u
+
+/** Carries bytes between an importer it accepted and an exporter it connected to: a test holds the exporter's peer. */
+typedef struct relay {
+    weivel_standard_wire_connection *importer;
+    raw_connection exporter;
+    guarded_flag stops_answers;
+} relay;
+
+static void relay_calls(void *argument) {
+    relay *between = argument;
+    uint8_t bytes[RELAY_BYTES];
+    size_t length = 0;
+    while (weivel_standard_wire_receive_some(between->importer, bytes, sizeof bytes, &length) ==
+               WEIVEL_STANDARD_WIRE_DONE &&
+           raw_write(&between->exporter, bytes, length)) {
+    }
+}
+
+static void relay_answers(void *argument) {
+    relay *between = argument;
+    uint8_t bytes[RELAY_BYTES];
+    while (!flag_read(&between->stops_answers)) {
+        size_t length = raw_read(&between->exporter, bytes, sizeof bytes, RELAY_LOOK_MILLISECONDS);
+        if (length > 0) {
+            weivel_standard_wire_send(between->importer, bytes, length);
+        }
+    }
+}
+
+/**
+ * The importer's side stops receiving and stays connected: the exporter's write of an answer fails, and with nothing
+ * more to read it ends the connection rather than wait for a peer it cannot answer.
+ *
+ * @implNote Only where a peer's shutdown of its reading alone fails the other side's send, as Linux has it.
+ */
+static void check_a_peer_that_stops_receiving_and_stays_is_ended(void) {
+    pump_host exporter;
+    pump_host importer;
+    relay between;
+    probe provider = a_provider();
+    weivel_standard_wire_listener *listener;
+    weivel_standard_thread *calls;
+    weivel_standard_thread *answers;
+    char exported[512];
+    char relayed[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    uint64_t call = 0;
+    memset(&between, 0, sizeof between);
+    flag_initialise(&between.stops_answers);
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
+    fresh_endpoint(exported, sizeof exported);
+    fresh_endpoint(relayed, sizeof relayed);
+    provide_probe(&exporter, &provider, exported, &export_id);
+    listener = listen_at(relayed);
+    connect_importer(&importer, relayed, &importing);
+    CHECK(weivel_standard_wire_accept(listener, &between.importer, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(raw_connect(exported, &between.exporter));
+    calls = weivel_standard_thread_start(relay_calls, &between, 0);
+    answers = weivel_standard_thread_start(relay_answers, &between, 0);
+    CHECK(calls != NULL && answers != NULL);
+    CHECK(drain_until(&importer, &importer.entry));
+    CHECK(await_field(&exporter, &exporter.connected));
+    flag_set(&between.stops_answers);
+    weivel_standard_thread_join(answers);
+    CHECK(shutdown(between.exporter.socket, SHUT_RD) == 0);
+    CHECK(start_scalars_call(&importer, 0, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_field(&exporter, &exporter.ended));
+    weivel_standard_wire_interrupt(between.importer);
+    weivel_standard_thread_join(calls);
+    raw_close(&between.exporter);
+    weivel_standard_wire_connection_close(between.importer);
+    weivel_standard_wire_listener_close(listener);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    flag_destroy(&between.stops_answers);
 }
 #endif
 
@@ -1165,6 +1254,9 @@ int main(void) {
     RUN_CASE(check_a_pool_without_threads_refuses_its_calls_and_ends_nothing);
 #if !defined(_WIN32)
     RUN_CASE(check_answers_that_arrived_before_the_end_are_read);
+#endif
+#if defined(__linux__)
+    RUN_CASE(check_a_peer_that_stops_receiving_and_stays_is_ended);
 #endif
     RUN_CASE(check_an_end_while_paused_is_heard_at_once);
     RUN_CASE(check_a_stop_with_calls_in_flight);
