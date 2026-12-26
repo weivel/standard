@@ -15,8 +15,9 @@
  *   or CRLF, and its parts are parted by one space or more.
  * - Inputs and answers are JSON objects. A name in one is a parameter's, inside a struct a member's. The answers may be
  *   left out.
- * - A status is `ok`, `none`, `malformed`, `refused` or `out-of-memory`, and `nothing` for an operation that returns
- *   nothing. Answers stand after `ok` alone, and a refusal after `refused` alone, since no other status fills one.
+ * - A status is `ok`, `none`, `malformed`, `refused`, `out-of-memory` or `outcome-unknown`, and `nothing` for an
+ *   operation that returns nothing. Answers stand after `ok` alone, and a refusal after `refused` alone, since no other
+ *   status fills one.
  *
  * How it grows: a line never changes what it means. The number in the first line rises when a new form of line, status
  * or value is added, and a program refuses a number above the one it knows. Form 1 stays readable.

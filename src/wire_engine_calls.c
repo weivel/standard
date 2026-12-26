@@ -73,13 +73,19 @@ static void settle(engine_connection *connection, engine_waiting *waiting, uint3
 
 void engine_fail_waiting(engine_connection *connection) {
     engine_waiting *waiting;
+    uint64_t begun;
     weivel_standard_lock_acquire(connection->lock);
     waiting = connection->waiting;
     connection->waiting = NULL;
+    begun = connection->frames_begun;
     weivel_standard_lock_release(connection->lock);
     while (waiting != NULL) {
         engine_waiting *next = waiting->next;
-        settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
+        if (waiting->frame <= begun) {
+            settle(connection, waiting, WEIVEL_STATUS_OUTCOME_UNKNOWN, 0);
+        } else {
+            settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
+        }
         waiting = next;
     }
 }
@@ -169,6 +175,7 @@ static int lends_past_the_call(const engine_waiting *waiting, uint32_t status) {
            !weivel_standard_wire_operation_borrows(waiting->shape->wire, waiting->operation);
 }
 
+/** OUTCOME_UNKNOWN for answers past what the stand-in keeps; any other failure ends the connection. */
 static weivel_status decode_answers(engine_connection *connection, engine_waiting *waiting, const uint8_t *payload,
                                     size_t length) {
     engine_crossing crossing;
@@ -202,7 +209,7 @@ static weivel_status decode_answers(engine_connection *connection, engine_waitin
             return status;
         }
         if (!keep_blocks(waiting->stand_in, storages, count - 1, length, &refused)) {
-            status = refused ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_OUT_OF_MEMORY;
+            status = refused ? WEIVEL_STATUS_OUTCOME_UNKNOWN : WEIVEL_STATUS_OUT_OF_MEMORY;
             take_back_answers(waiting);
         }
     }
@@ -249,19 +256,18 @@ engine_outcome engine_read_answer(engine_connection *connection, const weivel_st
     weivel_status decoded = WEIVEL_STATUS_OK;
     if (waiting == NULL || header->operation != waiting->operation) {
         if (waiting != NULL) {
-            settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
+            settle(connection, waiting, WEIVEL_STATUS_OUTCOME_UNKNOWN, 0);
         }
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    if (status > WEIVEL_STATUS_OUT_OF_MEMORY) {
-        status = WEIVEL_STATUS_REFUSED;
+    if (status > WEIVEL_STATUS_OUTCOME_UNKNOWN) {
+        status = WEIVEL_STATUS_OUTCOME_UNKNOWN;
     }
     if (status == WEIVEL_STATUS_OK) {
         decoded = decode_answers(connection, waiting, payload, length);
-        if (decoded == WEIVEL_STATUS_REFUSED) {
-            status = WEIVEL_STATUS_REFUSED;
+        if (decoded == WEIVEL_STATUS_OUTCOME_UNKNOWN) {
+            status = WEIVEL_STATUS_OUTCOME_UNKNOWN;
             decoded = WEIVEL_STATUS_OK;
-            waiting->refusal_missing = 1;
         }
     } else if (status == WEIVEL_STATUS_REFUSED && engine_takes_refusal(waiting->shape, waiting->operation)) {
         if (length == 0) {
@@ -271,7 +277,8 @@ engine_outcome engine_read_answer(engine_connection *connection, const weivel_st
         }
     }
     if (decoded != WEIVEL_STATUS_OK) {
-        settle(connection, waiting, WEIVEL_STATUS_REFUSED, 1);
+        waiting->refusal_missing = status == WEIVEL_STATUS_REFUSED;
+        settle(connection, waiting, status == WEIVEL_STATUS_OK ? WEIVEL_STATUS_OUTCOME_UNKNOWN : status, 0);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     if (!lends_past_the_call(waiting, status)) {
@@ -390,6 +397,7 @@ static weivel_status send_waiting(engine_connection *connection, engine_waiting 
     waiting->next = connection->waiting;
     connection->waiting = waiting;
     queueing = engine_send_locked(connection, frame, 0);
+    waiting->frame = connection->frames_numbered;
     if (queueing == FRAME_LOST) {
         connection->waiting = waiting->next;
     }
@@ -697,7 +705,10 @@ static void release_blocks(engine_waiting *waiting) {
     waiting->storages = NULL;
 }
 
-/** Stages the part a settled call is answered with after its status; a part that cannot be staged answers MALFORMED. */
+/**
+ * Stages the part a settled call is answered with after its status; an answer that cannot be staged is OUTCOME_UNKNOWN,
+ * a refusal MALFORMED.
+ */
 static uint32_t stage_answer(engine *engine, engine_shape *shape, size_t operation, void *const *arguments,
                              uint32_t status, weivel_standard_wire_buffer *record, engine_staging *staging) {
     weivel_standard_wire_part part;
@@ -713,7 +724,7 @@ static uint32_t stage_answer(engine *engine, engine_shape *shape, size_t operati
                            &engine->limits, record, NULL) != WEIVEL_STATUS_OK) {
         engine_staging_discard(staging);
         record->length = before;
-        return WEIVEL_STATUS_MALFORMED;
+        return status == WEIVEL_STATUS_OK ? WEIVEL_STATUS_OUTCOME_UNKNOWN : WEIVEL_STATUS_MALFORMED;
     }
     return status;
 }
@@ -752,7 +763,9 @@ static uint32_t stage_answered(engine *engine, engine_shape *shape, size_t opera
 
 /** What a call is answered whose answer is lost with the memory for it: never REFUSED, which would carry a refusal. */
 static uint32_t status_without_memory(uint32_t status) {
-    return status == WEIVEL_STATUS_OK || status == WEIVEL_STATUS_REFUSED ? WEIVEL_STATUS_OUT_OF_MEMORY : status;
+    return status == WEIVEL_STATUS_OK        ? WEIVEL_STATUS_OUTCOME_UNKNOWN
+           : status == WEIVEL_STATUS_REFUSED ? WEIVEL_STATUS_OUT_OF_MEMORY
+                                             : status;
 }
 
 static void link_answered(engine *engine, engine_record *record) {

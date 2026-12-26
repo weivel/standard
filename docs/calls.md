@@ -22,8 +22,8 @@ uncalled example.words reset "ends the program"
 
 - **Inputs** are a JSON object of every input parameter by its name in the text, `null` for NULL. Counts are filled from
   the length of what they count. An answer or a refusal named here with `null` is handed in as NULL.
-- **The status** is `ok`, `none`, `malformed`, `refused` or `out-of-memory`, and `nothing` for an operation that returns
-  nothing.
+- **The status** is `ok`, `none`, `malformed`, `refused`, `out-of-memory` or `outcome-unknown`, and `nothing` for an
+  operation that returns nothing.
 - **Answers** may stand after `ok`, and `{"refusal": {...}}` after `refused`. No other status fills anything. Only what
   the line names is compared, exactly, and a list by its length too.
 - **`uncalled <contract> <operation> "<why>"`** says that an operation is left out on purpose. A table that was answered

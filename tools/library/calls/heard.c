@@ -86,12 +86,14 @@ static int only_takes(const weivel_standard_described_operation *operation) {
 
 static int read_answer(giving *state, const weivel_json_value *value, const char *path, weivel_status *answer) {
     const char *word = weivel_json_as_string(value);
-    for (*answer = WEIVEL_STATUS_OK; *answer <= WEIVEL_STATUS_OUT_OF_MEMORY; *answer = (weivel_status)(*answer + 1)) {
+    for (*answer = WEIVEL_STATUS_OK; *answer <= WEIVEL_STATUS_OUTCOME_UNKNOWN;
+         *answer = (weivel_status)(*answer + 1)) {
         if (word != NULL && strcmp(word, call_status_word(*answer)) == 0) {
             return 1;
         }
     }
-    return give_refuse(state, path, "answers no status", "write ok, none, malformed, refused or out-of-memory");
+    return give_refuse(state, path, "answers no status", 
+                       "write ok, none, malformed, refused, out-of-memory or outcome-unknown");
 }
 
 /** Room for each argument, turned from the JSON as what a line expects is. */

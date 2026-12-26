@@ -464,7 +464,10 @@ typedef struct weivel_standard_wire_engine_functions {
                                                 weivel_standard_wire_engine_area *area, uint32_t *count,
                                                 uint32_t *pending);
     /**
-     * Copies what waits to be written into `to`; NONE when nothing does. The writer thread only.
+     * Copies what waits to be written into `to`; NONE when nothing does. A call any byte of which was copied counts as
+     * begun to leave: it is answered OUTCOME_UNKNOWN when its connection ends unanswered, any other REFUSED. For a
+     * transport the other side stopped reading, `to` NULL drops what waits as never sent and answers NONE. The writer
+     * thread only.
      *
      * @return DONE; NONE; ENDED once the connection began ending, however it began, on which the binding ends its
      * transport at once (a POSIX shutdown, or its equivalent), so the other side hears the end while this side still

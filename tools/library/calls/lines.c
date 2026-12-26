@@ -5,7 +5,8 @@
 #define FIRST_WORD "weivel-calls"
 #define FORM "1"
 
-static const char *const STATUSES[] = {"ok", "none", "malformed", "refused", "out-of-memory"};
+static const char *const STATUSES[] = {"ok", "none", "malformed", "refused", "out-of-memory",
+                                       "outcome-unknown"};
 
 #define STATUS_COUNT (sizeof STATUSES / sizeof *STATUSES)
 
@@ -102,7 +103,8 @@ static int read_status(reading *state, call_line *line) {
     }
     return line->is_nothing ||
            refuse(state, "says no status after its inputs",
-                  "write ok, none, malformed, refused or out-of-memory, or nothing for an operation returning nothing");
+                  "write ok, none, malformed, refused, out-of-memory or outcome-unknown, or nothing for an operation "
+                  "returning nothing");
 }
 
 static int ends_here(reading *state) {

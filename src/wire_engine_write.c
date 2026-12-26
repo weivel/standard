@@ -110,7 +110,8 @@ static int pop_written(engine_connection *connection) {
  *
  * @implNote Each `try_write` counts as a run in flight, so an end that comes meanwhile finishes, and ENDED is queued,
  * only once it returned: a host frees what `try_write`'s context names on ENDED. The writer holds a reference of its
- * own throughout, since returning that run may retire the connection, whatever its caller holds.
+ * own throughout, since returning that run may retire the connection, whatever its caller holds. A frame counts as
+ * begun before its `try_write`, since an end that comes meanwhile cannot know what the transport took.
  */
 static void write_by_combining(engine_connection *connection) {
     engine *engine = connection->engine;
@@ -121,6 +122,7 @@ static void write_by_combining(engine_connection *connection) {
         const uint8_t *bytes;
         size_t left;
         size_t written;
+        uint64_t begun;
         weivel_standard_lock_acquire(connection->lock);
         if (connection->outgoing == NULL || connection->state == STATE_ENDED) {
             if (connection->state == STATE_ENDED) {
@@ -132,12 +134,16 @@ static void write_by_combining(engine_connection *connection) {
         }
         bytes = connection->outgoing->bytes + connection->outgoing->written;
         left = connection->outgoing->length - connection->outgoing->written;
+        begun = connection->frames_begun;
+        connection->frames_begun = connection->outgoing->number;
         connection->runs_in_flight++;
         weivel_standard_lock_release(connection->lock);
         written = connection->try_write(connection->try_write_context, bytes, left);
         engine_run_returned(connection);
         weivel_standard_lock_acquire(connection->lock);
-        if (written > left) {
+        if (written == 0) {
+            connection->frames_begun = begun;
+        } else if (written > left) {
             written = 0;
         }
         connection->outgoing->written += written;
@@ -182,6 +188,7 @@ static engine_queueing queue_frame(engine_connection *connection, uint8_t *bytes
     }
     frame->bytes = bytes;
     frame->length = length;
+    frame->number = ++connection->frames_numbered;
     frame->feed_made = feed_made;
     frame->served = served;
     if (connection->outgoing_tail == NULL) {
@@ -246,13 +253,43 @@ void engine_send(engine_connection *connection, weivel_standard_wire_buffer *fra
     send(connection, frame, feed_made, SERVED_NONE);
 }
 
+/** Drops what waits to be written, the frames no byte of which left as never sent. Answers 1 when one was dropped. */
+static int drop_what_waits(engine_connection *connection) {
+    int dropped = 0;
+    while (connection->outgoing != NULL) {
+        dropped = pop_written(connection);
+    }
+    return dropped;
+}
+
+/** Copies what waits into `to`, as far as it fits. Answers 1 when a whole frame left the queue. */
+static int copy_what_waits(engine_connection *connection, uint8_t *to, size_t capacity, size_t *length) {
+    size_t copied = 0;
+    int popped = 0;
+    while (connection->outgoing != NULL && copied < capacity) {
+        engine_frame *frame = connection->outgoing;
+        size_t part = frame->length - frame->written;
+        if (part > capacity - copied) {
+            part = capacity - copied;
+        }
+        memcpy(to + copied, frame->bytes + frame->written, part);
+        connection->frames_begun = frame->number;
+        copied += part;
+        frame->written += part;
+        if (frame->written == frame->length) {
+            popped = pop_written(connection);
+        }
+    }
+    *length = copied;
+    return popped;
+}
+
 engine_outcome engine_take_call(weivel_standard_wire_engine *handle, uint64_t id, uint8_t *to, size_t capacity,
                                 size_t *length, size_t *needed) {
     engine *engine = ENGINE_OF(handle);
     engine_connection *connection;
-    size_t copied = 0;
-    int drained_feed = 0;
-    if (engine == NULL || to == NULL || length == NULL) {
+    int drained_feed;
+    if (engine == NULL || length == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     *length = 0;
@@ -266,29 +303,16 @@ engine_outcome engine_take_call(weivel_standard_wire_engine *handle, uint64_t id
         engine_connection_release(connection);
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
-    while (connection->outgoing != NULL && copied < capacity) {
-        engine_frame *frame = connection->outgoing;
-        size_t part = frame->length - frame->written;
-        if (part > capacity - copied) {
-            part = capacity - copied;
-        }
-        memcpy(to + copied, frame->bytes + frame->written, part);
-        copied += part;
-        frame->written += part;
-        if (frame->written == frame->length) {
-            drained_feed |= pop_written(connection);
-        }
-    }
+    drained_feed = to == NULL ? drop_what_waits(connection) : copy_what_waits(connection, to, capacity, length);
     if (needed != NULL) {
         *needed = connection->outgoing == NULL ? 0 : connection->outgoing->length - connection->outgoing->written;
     }
     weivel_standard_lock_release(connection->lock);
-    *length = copied;
     if (drained_feed) {
         engine_resume_if_drained(engine, connection);
     }
     engine_connection_release(connection);
-    return copied == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
+    return *length == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_NONE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
 engine_outcome engine_writable_call(weivel_standard_wire_engine *handle, uint64_t id) {

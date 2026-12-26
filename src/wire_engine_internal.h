@@ -373,12 +373,14 @@ typedef struct engine_waiting {
     struct engine_waiting *next;
     uint64_t call;
     uint64_t cause;
+    /** Its frame's number: whether that had begun to leave says what the call is told when its connection ends. */
+    uint64_t frame;
     weivel_standard_wire_engine *engine_handle;
     weivel_standard_lock *lock;
     uint32_t done;
     uint32_t status;
     uint32_t blocking;
-    /** 1 when the connection ended before the answer came. */
+    /** 1 when the connection ended before any of the call left. */
     uint32_t broken;
     /** 1 when the other side refused without a refusal this side could read, which it then fills itself. */
     uint32_t refusal_missing;
@@ -414,6 +416,8 @@ typedef struct engine_frame {
     uint8_t *bytes;
     size_t length;
     size_t written;
+    /** Its place among all the connection ever queued, from 1. */
+    uint64_t number;
     uint32_t feed_made;
     /** An answer to a served call, which counts the call out once written: one of engine_served_kind. */
     uint32_t served;
@@ -465,6 +469,9 @@ struct engine_connection {
     /** Outgoing frames, written by combining. */
     engine_frame *outgoing;
     engine_frame *outgoing_tail;
+    /** The number of the last frame queued, and of the last one a byte of which may have left. */
+    uint64_t frames_numbered;
+    uint64_t frames_begun;
     uint32_t writing;
     uint32_t handed_to_writer;
     uint32_t feed_frames;
