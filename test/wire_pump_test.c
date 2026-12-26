@@ -18,7 +18,7 @@
 /**
  * @file
  * The pump alone, as a host that drains records itself uses it: each side here is a pump whose records one thread of
- * the test drains, as a TypeScript event loop would, and whose other runs a thread per run makes.
+ * the test drains, as a TypeScript event loop would, and whose other runs a small pool makes.
  */
 
 #define RECORD_AREA ((size_t)64 * 1024)
@@ -33,14 +33,17 @@
 
 typedef struct submitted_run {
     struct submitted_run *next;
-    struct pump_host *host;
     uint64_t run;
-    weivel_standard_thread *thread;
-    /** Set under the host's lock once the run returned, so the next submit joins it. */
-    int finished;
 } submitted_run;
 
-/** One side: its pump, what its drain saw, and the runs its `submit` was handed. */
+#define POOL_THREADS 8
+
+/**
+ * One side: its pump, what its drain saw, and the pool its `submit` hands runs to.
+ *
+ * @implNote The pool keeps its runs waiting for one of a few threads: a thread for each of thousands of runs passes
+ * what macOS gives a process, and a run no thread could be started for is answered REFUSED.
+ */
 typedef struct pump_host {
     const weivel_standard_wire_pump_functions *pumping;
     const weivel_standard_wire_engine_functions *api;
@@ -50,6 +53,12 @@ typedef struct pump_host {
     int woken;
     uint32_t submitted;
     submitted_run *runs;
+    submitted_run **runs_end;
+    uint32_t runs_unfinished;
+    weivel_standard_thread *pool[POOL_THREADS];
+    int pool_stopping;
+    /** How many of the next runs `submit` turns away, as a pool with no thread free does. */
+    uint32_t turned_away;
     weivel_standard_wire_engine_area area;
     uint64_t entry;
     uint64_t mirror;
@@ -78,46 +87,62 @@ static void wake(void *context) {
     weivel_standard_lock_release(host->lock);
 }
 
-static void make_run(void *argument) {
-    submitted_run *run = argument;
-    run->host->api->run(run->host->engine, run->run, NULL, NULL);
-    weivel_standard_lock_acquire(run->host->lock);
-    run->finished = 1;
-    weivel_standard_lock_release(run->host->lock);
+/** Waits for a run and takes it; NULL once the pool stops and none is left. */
+static submitted_run *take_submitted(pump_host *host) {
+    submitted_run *run;
+    weivel_standard_lock_acquire(host->lock);
+    while (host->runs == NULL && !host->pool_stopping) {
+        weivel_standard_lock_wait(host->lock);
+    }
+    run = host->runs;
+    if (run != NULL) {
+        host->runs = run->next;
+        if (host->runs == NULL) {
+            host->runs_end = &host->runs;
+        }
+    }
+    weivel_standard_lock_release(host->lock);
+    return run;
 }
 
-/** Joins the runs that returned, so a test handing thousands of runs to `submit` keeps few threads; holds the lock. */
-static void join_finished_runs_locked(pump_host *host) {
-    submitted_run **link = &host->runs;
-    while (*link != NULL) {
-        submitted_run *run = *link;
-        if (run->finished) {
-            *link = run->next;
-            weivel_standard_thread_join(run->thread);
-            free(run);
-        } else {
-            link = &run->next;
-        }
+static void make_runs(void *argument) {
+    pump_host *host = argument;
+    submitted_run *run;
+    while ((run = take_submitted(host)) != NULL) {
+        host->api->run(host->engine, run->run, NULL, NULL);
+        free(run);
+        weivel_standard_lock_acquire(host->lock);
+        host->runs_unfinished--;
+        weivel_standard_lock_wake_waiters(host->lock);
+        weivel_standard_lock_release(host->lock);
     }
 }
 
 static int submit(void *context, uint64_t run, uint32_t flags) {
     pump_host *host = context;
     submitted_run *made = calloc(1, sizeof *made);
+    int taken;
     (void)flags;
     if (made == NULL) {
         return 0;
     }
-    made->host = host;
     made->run = run;
     weivel_standard_lock_acquire(host->lock);
-    join_finished_runs_locked(host);
     host->submitted++;
-    made->next = host->runs;
-    host->runs = made;
-    made->thread = weivel_standard_thread_start(make_run, made, WEIVEL_STANDARD_WIRE_PUMP_STACK_BYTES);
+    taken = host->turned_away == 0;
+    if (taken) {
+        *host->runs_end = made;
+        host->runs_end = &made->next;
+        host->runs_unfinished++;
+        weivel_standard_lock_wake_waiters(host->lock);
+    } else {
+        host->turned_away--;
+    }
     weivel_standard_lock_release(host->lock);
-    return made->thread != NULL;
+    if (!taken) {
+        free(made);
+    }
+    return taken;
 }
 
 static uint32_t submitted_of(pump_host *host) {
@@ -128,12 +153,34 @@ static uint32_t submitted_of(pump_host *host) {
     return submitted;
 }
 
-static void join_runs(pump_host *host) {
-    while (host->runs != NULL) {
-        submitted_run *run = host->runs;
-        host->runs = run->next;
-        weivel_standard_thread_join(run->thread);
-        free(run);
+static void await_runs(pump_host *host) {
+    weivel_standard_lock_acquire(host->lock);
+    while (host->runs_unfinished > 0) {
+        weivel_standard_lock_wait(host->lock);
+    }
+    weivel_standard_lock_release(host->lock);
+}
+
+static int start_pool(pump_host *host) {
+    size_t at;
+    host->runs_end = &host->runs;
+    for (at = 0; at < POOL_THREADS; at++) {
+        host->pool[at] = weivel_standard_thread_start(make_runs, host, WEIVEL_STANDARD_WIRE_PUMP_STACK_BYTES);
+        if (host->pool[at] == NULL) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void stop_pool(pump_host *host) {
+    size_t at;
+    weivel_standard_lock_acquire(host->lock);
+    host->pool_stopping = 1;
+    weivel_standard_lock_wake_waiters(host->lock);
+    weivel_standard_lock_release(host->lock);
+    for (at = 0; at < POOL_THREADS; at++) {
+        weivel_standard_thread_join(host->pool[at]);
     }
 }
 
@@ -311,6 +358,9 @@ static int make_pump_host(pump_host *made, int looping, const weivel_standard_wi
         return 0;
     }
     made->engine = made->pumping->engine(made->pump);
+    if (!start_pool(made)) {
+        return 0;
+    }
     if (looping) {
         made->loop = weivel_standard_thread_start(run_loop, made, 0);
     }
@@ -319,7 +369,7 @@ static int make_pump_host(pump_host *made, int looping, const weivel_standard_wi
 
 static void free_pump_host(pump_host *host) {
     host->pumping->stop(host->pump);
-    join_runs(host);
+    await_runs(host);
     if (host->loop != NULL) {
         weivel_standard_lock_acquire(host->lock);
         host->loop_stopping = 1;
@@ -327,7 +377,7 @@ static void free_pump_host(pump_host *host) {
         weivel_standard_thread_join(host->loop);
     }
     drain_records(host);
-    join_runs(host);
+    stop_pool(host);
     host->pumping->destroy(host->pump);
     weivel_standard_lock_destroy(host->lock);
     free(host->area.out);
@@ -904,6 +954,45 @@ static void check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_dra
     weivel_standard_lock_destroy(held.lock);
 }
 
+#define CALLS_WITH_NO_THREAD 1000u
+
+/**
+ * The exporter's pool has no thread for most calls of a read while its writer waits for the importer to read: those
+ * calls alone are answered REFUSED, every other is made and answered, and the connection lives on.
+ */
+static void check_a_pool_without_threads_refuses_its_calls_and_ends_nothing(void) {
+    pump_host exporter;
+    pump_host importer;
+    gate held;
+    probe provider = a_gated_provider(&held);
+    weivel_standard_wire_engine_bounds exporter_bounds = unbounded_exporter();
+    weivel_standard_wire_engine_bounds importer_bounds = pausing_importer();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    uint32_t calls;
+    CHECK(make_pump_host(&exporter, 0, &exporter_bounds));
+    CHECK(make_pump_host(&importer, 0, &importer_bounds));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &importing);
+    CHECK(drain_until(&importer, &importer.entry));
+    calls = pause_the_importer(&importer, importing, &held);
+    weivel_standard_lock_acquire(exporter.lock);
+    exporter.turned_away = CALLS_WITH_NO_THREAD;
+    weivel_standard_lock_release(exporter.lock);
+    gate_allow(&held, EVERY_CALL_ALLOWED);
+    CHECK(await_records_queued(&importer, calls));
+    drain_records(&importer);
+    CHECK(field_of(&importer, &importer.answered_count) == calls);
+    CHECK(field_of(&importer, &importer.answered_ok) == calls - CALLS_WITH_NO_THREAD);
+    CHECK(gate_read(&held, &held.entered) == calls - CALLS_WITH_NO_THREAD);
+    CHECK(field_of(&importer, &importer.ended) == 0);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    weivel_standard_lock_destroy(held.lock);
+}
+
 /**
  * Ending a connection whose reading the engine holds paused, its host draining nothing: the paused reading ends it at
  * once and closes the transport, so the other side hears the end before this side's ENDED is drained, which follows.
@@ -1003,6 +1092,7 @@ int main(void) {
     RUN_CASE(check_an_ended_connection_is_handed_back_and_unlisted);
     RUN_CASE(check_a_connect_reads_nothing_of_a_connection_ended_while_it_returns);
     RUN_CASE(check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain);
+    RUN_CASE(check_a_pool_without_threads_refuses_its_calls_and_ends_nothing);
     RUN_CASE(check_an_end_while_paused_is_heard_at_once);
     RUN_CASE(check_a_stop_with_calls_in_flight);
     RUN_CASE(check_a_stopped_pump_refuses_a_listen);
