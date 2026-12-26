@@ -587,6 +587,9 @@ static weivel_status mirror_find(void *context, const char *key, const char **fo
         *found = "the last letter";
         return WEIVEL_STATUS_OK;
     }
+    if (strcmp(key, "lost") == 0) {
+        return WEIVEL_STATUS_OUTCOME_UNKNOWN;
+    }
     return WEIVEL_STATUS_NONE;
 }
 
