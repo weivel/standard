@@ -346,6 +346,32 @@ target_compile_definitions(library_header_test PRIVATE WEIVEL_STANDARD_HEADERS="
 
 contracts_test(library_header_memory_test library_header_memory_test weivel_library_testing)
 
+# A made header beside the project's own one that declares types of the same contracts, in one file as C and as C++.
+add_test(NAME library_header_program
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DDESCRIBE=$<TARGET_FILE:weivel-describe>
+        -DBESIDE=${CMAKE_CURRENT_SOURCE_DIR}/beside -DWORK=${CMAKE_CURRENT_BINARY_DIR}/library-header
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/library/header_check.cmake)
+enable_language(CXX)
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(made_beside ${CMAKE_CURRENT_BINARY_DIR}/beside)
+file(MAKE_DIRECTORY ${made_beside})
+add_custom_command(OUTPUT ${made_beside}/orchard_contracts.h
+    COMMAND weivel-library header --from orchard.h orchard_refusal --from orchard.h orchard_fruit
+        --from orchard.h orchard_ladder --status orchard.h orchard_status
+        ${CMAKE_CURRENT_SOURCE_DIR}/beside/orchard.contracts > ${made_beside}/orchard_contracts.h
+    DEPENDS weivel-library beside/orchard.contracts VERBATIM)
+add_custom_target(made_beside DEPENDS ${made_beside}/orchard_contracts.h)
+foreach(language c cpp)
+    add_executable(header_beside_${language}_test beside/beside.${language})
+    add_dependencies(header_beside_${language}_test made_beside)
+    target_include_directories(header_beside_${language}_test PRIVATE beside ${made_beside} ${CMAKE_CURRENT_SOURCE_DIR})
+    standard_strict_warnings(header_beside_${language}_test)
+    add_test(NAME header_beside_${language}_test COMMAND header_beside_${language}_test)
+    set_tests_properties(header_beside_${language}_test PROPERTIES TIMEOUT 60)
+endforeach()
+
 foreach(carried carried called)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${carried}_text.c
         COMMAND weivel-describe --embed ${CMAKE_CURRENT_BINARY_DIR}/${carried}_text.c

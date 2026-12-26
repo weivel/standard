@@ -130,11 +130,11 @@ static void put_operation_doc(written_text *body, const weivel_standard_descript
 }
 
 static void put_operation(written_text *body, const weivel_standard_description *description,
-                          const weivel_standard_described_operation *operation) {
+                          const weivel_standard_described_operation *operation, const char *status) {
     size_t at;
     put_operation_doc(body, description, operation);
     written_put(body, "    %s (*%s)(",
-                operation->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING ? "void" : "weivel_status", operation->name);
+                operation->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING ? "void" : status, operation->name);
     for (at = 0; at < operation->parameter_count; at++) {
         const weivel_standard_described_parameter *parameter = &operation->parameters[at];
         const spelled_item item = {parameter->name, parameter->kind, parameter->role, parameter->element,
@@ -168,7 +168,7 @@ static const char *last_of_first_shape(const weivel_standard_description *descri
 }
 
 void declare_struct(declared_text *declared, const weivel_standard_description *description,
-                    const weivel_standard_described_type *type) {
+                    const weivel_standard_described_type *type, const char *status) {
     int is_definition = strcmp(type->name, description->definition) == 0;
     const char *last = last_of_first_shape(description, type, is_definition);
     size_t at;
@@ -183,7 +183,7 @@ void declare_struct(declared_text *declared, const weivel_standard_description *
         put_member(&declared->body, &type->members[at]);
     }
     for (at = 0; is_definition && at < description->operation_count; at++) {
-        put_operation(&declared->body, description, &description->operations[at]);
+        put_operation(&declared->body, description, &description->operations[at], status);
     }
     written_put(&declared->body, "} %s;\n", type->name);
 }

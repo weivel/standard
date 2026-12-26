@@ -85,6 +85,14 @@ clang and begun from the texts of `test/contracts`.
 - `header` writes a C header of the contracts, which `weivel-describe` reads back as the same text when each struct
   stands in the text after those it needs. Structs that point at each other in a ring never can, and their header is
   valid C that `weivel-describe` refuses. A name C keeps for itself, and one name for two things, is refused.
+  - `header --from <header> <type>`, as often as needed and before the declaration or the text, leaves a type to a
+    header of your own: a struct, an enum or a handle the text names. The made header includes yours and does not
+    declare the type, nor any type it is made of, since your header has to declare those as well.
+  - `header --status <header> <type>` names what your operations answer instead of `weivel_status`, which leaves out
+    `weivel/core.h`.
+  - Whether your header declares a type as the text says is not looked at. `weivel-describe --text` over your header
+    and the made one, with `--status` and `--refusal` naming your types, writes the text again to compare, its structs
+    in the order the headers declare them.
 - `text` prints the text a library carries.
 - `call [--caller older|newer] [--wait <seconds>] <library.json> [<library>] <calls>` checks the library as `check` does,
   then calls it through its own text as [a file of calls](calls.md) says and compares every answer.

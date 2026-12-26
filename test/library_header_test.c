@@ -14,6 +14,8 @@
 
 #define NAMED_ROOM 64
 
+static const header_request NOTHING_ELSEWHERE = {NULL, 0, {NULL, NULL}};
+
 static char *read_whole(const char *path, size_t *length) {
     char *bytes = NULL;
     CHECK(weivel_standard_files_read(path, &bytes, length) == WEIVEL_STANDARD_FILES_DONE);
@@ -110,7 +112,7 @@ static void says_the_same_as_its_text(const char *file) {
     size_t count = 0;
     const weivel_standard_contract *all = weivel_standard_contracts_all(contracts, &count);
     size_t at;
-    if (!library_header(contracts, &header, &why)) {
+    if (!library_header(contracts, &NOTHING_ELSEWHERE, &header, &why)) {
         fprintf(stderr, "%s: %s\n", file, why.bytes);
         check_failures++;
     } else {
@@ -178,7 +180,7 @@ static void makes(const header_case *item) {
     if (weivel_standard_read_contracts(text.bytes, text.length, &contracts, &refusal) != WEIVEL_STATUS_OK) {
         fprintf(stderr, "%s: %s\n", item->name, refusal.detail);
         check_failures++;
-    } else if (library_header(contracts, &header, &why) == item->is_refused || said->bytes == NULL ||
+    } else if (library_header(contracts, &NOTHING_ELSEWHERE, &header, &why) == item->is_refused || said->bytes == NULL ||
                strstr(said->bytes, item->wanted) == NULL) {
         fprintf(stderr, "%s: wanted \"%s\", got \"%s%s\"\n", item->name, item->wanted,
                 header.bytes == NULL ? "" : header.bytes, why.bytes == NULL ? "" : why.bytes);
@@ -187,6 +189,116 @@ static void makes(const header_case *item) {
     weivel_standard_refusal_release(&refusal);
     written_release(&header);
     written_release(&why);
+    built_release(&text);
+    weivel_standard_contracts_release(contracts);
+}
+
+/* Types other headers declare. */
+
+/** Structs held, pointed at and in a ring, an enum, a handle, a nested definition and a copy of the standard's. */
+static const char KINDS_OF_TYPE[] =
+    FIRST "operation a go status\n  parameter context context input none - - -\n"
+          "  parameter first pointer input struct one - -\n  parameter ear definition input none ear - -\n"
+          "  parameter why pointer input struct weivel_standard_service_refusal - -\n"
+          "  parameter thing handle answer none thing - drop\n"
+          "operation a drop nothing\n  parameter context context input none - - -\n"
+          "  parameter thing handle input none thing - drop\n"
+          "struct a two unsized 0\n  member back pointer struct one - -\n"
+          "struct a three unsized 0\n  member mode u32 none mode - -\n"
+          "struct a one unsized 0\n  member next pointer struct two - -\n  member held struct none three - -\n"
+          "struct a weivel_standard_service_refusal sized 4\n  member size u32 none - - -\n"
+          "  member detail text none - - -\n  member fix text none - - -\n  member storage storage none - - -\n"
+          OWN "enum a mode\n  entry FAST 1\n"
+          "definition ear 1\noperation ear hear status\n  parameter context context input none - - -\n"
+          "  parameter heard pointer input struct word - -\n"
+          "struct ear word unsized 0\n  member text text none - - -\n"
+          "struct ear ear sized 2\n  member size u32 none - - -\n  member context context none - - -\n";
+
+#define LEFT_ROOM 3
+#define SAID_ROOM 4
+
+typedef struct left_case {
+    const char *name;
+    declared_elsewhere left[LEFT_ROOM];
+    declared_elsewhere status;
+    const char *held[SAID_ROOM];
+    const char *not_held[SAID_ROOM];
+    /** What the refusal says, or NULL when a header is made. */
+    const char *refused;
+} left_case;
+
+static const left_case LEFT[] = {
+    {"nothing", {{NULL, NULL}}, {NULL, NULL}, {"#include \"weivel/core.h\"\n", "} one;", "weivel_status (*go)"},
+     {NULL}, NULL},
+    {"a struct with all it is made of", {{"x/one.h", "one"}}, {NULL, NULL},
+     {"#include \"x/one.h\"\n", "#include \"weivel/core.h\"\n", "} word;", "const one *first"},
+     {"typedef struct one", "typedef struct two", "typedef struct three", "typedef enum mode"}, NULL},
+    {"an enum alone", {{"mode.h", "mode"}}, {NULL, NULL}, {"} three;", "/** A mode. */"}, {"typedef enum mode"}, NULL},
+    {"a handle", {{"thing.h", "thing"}}, {NULL, NULL}, {"thing **thing"}, {"typedef struct thing"}, NULL},
+    {"a nested definition with what its operations take", {{"ear.h", "ear"}}, {NULL, NULL}, {"const ear *ear"},
+     {"} ear;", "} word;"}, NULL},
+    {"a type of another header below one named", {{"x/one.h", "one"}, {"mode.h", "mode"}}, {NULL, NULL},
+     {"#include \"x/one.h\"\n#include \"mode.h\"\n"}, {"typedef enum mode"}, NULL},
+    {"two types of one header", {{"x.h", "mode"}, {"y.h", "thing"}, {"x.h", "one"}}, {"y.h", "my_status"},
+     {"#include \"x.h\"\n#include \"y.h\"\n\n", "my_status (*go)", "my_status (*hear)", "void (*drop)"},
+     {"weivel_status", "weivel/core.h", "#include \"x.h\"\n#include \"y.h\"\n#include"}, NULL},
+    {"a status alone", {{NULL, NULL}}, {"status.h", "my_status"},
+     {"#include \"status.h\"\n", "#include \"weivel/services.h\"\n", "my_status (*go)"}, {"weivel_status"}, NULL},
+    {"a type no contract names", {{"x.h", "four"}}, {NULL, NULL}, {NULL}, {NULL}, "no contract names a type `four`"},
+    {"an entry", {{"x.h", "FAST"}}, {NULL, NULL}, {NULL}, {NULL}, "no contract names a type `FAST`"},
+    {"a type of the standard's no contract names", {{"x.h", "weivel_standard_config"}}, {NULL, NULL}, {NULL}, {NULL},
+     "no contract names a type `weivel_standard_config`"},
+    {"a type of the standard's", {{"x.h", "weivel_standard_service_refusal"}}, {NULL, NULL}, {NULL}, {NULL},
+     "`weivel_standard_service_refusal` comes from \"weivel/services.h\" already"},
+    {"a type twice", {{"x.h", "one"}, {"y.h", "one"}}, {NULL, NULL}, {NULL}, {NULL},
+     "`one` comes from \"x.h\" already"},
+    {"no header", {{"", "one"}}, {NULL, NULL}, {NULL}, {NULL}, "is no header"},
+    {"a header that ends its line", {{"x.h\"\n#error", "one"}}, {NULL, NULL}, {NULL}, {NULL}, "is no header"},
+    {"a status without a header", {{NULL, NULL}}, {"", "my_status"}, {NULL}, {NULL}, "is no header"},
+    {"a status that is no name", {{NULL, NULL}}, {"x.h", "enum my"}, {NULL}, {NULL}, "`enum my` is no name of a type"},
+};
+
+static void leaves(const weivel_standard_contracts *contracts, const left_case *item) {
+    header_request request = {item->left, 0, item->status};
+    written_text header = {NULL, 0, 0, 0};
+    written_text why = {NULL, 0, 0, 0};
+    size_t at;
+    int is_right;
+    while (request.type_count < LEFT_ROOM && item->left[request.type_count].type != NULL) {
+        request.type_count++;
+    }
+    is_right = library_header(contracts, &request, &header, &why) == (item->refused == NULL);
+    if (item->refused != NULL) {
+        is_right = is_right && why.bytes != NULL && strstr(why.bytes, item->refused) != NULL;
+    }
+    for (at = 0; is_right && at < SAID_ROOM; at++) {
+        is_right = (item->held[at] == NULL || strstr(header.bytes, item->held[at]) != NULL) &&
+                   (item->not_held[at] == NULL || strstr(header.bytes, item->not_held[at]) == NULL);
+    }
+    if (!is_right) {
+        fprintf(stderr, "%s left to other headers: \"%s%s\"\n", item->name, header.bytes == NULL ? "" : header.bytes,
+                why.bytes == NULL ? "" : why.bytes);
+        check_failures++;
+    }
+    written_release(&header);
+    written_release(&why);
+}
+
+static void leaves_types_to_other_headers(void) {
+    built_text text = built_begin("weivel-contracts 1\n");
+    weivel_standard_contracts *contracts = NULL;
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    size_t at;
+    built_add(&text, "%s", KINDS_OF_TYPE);
+    built_end(&text);
+    if (weivel_standard_read_contracts(text.bytes, text.length, &contracts, &refusal) != WEIVEL_STATUS_OK) {
+        fprintf(stderr, "the text of every kind of type: %s\n", refusal.detail);
+        check_failures++;
+    }
+    for (at = 0; contracts != NULL && at < sizeof LEFT / sizeof LEFT[0]; at++) {
+        leaves(contracts, &LEFT[at]);
+    }
+    weivel_standard_refusal_release(&refusal);
     built_release(&text);
     weivel_standard_contracts_release(contracts);
 }
@@ -200,5 +312,6 @@ int main(void) {
     for (at = 0; at < sizeof HEADERS / sizeof HEADERS[0]; at++) {
         makes(&HEADERS[at]);
     }
+    leaves_types_to_other_headers();
     return check_summary("library_header_test");
 }

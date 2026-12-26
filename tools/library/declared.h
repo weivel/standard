@@ -15,9 +15,9 @@ typedef struct declared_text {
     written_text body;
 } declared_text;
 
-/** The struct `type` of `description`, with its operations when it is the definition itself. */
+/** The struct `type` of `description`, with its operations when it is the definition itself, answering a `status`. */
 void declare_struct(declared_text *declared, const weivel_standard_description *description,
-                    const weivel_standard_described_type *type);
+                    const weivel_standard_described_type *type, const char *status);
 
 void declare_enum(declared_text *declared, const weivel_standard_described_enum *described);
 

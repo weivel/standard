@@ -1,0 +1,46 @@
+weivel-contracts 1
+contract orchard.picking 1
+  answered-by orchard_picking_table
+definition orchard_picking 5
+operation orchard_picking climb status
+  parameter context context input none - - -
+  parameter spot pointer input struct orchard_spot - -
+  parameter ladder handle answer none orchard_ladder - leave
+  parameter refusal pointer refusal struct orchard_refusal - release_refusal
+operation orchard_picking pick status
+  parameter context context input none - - -
+  parameter ladder handle input none orchard_ladder - leave
+  parameter basket pointer answer struct orchard_basket - release_basket
+  parameter refusal pointer refusal struct orchard_refusal - release_refusal
+operation orchard_picking leave nothing
+  parameter context context input none - - -
+  parameter ladder handle input none orchard_ladder - leave
+operation orchard_picking release_basket nothing
+  parameter context context input none - - -
+  parameter basket pointer answer struct orchard_basket - -
+operation orchard_picking release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct orchard_refusal - -
+struct orchard_picking orchard_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct orchard_picking orchard_spot unsized 0
+  member row u32 none - - -
+  member tree u32 none - - -
+struct orchard_picking orchard_fruit unsized 0
+  member ripeness u32 none orchard_ripeness - -
+  member spot pointer struct orchard_spot - -
+struct orchard_picking orchard_basket sized 4
+  member size u32 none - - -
+  member fruits array struct orchard_fruit fruit_count -
+  member fruit_count size none - - -
+  member storage storage none - - -
+struct orchard_picking orchard_picking sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum orchard_picking orchard_ripeness
+  entry ORCHARD_GREEN 0
+  entry ORCHARD_RIPE 1
+end 45
