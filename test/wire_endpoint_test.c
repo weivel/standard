@@ -241,6 +241,89 @@ static void an_interrupt_ends_a_blocked_accept_and_a_blocked_read(void) {
     weivel_standard_wire_buffer_release(&frame);
 }
 
+/** More than any system's transport buffers. */
+#define PAST_ANY_BUFFER ((size_t)8 * 1024 * 1024)
+
+/** Accepts one connection and then reads nothing. */
+static void accept_and_read_nothing(void *argument) {
+    echo_server *server = argument;
+    server->accepted = weivel_standard_wire_accept(server->listener, &server->connection, NULL);
+    if (server->accepted == WEIVEL_STANDARD_WIRE_DONE) {
+        server->accepted = weivel_standard_wire_handshake(server->connection, &server->session, NULL);
+    }
+    flag_set(&server->connected);
+}
+
+/** One send on a thread of its own, so a test can tell one that sleeps from one that returned. */
+typedef struct lone_send {
+    weivel_standard_wire_connection *connection;
+    int whole;
+    size_t moved;
+    weivel_standard_wire_outcome outcome;
+    guarded_flag returned;
+} lone_send;
+
+static void send_alone(void *argument) {
+    lone_send *self = argument;
+    uint8_t *bytes = calloc(1, PAST_ANY_BUFFER);
+    CHECK(bytes != NULL);
+    if (bytes != NULL && self->whole) {
+        self->outcome = weivel_standard_wire_send(self->connection, bytes, PAST_ANY_BUFFER);
+    } else if (bytes != NULL) {
+        self->moved = weivel_standard_wire_try_send(self->connection, bytes, PAST_ANY_BUFFER);
+    }
+    free(bytes);
+    flag_set(&self->returned);
+}
+
+static void start_send_to_a_side_that_reads_nothing(lone_send *sending, echo_server *server, started_thread *accepting,
+                                                    started_thread *thread, int whole) {
+    char endpoint[600];
+    memset(sending, 0, sizeof *sending);
+    memset(server, 0, sizeof *server);
+    flag_initialise(&sending->returned);
+    flag_initialise(&server->connected);
+    sending->whole = whole;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    server->listener = listen_at(endpoint);
+    server->session = SESSION;
+    CHECK(thread_start(accepting, accept_and_read_nothing, server));
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &sending->connection, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(wait_for(&server->connected));
+    CHECK(thread_start(thread, send_alone, sending));
+}
+
+static void finish_send(lone_send *sending, echo_server *server, started_thread *accepting, started_thread *thread) {
+    weivel_standard_wire_interrupt(sending->connection);
+    thread_join(thread);
+    weivel_standard_wire_connection_close(sending->connection);
+    flag_destroy(&sending->returned);
+    stop_echo(server, accepting);
+}
+
+static void a_send_of_what_fits_never_waits_for_the_other_side_to_read(void) {
+    lone_send sending;
+    echo_server server;
+    started_thread accepting;
+    started_thread thread;
+    start_send_to_a_side_that_reads_nothing(&sending, &server, &accepting, &thread, 0);
+    CHECK(wait_for(&sending.returned));
+    finish_send(&sending, &server, &accepting, &thread);
+    CHECK(sending.moved > 0 && sending.moved < PAST_ANY_BUFFER);
+}
+
+static void an_interrupt_ends_a_send_that_waits_for_room(void) {
+    lone_send sending;
+    echo_server server;
+    started_thread accepting;
+    started_thread thread;
+    start_send_to_a_side_that_reads_nothing(&sending, &server, &accepting, &thread, 1);
+    sleep_milliseconds(100);
+    CHECK(!flag_read(&sending.returned));
+    finish_send(&sending, &server, &accepting, &thread);
+    CHECK(sending.outcome == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+}
+
 /** A close made on a thread of its own after a pause, so a test can tell an interrupt's effect from the close's. */
 typedef struct late_closer {
     weivel_standard_wire_connection *connection;
@@ -789,6 +872,8 @@ int main(void) {
     RUN_CASE(an_interrupt_ends_a_blocked_accept_and_a_blocked_read);
     RUN_CASE(an_interrupt_ends_an_accepted_connection_for_the_other_side);
     RUN_CASE(a_listener_closing_under_an_interrupted_connection_still_ends_it_whole);
+    RUN_CASE(a_send_of_what_fits_never_waits_for_the_other_side_to_read);
+    RUN_CASE(an_interrupt_ends_a_send_that_waits_for_room);
     RUN_CASE(many_writers_never_interleave_their_frames);
     RUN_CASE(a_frame_past_the_readers_limit_is_refused);
     RUN_CASE(malformed_calls_are_refused);
