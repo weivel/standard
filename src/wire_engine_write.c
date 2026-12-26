@@ -72,8 +72,10 @@ static void count_frame_out(engine_connection *connection, const engine_frame *f
     if (connection->queued_frames > 0) {
         connection->queued_frames--;
     }
-    if (frame->feed_made && connection->feed_frames > 0) {
+    if (frame->origin == FRAME_OF_FEED && connection->feed_frames > 0) {
         connection->feed_frames--;
+    } else if (frame->origin == FRAME_OWED && connection->owed_frames > 0) {
+        connection->owed_frames--;
     }
     if (frame->served != SERVED_NONE) {
         engine_count_served_out(connection, frame->served);
@@ -176,8 +178,8 @@ static engine_queueing drop_frame(engine_connection *connection, uint8_t *bytes,
     return answered;
 }
 
-static engine_queueing queue_frame(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made,
-                                   uint32_t served) {
+static engine_queueing queue_frame(engine_connection *connection, uint8_t *bytes, size_t length,
+                                   engine_frame_origin origin, uint32_t served) {
     engine_frame *frame;
     if (connection->state == STATE_ENDED) {
         return drop_frame(connection, bytes, served, FRAME_LEFT_TO_WRITER);
@@ -189,7 +191,7 @@ static engine_queueing queue_frame(engine_connection *connection, uint8_t *bytes
     frame->bytes = bytes;
     frame->length = length;
     frame->number = ++connection->frames_numbered;
-    frame->feed_made = feed_made;
+    frame->origin = origin;
     frame->served = served;
     if (connection->outgoing_tail == NULL) {
         connection->outgoing = frame;
@@ -198,8 +200,10 @@ static engine_queueing queue_frame(engine_connection *connection, uint8_t *bytes
     }
     connection->outgoing_tail = frame;
     connection->queued_frames++;
-    if (feed_made) {
+    if (origin == FRAME_OF_FEED) {
         connection->feed_frames++;
+    } else if (origin == FRAME_OWED) {
+        connection->owed_frames++;
     }
     if (!connection->writing && !connection->handed_to_writer) {
         connection->writing = 1;
@@ -218,13 +222,13 @@ void engine_queued(engine_connection *connection, engine_queueing queueing) {
 }
 
 static engine_queueing send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame,
-                                   uint32_t feed_made, uint32_t served) {
+                                   engine_frame_origin origin, uint32_t served) {
     engine_queueing queueing;
     if (!engine_frame_finish(connection->engine, frame)) {
         weivel_standard_wire_buffer_release(frame);
         return drop_frame(connection, NULL, served, FRAME_LOST);
     }
-    queueing = queue_frame(connection, frame->bytes, frame->length, feed_made, served);
+    queueing = queue_frame(connection, frame->bytes, frame->length, origin, served);
     frame->bytes = NULL;
     frame->length = 0;
     frame->capacity = 0;
@@ -232,25 +236,25 @@ static engine_queueing send_locked(engine_connection *connection, weivel_standar
 }
 
 engine_queueing engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame,
-                                   uint32_t feed_made) {
-    return send_locked(connection, frame, feed_made, SERVED_NONE);
+                                   engine_frame_origin origin) {
+    return send_locked(connection, frame, origin, SERVED_NONE);
 }
 
-static void send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made,
+static void send(engine_connection *connection, weivel_standard_wire_buffer *frame, engine_frame_origin origin,
                  uint32_t served) {
     engine_queueing queueing;
     weivel_standard_lock_acquire(connection->lock);
-    queueing = send_locked(connection, frame, feed_made, served);
+    queueing = send_locked(connection, frame, origin, served);
     weivel_standard_lock_release(connection->lock);
     engine_queued(connection, queueing);
 }
 
 void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served) {
-    send(connection, frame, 0, served);
+    send(connection, frame, FRAME_OF_CALLER, served);
 }
 
-void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made) {
-    send(connection, frame, feed_made, SERVED_NONE);
+void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, engine_frame_origin origin) {
+    send(connection, frame, origin, SERVED_NONE);
 }
 
 /** Drops what waits to be written, the frames no byte of which left as never sent. Answers 1 when one was dropped. */

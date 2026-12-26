@@ -142,7 +142,8 @@ typedef struct weivel_standard_wire_engine_bounds {
      * Every frame in a connection's outgoing queue, whoever made it: high water 160, bound 256. A served call's answer,
      * a refusal within the connection's caps among them, holds its place among the connection's served calls until it
      * is written, so a peer that never reads stops being served, and one keeping to those caps never fills the queue of
-     * feed-made frames with refusals.
+     * feed-made frames with refusals. A frame giving back what the connection holds, a release or the answer to a
+     * withdrawal, counts to the high water alone: it pauses reading and never ends the connection.
      */
     uint32_t frames_high;
     uint32_t frames_bound;

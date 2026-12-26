@@ -350,7 +350,7 @@ static engine_queueing queue_list(engine_connection *connection, engine_provider
         put_entry(&frame, connection->listed[at]);
     }
     connection->list_sent = 1;
-    return engine_send_locked(connection, &frame, 0);
+    return engine_send_locked(connection, &frame, FRAME_OF_CALLER);
 }
 
 #define LIST_MOST_PROVIDERS 1024u
@@ -413,7 +413,7 @@ static void add_to_connection(engine_connection *connection, const engine_provid
             added++;
         }
         if (added == group->member_count) {
-            queueing = engine_send_locked(connection, &frame, 0);
+            queueing = engine_send_locked(connection, &frame, FRAME_OF_CALLER);
         } else {
             connection->listed_count = before;
             weivel_standard_wire_buffer_release(&frame);
@@ -590,7 +590,7 @@ static void withdraw_from_connection(engine_connection *connection, engine_provi
             engine_put_u32(&frame, indexes[at]);
         }
         engine_put_u32(&frame, 0);
-        queueing = engine_send_locked(connection, &frame, 0);
+        queueing = engine_send_locked(connection, &frame, FRAME_OF_CALLER);
     }
     weivel_standard_lock_release(connection->lock);
     weivel_standard_memory_release(indexes);

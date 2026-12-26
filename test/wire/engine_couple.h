@@ -3,8 +3,9 @@
 
 /**
  * @file
- * Two engines joined on one thread, the exporter serving a probe: each write is fed to the other side at once, and
- * what the exporter hands its pool runs before the write returns, so every step of a call falls in one known order.
+ * Two engines joined on one thread, the exporter serving a probe or another definition: each write is fed to the other
+ * side at once, and what the exporter hands its pool runs before the write returns, so every step of a call falls in
+ * one known order.
  */
 
 #include <stddef.h>
@@ -36,12 +37,24 @@ typedef struct side {
     int breaks;
     uint64_t runs[COUPLE_MOST_RUNS];
     size_t run_count;
+    /** The entry of the last mirror reported, and its provider's id. */
     uint64_t mirror;
+    uint64_t mirror_group;
+    /** 1 when the side refuses every mirror from now on, as a host whose core refused the plugin does. */
+    int refuses_mirrors;
+    uint32_t idle_count;
     /** The calls the ANSWERED records drained name, with their statuses. */
     uint64_t answered_calls[COUPLE_MOST_ANSWERS];
     uint32_t answered_statuses[COUPLE_MOST_ANSWERS];
     size_t answered_count;
 } side;
+
+/** What the exporter serves in place of the probe. */
+typedef struct couple_served {
+    const char *capability;
+    const weivel_standard_description *description;
+    const void *definition;
+} couple_served;
 
 typedef struct couple {
     side exporter;
@@ -49,6 +62,8 @@ typedef struct couple {
     /** What the exporter serves; a test may put an operation of its own in place of one here. */
     probe provider;
     uint32_t provider_calls;
+    uint64_t export_id;
+    uint64_t provider_id;
     /** 1 when the armed failure fell before the test disarmed it to drain. */
     int failed;
 } couple;
@@ -56,6 +71,19 @@ typedef struct couple {
 /** Joins both engines, the importer's mirror of the probe active; `bounds` NULL for C's defaults. */
 couple *couple_make(const weivel_standard_wire_engine_bounds *exporter_bounds,
                     const weivel_standard_wire_engine_bounds *importer_bounds);
+
+couple *couple_make_serving(const couple_served *served, const weivel_standard_wire_engine_bounds *exporter_bounds,
+                            const weivel_standard_wire_engine_bounds *importer_bounds);
+
+/** Serves the couple's probe once more under `import_name`, answering the provider's id. */
+uint64_t couple_provide_again(couple *made, const char *import_name);
+
+/** Holds back what `own` writes from now on, and feeds it to the other side as one piece. */
+void couple_hold(side *own);
+void couple_pass_held(side *own);
+
+/** Gives a side whose transport was full its room back. */
+void couple_unblock(side *own);
 
 /** Acts on every record `own` has queued. */
 void couple_drain(side *own);

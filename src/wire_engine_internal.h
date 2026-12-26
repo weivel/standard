@@ -411,6 +411,16 @@ typedef struct engine_served {
 } engine_served;
 
 /** A frame waiting to be written. */
+/** Whose doing a queued frame is, which says what bounds how many of them wait. */
+typedef enum engine_frame_origin {
+    /** A call, an answer or a list: bounded with every other frame. */
+    FRAME_OF_CALLER = 0,
+    /** Asked for by what the feeder read: bounded closest. */
+    FRAME_OF_FEED = 1,
+    /** Gives back one thing the connection holds, which bounds it: it pauses reading and never ends the connection. */
+    FRAME_OWED = 2
+} engine_frame_origin;
+
 typedef struct engine_frame {
     struct engine_frame *next;
     uint8_t *bytes;
@@ -418,7 +428,7 @@ typedef struct engine_frame {
     size_t written;
     /** Its place among all the connection ever queued, from 1. */
     uint64_t number;
-    uint32_t feed_made;
+    engine_frame_origin origin;
     /** An answer to a served call, which counts the call out once written: one of engine_served_kind. */
     uint32_t served;
 } engine_frame;
@@ -477,6 +487,7 @@ struct engine_connection {
     uint32_t feed_frames;
     /** Every frame queued, whoever made it. */
     uint32_t queued_frames;
+    uint32_t owed_frames;
     /** Guarded by the record queue's lock, as `paused` is too. */
     uint32_t records;
     uint32_t paused;
@@ -582,7 +593,7 @@ typedef struct engine_run {
     /** A call served HOST: the references its SERVE record handed, undone when the binding refuses it unread. */
     uint64_t *handed;
     size_t handed_count;
-    /** A binding's invoke or call: the record that answers it with a status alone when no memory is left for another. */
+    /** A binding's invoke or call: the record answering it with a status alone when no memory is left for another. */
     struct engine_record *spare;
     /** A served call: its link on its connection's `serving_runs`, 1 while linked, and 1 once a drop cancelled it. */
     struct engine_run *serving_next;
@@ -857,7 +868,7 @@ typedef enum engine_queueing {
 
 /** Finishes a frame and queues it under the lock the caller holds, who hands the answer to engine_queued after it. */
 engine_queueing engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame,
-                                   uint32_t feed_made);
+                                   engine_frame_origin origin);
 /**
  * Acts on what queueing a frame answered, the connection's lock no longer held: writes it, or ends the connection when
  * the frame was lost, since the other side would wait for it for ever.
@@ -866,7 +877,7 @@ void engine_queued(engine_connection *connection, engine_queueing queueing);
 int engine_frame_begin(weivel_standard_wire_buffer *buffer, uint32_t kind, uint64_t call, uint32_t operation,
                        uint32_t status);
 int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer);
-void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
+void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, engine_frame_origin origin);
 /** Sends a served call's answer, which counts the call out of the served caps once it is written. */
 void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served);
 void engine_count_served_out(engine_connection *connection, uint32_t served);
