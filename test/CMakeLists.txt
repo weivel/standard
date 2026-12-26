@@ -351,6 +351,17 @@ add_test(NAME library_header_program
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:weivel-library> -DDESCRIBE=$<TARGET_FILE:weivel-describe>
         -DBESIDE=${CMAKE_CURRENT_SOURCE_DIR}/beside -DWORK=${CMAKE_CURRENT_BINARY_DIR}/library-header
         -P ${CMAKE_CURRENT_SOURCE_DIR}/library/header_check.cmake)
+include(CheckLanguage)
+check_language(CXX)
+set(cxx_compiler)
+if(CMAKE_CXX_COMPILER)
+    list(GET CMAKE_CXX_COMPILER 0 cxx_compiler)
+    get_filename_component(cxx_compiler ${cxx_compiler} PROGRAM)
+endif()
+if(NOT cxx_compiler)
+    message(FATAL_ERROR "no C++ compiler was found, which the tests need: install one, or pass "
+        "-DWEIVEL_STANDARD_TESTS=OFF to build the library and the programs without the tests")
+endif()
 enable_language(CXX)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -410,9 +421,31 @@ header_refuses(member_grown_into_padding "orchard_fruit.ripeness ${member_said}"
     "uint64_t ripeness")
 header_refuses(member_added "orchard_spot has another size than its contract says" "uint32_t tree"
     "uint32_t tree, age")
+header_refuses(members_swapped "orchard_refusal.detail ${member_said}" "*detail;" "*held;" "*fix;" "*detail;"
+    "*held;" "*fix;")
+header_refuses(structs_packed "structs are packed here" "typedef enum orchard_status {"
+    "#pragma pack(push, 1)\ntypedef enum orchard_status {")
 header_refuses(entry_renumbered "ORCHARD_RIPE has another number than its contract says" "RIPE = 1" "RIPE = 2")
 header_refuses(status_of_another_size "orchard_status has another size than its contract says"
     "typedef enum orchard_status {" "typedef uint64_t orchard_status; enum {" "} orchard_status" "}")
+
+if(MSVC)
+    add_library(header_before_c11 OBJECT EXCLUDE_FROM_ALL ${made_beside}/member_moved/both.c)
+    set_target_properties(header_before_c11 PROPERTIES C_STANDARD 90)
+    add_dependencies(header_before_c11 made_beside)
+    target_include_directories(header_before_c11 PRIVATE beside ${made_beside})
+    add_test(NAME header_refuses_c_before_c11
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --config $<CONFIG> --target header_before_c11)
+    set_tests_properties(header_refuses_c_before_c11 PROPERTIES TIMEOUT 120
+        PASS_REGULAR_EXPRESSION "which takes C11" RESOURCE_LOCK header_beside)
+else()
+    # A project that turns these warnings on compiles the made header as well, which the build itself holds.
+    add_library(header_without_old_casts OBJECT ${made_beside}/member_moved/both.cpp)
+    add_dependencies(header_without_old_casts made_beside)
+    target_include_directories(header_without_old_casts PRIVATE beside ${made_beside})
+    standard_strict_warnings(header_without_old_casts)
+    target_compile_options(header_without_old_casts PRIVATE -Wold-style-cast -Wzero-as-null-pointer-constant)
+endif()
 
 foreach(carried carried called)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${carried}_text.c

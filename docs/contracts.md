@@ -95,11 +95,12 @@ clang and begun from the texts of `test/contracts`.
     `weivel/core.h`. Its numbers must be those of `weivel_status`, whatever you call them: 0 done, 1 nothing to answer,
     2 a malformed call, 3 refused, 4 out of memory. A host reads the number, and nothing can see that yours means
     another.
-  - The made header checks yours when it is compiled as C11 or C++11, on each machine anew: the size of each struct left
-    to you, the place and size of each member, the number of each enum's entry, and the size of the status. A member of
-    another kind of the same size passes. `weivel-describe --text` over your header and the made one, with `--status`
-    and `--refusal` naming your types, writes the text again to compare those, its structs in the order the headers
-    declare them; it does not see the size or the numbers of a status.
+  - The made header checks yours when it is compiled as C11 (`/std:c11` for MSVC) or C++11, on each machine anew: the
+    size of each struct left to you, the place and size of each member, the number of each enum's entry, and the size
+    of the status. A member of another kind of the same size passes. So does an extra member that fits into padding,
+    which is harmless, since every place stays. `weivel-describe --text` over your header and the made one, with
+    `--status` and `--refusal` naming your types, writes the text again to compare those, its structs in the order the
+    headers declare them; it does not see the size or the numbers of a status.
 - `text` prints the text a library carries.
 - `call [--caller older|newer] [--wait <seconds>] <library.json> [<library>] <calls>` checks the library as `check` does,
   then calls it through its own text as [a file of calls](calls.md) says and compares every answer.

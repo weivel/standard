@@ -550,10 +550,13 @@ static int uses_include(const header_making *state, const char *include) {
     return 0;
 }
 
+/** Whether a struct the header spells holds `type`: one of its own, or the copy of one left to another header. */
 static int spells(const header_making *state, const char *type) {
     size_t at;
     for (at = 0; at < state->count; at++) {
-        if (is_own(&state->names[at], NAME_OF_STRUCT) && strstr(state->names[at].text.body.bytes, type) != NULL) {
+        const declared_name *name = &state->names[at];
+        int is_spelled = name->kind == NAME_OF_STRUCT && (name->include == NULL || name->is_left);
+        if (is_spelled && strstr(name->text.body.bytes, type) != NULL) {
             return 1;
         }
     }

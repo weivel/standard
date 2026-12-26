@@ -159,6 +159,9 @@ static const header_case HEADERS[] = {
      "`class` is a word of C, of C++", 1},
     {"a name that is a macro of the headers",
      FIRST TAKING_ONE "struct a one unsized 0\n  member offsetof u32 none - - -\n" OWN, "`offsetof` is a word of C", 1},
+    {"a name of the made header's own",
+     FIRST TAKING_ONE "struct a one unsized 0\n  member weivel_contract_status_a_b u32 none - - -\n" OWN,
+     "`weivel_contract_status_a_b` is a word of C", 1},
     {"one name for two structs",
      FIRST TAKING_ONE "struct a one unsized 0\n  member number u32 none - - -\n" OWN
                       "contract b.c 1\n  provided-by-plugins\ndefinition c 1\noperation c go status\n"
@@ -204,10 +207,14 @@ static void makes(const header_case *item) {
 static const char KINDS_OF_TYPE[] =
     FIRST "operation a go status\n  parameter context context input none - - -\n"
           "  parameter first pointer input struct one - -\n  parameter ear definition input none ear - -\n"
+          "  parameter told pointer input struct teller - -\n  parameter how pointer input struct status - -\n"
           "  parameter why pointer input struct weivel_standard_service_refusal - -\n"
           "  parameter thing handle answer none thing - drop\n"
           "operation a drop nothing\n  parameter context context input none - - -\n"
           "  parameter thing handle input none thing - drop\n"
+          "struct a status unsized 0\n  member number u32 none - - -\n"
+          "struct a teller unsized 0\n  member value pointer value - - -\n"
+          "  member made described-definition none about - -\n  member about description none - - -\n"
           "struct a two unsized 0\n  member back pointer struct one - -\n"
           "struct a three unsized 0\n  member mode u32 none mode - -\n"
           "struct a one unsized 0\n  member next pointer struct two - -\n  member held struct none three - -\n"
@@ -241,10 +248,14 @@ static const left_case LEFT[] = {
     {"an enum a left struct holds", {{"x/one.h", "one"}}, {NULL, NULL}, {"typedef enum mode"}, {NULL}, NULL},
     {"a check of each member left", {{"x/one.h", "one"}}, {NULL, NULL},
      {"typedef struct weivel_contracts_a_b_one {\n    const two *next;\n    three held;\n}",
-      "(offsetof(three, mode) == offsetof(weivel_contracts_a_b_three, mode) &&",
-      "(sizeof(two) == sizeof(weivel_contracts_a_b_two),"}, {"weivel_contracts_a_b_word", "_STATUS"}, NULL},
+      "_ASSERT(offsetof(three, mode) == offsetof(weivel_contracts_a_b_three, mode) &&",
+      "_ASSERT(sizeof(two) == sizeof(weivel_contracts_a_b_two),"}, {"weivel_contracts_a_b_word", "_STATUS"}, NULL},
     {"a check of each entry and of the status", {{"x.h", "mode"}}, {"x.h", "my_status"},
-     {"(FAST + 0u == 1u,", "(sizeof(my_status) == sizeof(weivel_contracts_a_b_status),"}, {NULL}, NULL},
+     {"_ASSERT(FAST + 0u == 1u,", "_ASSERT(sizeof(my_status) == sizeof(weivel_contract_status_a_b),"}, {NULL}, NULL},
+    {"what a copy alone spells", {{"x.h", "teller"}}, {"x.h", "my_status"},
+     {"#include \"weivel/value.h\"\n", "#include \"weivel/description.h\"\n"}, {"} teller;"}, NULL},
+    {"a struct named status, and a status", {{"x.h", "status"}}, {"x.h", "my_status"},
+     {"} weivel_contracts_a_b_status;", "} weivel_contract_status_a_b;"}, {NULL}, NULL},
     {"an enum of the text as the status, left too", {{"x.h", "mode"}}, {"x.h", "mode"}, {"mode (*go)"}, {NULL}, NULL},
     {"an enum alone", {{"mode.h", "mode"}}, {NULL, NULL}, {"} three;", "/** A mode. */"}, {"typedef enum mode"}, NULL},
     {"a handle", {{"thing.h", "thing"}}, {NULL, NULL}, {"thing **thing"}, {"typedef struct thing"}, NULL},

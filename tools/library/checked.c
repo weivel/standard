@@ -16,44 +16,96 @@ void checked_put_macro(written_text *text, const char *id) {
     }
 }
 
+static void put_id(written_text *text, const char *id) {
+    for (; *id != '\0'; id++) {
+        written_put(text, "%c", in_a_name(*id));
+    }
+}
+
 /** The name the made header gives its own spelling of `type`, into the empty `name`. */
 static void put_own_name(written_text *name, const char *id, const char *type) {
     written_put(name, "weivel_contracts_");
-    for (; *id != '\0'; id++) {
-        written_put(name, "%c", in_a_name(*id));
-    }
+    put_id(name, id);
     written_put(name, "_%s", type);
 }
 
-static void put_assert(written_text *text, const char *id) {
+/** A name for what the made header adds that is no copy of a type, none of which begins with `weivel_contract_`. */
+static void put_added_name(written_text *name, const char *id, const char *what) {
+    written_put(name, "weivel_contract_%s_", what);
+    put_id(name, id);
+}
+
+/** `directive`, then the macro of the header's own that ends with `name`. */
+static void put_directive(written_text *text, const char *directive, const char *id, const char *name) {
+    written_put(text, "#%s ", directive);
     checked_put_macro(text, id);
-    written_put(text, "_ASSERT");
+    written_put(text, "_%s", name);
+}
+
+static void put_use(written_text *text, const char *id, const char *name) {
+    checked_put_macro(text, id);
+    written_put(text, "_%s(", name);
+}
+
+/** The macros that differ between the languages, where C++ takes a member's size without a cast. */
+static void put_macros(written_text *text, const char *id) {
+    written_put(text, "\n#if defined(__cplusplus)\n");
+    put_directive(text, "define", id, "ASSERT static_assert\n");
+    put_directive(text, "define", id, "SIZE(type, member) sizeof(type::member)\n");
+    put_directive(text, "define", id, "ALIGNMENT(type) alignof(type)\n");
+    written_put(text, "#elif defined(_MSC_VER) && !defined(__STDC_VERSION__)\n"
+                      "#error \"this header checks itself, which takes C11: compile with /std:c11 or later\"\n#else\n");
+    put_directive(text, "define", id, "ASSERT _Static_assert\n");
+    put_directive(text, "define", id, "SIZE(type, member) sizeof(((type *)0)->member)\n");
+    put_directive(text, "define", id, "ALIGNMENT(type) _Alignof(type)\n");
+    written_put(text, "#endif\n");
+}
+
+/**
+ * Packing in force would lay out the header's own spellings as it does the types they are compared with.
+ *
+ * @implNote The struct stands in a macro, since weivel-describe reads no member of the type `char`.
+ */
+static void put_packing(written_text *text, const char *id) {
+    put_directive(text, "define", id, "PACKING(name) struct name { char first; void *second; }\n");
+    put_use(text, id, "PACKING");
+    put_added_name(text, id, "packing");
+    written_put(text, ");\n");
+    put_use(text, id, "ASSERT");
+    written_put(text, "offsetof(struct ");
+    put_added_name(text, id, "packing");
+    written_put(text, ", second) == ");
+    put_use(text, id, "ALIGNMENT");
+    written_put(text, "void *),\n    \"structs are packed here, by a #pragma pack without its end or by the compiler's "
+                      "options\");\n");
 }
 
 void checked_begin(written_text *text, const char *id) {
-    written_put(text, "\n#ifdef __cplusplus\n#define ");
-    put_assert(text, id);
-    written_put(text, " static_assert\n#else\n#define ");
-    put_assert(text, id);
-    written_put(text, " _Static_assert\n#endif\n");
+    put_macros(text, id);
+    put_packing(text, id);
 }
 
 void checked_end(written_text *text, const char *id) {
-    written_put(text, "\n#undef ");
-    put_assert(text, id);
     written_put(text, "\n");
+    put_directive(text, "undef", id, "ASSERT\n");
+    put_directive(text, "undef", id, "SIZE\n");
+    put_directive(text, "undef", id, "ALIGNMENT\n");
+    put_directive(text, "undef", id, "PACKING\n");
 }
 
 static void put_same_size(written_text *text, const char *id, const char *type, const char *own) {
-    put_assert(text, id);
-    written_put(text, "(sizeof(%s) == sizeof(%s),\n    \"%s has another size than its contract says\");\n", type, own,
+    put_use(text, id, "ASSERT");
+    written_put(text, "sizeof(%s) == sizeof(%s),\n    \"%s has another size than its contract says\");\n", type, own,
                 type);
 }
 
 static void put_same_member(written_text *text, const char *id, const char *type, const char *own, const char *member) {
-    put_assert(text, id);
-    written_put(text, "(offsetof(%s, %s) == offsetof(%s, %s) &&\n", type, member, own, member);
-    written_put(text, "    sizeof(((%s *)0)->%s) == sizeof(((%s *)0)->%s),\n", type, member, own, member);
+    put_use(text, id, "ASSERT");
+    written_put(text, "offsetof(%s, %s) == offsetof(%s, %s) &&\n    ", type, member, own, member);
+    put_use(text, id, "SIZE");
+    written_put(text, "%s, %s) == ", type, member);
+    put_use(text, id, "SIZE");
+    written_put(text, "%s, %s),\n", own, member);
     written_put(text, "    \"%s.%s has another place or size than its contract says\");\n", type, member);
 }
 
@@ -95,15 +147,15 @@ void checked_enum(written_text *text, const char *id, const weivel_standard_desc
     written_put(text, "\n");
     for (at = 0; at < described->entry_count; at++) {
         const weivel_standard_described_enum_entry *entry = &described->entries[at];
-        put_assert(text, id);
-        written_put(text, "(%s + 0u == %uu, \"%s has another number than its contract says\");\n", entry->name,
+        put_use(text, id, "ASSERT");
+        written_put(text, "%s + 0u == %uu, \"%s has another number than its contract says\");\n", entry->name,
                     (unsigned)entry->number, entry->name);
     }
 }
 
 void checked_status(written_text *text, const char *id, const char *status) {
     written_text own = {NULL, 0, 0, 0};
-    put_own_name(&own, id, "status");
+    put_added_name(&own, id, "status");
     text->failed = text->failed || own.failed;
     if (!text->failed) {
         written_put(text, "\ntypedef enum %s {\n    ", own.bytes);

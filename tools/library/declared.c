@@ -213,6 +213,13 @@ void declared_release(declared_text *declared) {
 
 /* Reserved names. */
 
+/** What a made header names itself begins like this, in small letters or in capitals. */
+static int is_of_a_made_header(const char *name) {
+    static const char SMALL[] = "weivel_contract";
+    static const char CAPITAL[] = "WEIVEL_CONTRACT";
+    return strncmp(name, SMALL, sizeof SMALL - 1) == 0 || strncmp(name, CAPITAL, sizeof CAPITAL - 1) == 0;
+}
+
 int declared_is_reserved(const char *name) {
     static const char *const OF_C[] = {
         "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern",
@@ -231,7 +238,7 @@ int declared_is_reserved(const char *name) {
         "NULL", "offsetof", "size_t", "ptrdiff_t", "max_align_t", "int8_t", "int16_t", "int32_t", "int64_t",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t",
         "weivel_status", "weivel_standard_value", "weivel_standard_value_tree", "weivel_standard_description"};
-    return is_named(OF_C, sizeof OF_C / sizeof OF_C[0], name) ||
+    return is_of_a_made_header(name) || is_named(OF_C, sizeof OF_C / sizeof OF_C[0], name) ||
            is_named(OF_CPP, sizeof OF_CPP / sizeof OF_CPP[0], name) ||
            is_named(OF_THE_HEADERS, sizeof OF_THE_HEADERS / sizeof OF_THE_HEADERS[0], name);
 }

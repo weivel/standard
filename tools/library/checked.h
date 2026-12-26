@@ -5,7 +5,7 @@
  * @file
  * What a made header asks of a type another header declares, when it is compiled as C11 or C++11: each struct is
  * spelled a second time as the text says it, under a name of the made header's own, and the compiler compares the two.
- * The sizes are the compiler's, so one header is right on every machine.
+ * The sizes are the compiler's, so one header is right on every machine. No name of a text begins as these names do.
  */
 
 #include "weivel/description.h"
