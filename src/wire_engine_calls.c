@@ -396,7 +396,7 @@ static weivel_status send_waiting(engine_connection *connection, engine_waiting 
     }
     waiting->next = connection->waiting;
     connection->waiting = waiting;
-    queueing = engine_send_locked(connection, frame, 0);
+    queueing = engine_send_locked(connection, frame, FRAME_OF_CALLER);
     waiting->frame = connection->frames_numbered;
     if (queueing == FRAME_LOST) {
         connection->waiting = waiting->next;

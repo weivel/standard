@@ -60,7 +60,7 @@ void engine_send_release(engine_connection *connection, uint64_t id, uint64_t ca
     engine_put_u64(&frame, call & ~ENGINE_OWN_CALL);
     engine_put_bytes(&frame, &numbered, 1);
     engine_put_u32(&frame, count);
-    engine_send(connection, &frame, 1);
+    engine_send(connection, &frame, FRAME_OWED);
 }
 
 /** Stand-ins gathered under a lock and acted on after it, as many as there are. */

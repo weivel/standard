@@ -317,7 +317,7 @@ static void refuse_past_the_cap(engine_connection *connection, engine_shape *sha
                                 const char *detail, uint32_t status) {
     weivel_standard_wire_buffer frame;
     begin_refusal(&frame, connection, shape, operation, call, detail, status);
-    engine_send(connection, &frame, 1);
+    engine_send(connection, &frame, FRAME_OF_FEED);
 }
 
 /**

@@ -141,7 +141,7 @@ static void send_step(engine_connection *connection, uint32_t step, const uint8_
     engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_HELLO, 0, 0, WEIVEL_STATUS_OK);
     engine_put_u32(&frame, step);
     engine_put_bytes(&frame, body, length);
-    engine_send(connection, &frame, 1);
+    engine_send(connection, &frame, FRAME_OF_FEED);
 }
 
 static const uint8_t *connector_nonce_of(const engine_connection *connection) {
@@ -495,12 +495,14 @@ static engine_outcome backpressure(engine_connection *connection) {
     uint32_t records;
     uint32_t frames;
     uint32_t queued;
+    uint32_t owed;
     int high;
     weivel_standard_lock_acquire(connection->lock);
     weivel_standard_lock_acquire(engine->queue);
     records = connection->records;
     frames = connection->feed_frames;
     queued = connection->queued_frames;
+    owed = connection->owed_frames;
     high = records > engine->bounds.records_high || frames > engine->bounds.feed_frames_high ||
            queued > engine->bounds.frames_high;
     if (high) {
@@ -509,7 +511,7 @@ static engine_outcome backpressure(engine_connection *connection) {
     weivel_standard_lock_release(engine->queue);
     weivel_standard_lock_release(connection->lock);
     if (records > engine->bounds.records_bound || frames > engine->bounds.feed_frames_bound ||
-        queued > engine->bounds.frames_bound) {
+        queued - owed > engine->bounds.frames_bound) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     return high ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;

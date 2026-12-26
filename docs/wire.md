@@ -187,8 +187,9 @@ worker drains, and an answer to the call waiting on it, and writes nothing. A ca
 answered by the connection's writer from a bounded queue the reader fills, and a full queue ends the connection. A call
 refused within it (no thread free, its provider withdrawn, the export's cap filled by other connections) keeps its place
 among the connection's served calls until its refusal is written, as an answered one does, so the refusals of a
-peer keeping to its caps never fill that queue. A frame no memory is left for, an answer above all, ends the connection,
-so its caller hears of it rather than wait for ever; a call whose own frame finds no memory is answered OUT_OF_MEMORY
+peer keeping to its caps never fill that queue. A release and the answer to a withdrawal each give back one thing the
+connection holds, so however many wait they only pause the reading, and end nothing. A frame no memory is left
+for, an answer above all, ends the connection, so its caller hears of it rather than wait for ever; a call whose own frame finds no memory is answered OUT_OF_MEMORY
 and never sent, and a binding's call holds from its start the memory its last answer needs. Every call runs
 on a worker, since a call into a stand-in waits for an answer only the reader can hand over. Releases are never
 refused: they are bounded by what the connection holds. A call into a stand-in has no deadline, as a mirrored call

@@ -61,7 +61,8 @@ static size_t write_across(void *context, const uint8_t *bytes, size_t length) {
     return length;
 }
 
-static void make_side(side *own, side *other, const weivel_standard_wire_engine_bounds *bounds) {
+static void make_side(side *own, side *other, const couple_served *served,
+                      const weivel_standard_wire_engine_bounds *bounds) {
     weivel_standard_wire_engine_options options;
     memset(own, 0, sizeof *own);
     own->api = weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
@@ -74,7 +75,7 @@ static void make_side(side *own, side *other, const weivel_standard_wire_engine_
     options.submit_context = own;
     options.bounds = bounds;
     CHECK(own->api->create(&options, &own->engine) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    CHECK(own->api->contract(own->engine, "probe", wire_probe_description(), NULL) ==
+    CHECK(own->api->contract(own->engine, served->capability, served->description, NULL) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
 }
 
@@ -116,10 +117,13 @@ static uint64_t entry_of_mirror(const uint8_t *record, uint64_t *mirror) {
 }
 
 static void act_on(side *own, const uint8_t *record) {
-    uint64_t group;
     if (wire_get_u32(record) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) {
-        own->mirror = entry_of_mirror(record, &group);
-        own->api->mirrored(own->engine, group, WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE);
+        own->mirror = entry_of_mirror(record, &own->mirror_group);
+        own->api->mirrored(own->engine, own->mirror_group,
+                           own->refuses_mirrors ? WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED
+                                                : WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_ACTIVE);
+    } else if (wire_get_u32(record) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE) {
+        own->idle_count++;
     } else if (wire_get_u32(record) == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED) {
         CHECK(own->answered_count < COUPLE_MOST_ANSWERS);
         own->answered_calls[own->answered_count] = wire_get_u64(record + 8);
@@ -199,36 +203,51 @@ static probe provider_of(couple *made) {
     return provider;
 }
 
-static uint64_t export_probe(couple *made) {
-    const char *capabilities[1] = {"probe"};
-    weivel_standard_host_export planned;
+static uint64_t provide(couple *made, const couple_served *served, const char *import_name) {
     weivel_standard_wire_engine_provider described;
-    uint64_t export_id = 0;
     uint64_t provider_id = 0;
-    memset(&planned, 0, sizeof planned);
-    planned.capabilities = capabilities;
-    planned.capability_count = 1;
-    CHECK(made->exporter.api->export_capabilities(made->exporter.engine, &planned, &export_id) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     memset(&described, 0, sizeof described);
     described.size = (uint32_t)sizeof described;
-    described.capability = "probe";
-    described.import_name = "fixture";
-    described.identity = "fixture.identity";
+    described.capability = served->capability;
+    described.import_name = import_name;
+    described.identity = import_name;
     described.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
-    described.definition = &made->provider;
-    CHECK(made->exporter.api->provide(made->exporter.engine, export_id, &described, &provider_id) ==
+    described.definition = served->definition;
+    CHECK(made->exporter.api->provide(made->exporter.engine, made->export_id, &described, &provider_id) ==
           WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    return export_id;
+    return provider_id;
 }
 
-couple *couple_make(const weivel_standard_wire_engine_bounds *exporter_bounds,
+static void export_served(couple *made, const couple_served *served) {
+    weivel_standard_host_export planned;
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = &served->capability;
+    planned.capability_count = 1;
+    CHECK(made->exporter.api->export_capabilities(made->exporter.engine, &planned, &made->export_id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    made->provider_id = provide(made, served, "fixture");
+}
+
+static couple_served served_probe(const couple *made) {
+    couple_served served;
+    served.capability = "probe";
+    served.description = wire_probe_description();
+    served.definition = &made->provider;
+    return served;
+}
+
+uint64_t couple_provide_again(couple *made, const char *import_name) {
+    couple_served served = served_probe(made);
+    return provide(made, &served, import_name);
+}
+
+static couple *join(couple *made, const couple_served *served,
+                    const weivel_standard_wire_engine_bounds *exporter_bounds,
                     const weivel_standard_wire_engine_bounds *importer_bounds) {
-    couple *made = calloc(1, sizeof *made);
-    make_side(&made->exporter, &made->importer, exporter_bounds);
-    make_side(&made->importer, &made->exporter, importer_bounds);
-    made->provider = provider_of(made);
-    open_side(&made->exporter, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, export_probe(made), 0x41);
+    make_side(&made->exporter, &made->importer, served, exporter_bounds);
+    make_side(&made->importer, &made->exporter, served, importer_bounds);
+    export_served(made, served);
+    open_side(&made->exporter, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, made->export_id, 0x41);
     open_side(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x42);
     while (pass_held(&made->importer) | pass_held(&made->exporter)) {
     }
@@ -237,6 +256,35 @@ couple *couple_make(const weivel_standard_wire_engine_bounds *exporter_bounds,
     couple_drain(&made->importer);
     CHECK(made->importer.mirror != 0);
     return made;
+}
+
+couple *couple_make_serving(const couple_served *served, const weivel_standard_wire_engine_bounds *exporter_bounds,
+                            const weivel_standard_wire_engine_bounds *importer_bounds) {
+    return join(calloc(1, sizeof(couple)), served, exporter_bounds, importer_bounds);
+}
+
+couple *couple_make(const weivel_standard_wire_engine_bounds *exporter_bounds,
+                    const weivel_standard_wire_engine_bounds *importer_bounds) {
+    couple *made = calloc(1, sizeof *made);
+    couple_served served = served_probe(made);
+    made->provider = provider_of(made);
+    return join(made, &served, exporter_bounds, importer_bounds);
+}
+
+void couple_hold(side *own) {
+    own->linked = 0;
+}
+
+void couple_pass_held(side *own) {
+    own->linked = 1;
+    pass_held(own);
+    run_queued(own->other);
+    pass_an_end_on(own->other, own);
+}
+
+void couple_unblock(side *own) {
+    own->room = SIZE_MAX;
+    own->api->writable(own->engine, own->connection);
 }
 
 void couple_free(couple *made) {
