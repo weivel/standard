@@ -765,7 +765,7 @@ static void check_a_drop_fails_the_call_waiting_on_it(void) {
         pair_cut(&made);
         CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
         thread_join(&caller);
-        CHECK(call.status == WEIVEL_STATUS_REFUSED);
+        CHECK(call.status == WEIVEL_STATUS_OUTCOME_UNKNOWN);
         CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 0);
         flag_set(&blocked_released);
         CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
@@ -2072,7 +2072,7 @@ static void check_kept_answers_are_held_to_their_bytes(void) {
     if (mirror != NULL) {
         CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
         CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
-        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_REFUSED);
+        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OUTCOME_UNKNOWN);
     }
     pair_free(&made);
 }

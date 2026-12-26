@@ -1078,6 +1078,7 @@ static void release_answers(engine_run *run, const engine_crossing *crossing, ui
     }
 }
 
+/** OK, or the status answered in place of an answer that cannot be encoded: the call was carried out all the same. */
 static uint32_t encode_answer(engine_run *run, engine_crossing *crossing, uint32_t status,
                               weivel_standard_wire_buffer *frame) {
     weivel_standard_wire_handles handles = engine_handles_for(crossing);
@@ -1097,7 +1098,7 @@ static uint32_t encode_answer(engine_run *run, engine_crossing *crossing, uint32
     }
     if (encoded != WEIVEL_STATUS_OK) {
         engine_crossing_undo(crossing);
-        return crossing->refused_by_bound ? WEIVEL_STATUS_REFUSED : WEIVEL_STATUS_MALFORMED;
+        return status == WEIVEL_STATUS_OK ? WEIVEL_STATUS_OUTCOME_UNKNOWN : WEIVEL_STATUS_MALFORMED;
     }
     return WEIVEL_STATUS_OK;
 }
@@ -1556,9 +1557,9 @@ engine_outcome engine_host_answer(engine *engine, weivel_standard_wire_engine_ar
     if (run == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    outcome = status > (uint32_t)WEIVEL_STATUS_OUT_OF_MEMORY ? WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED
-              : is_native(run)                              ? WEIVEL_STANDARD_WIRE_ENGINE_DONE
-                                                            : decode_host_answer(engine, run, area, status);
+    outcome = status > (uint32_t)WEIVEL_STATUS_OUTCOME_UNKNOWN ? WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED
+              : is_native(run)                                ? WEIVEL_STANDARD_WIRE_ENGINE_DONE
+                                                              : decode_host_answer(engine, run, area, status);
     if (outcome != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         store_run(engine, run);
         return outcome;

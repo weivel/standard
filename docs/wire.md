@@ -149,19 +149,29 @@ it has sent this or ended. An export ends the connection on an index it did not 
 
 **An answer.** Kind ANSWER, the call's id and operation, and the operation's status, a `weivel_status`. Its payload is
 the answers part on OK, the refusal part on REFUSED when the operation takes a refusal, and nothing otherwise. A call
-whose inputs a side cannot decode answers MALFORMED, and so does one whose answers it cannot encode, each with
-nothing in its payload. A call a side will not make answers REFUSED with a refusal of its own: its provider no longer
-provides the capability, the definition does not offer the operation within its `size`, the definition is no longer
-held, or too many calls or held things are in flight. An ANSWER always answers a call of the side reading it, since
-each direction of a connection carries one sender's frames, so the two sides' call ids never meet. A side reads a
-status beyond the published `weivel_status` values as REFUSED.
+whose inputs a side cannot decode answers MALFORMED, and so does one whose refusal it cannot encode, each with
+nothing in its payload. One that was carried out and whose answers it cannot encode, or cannot hand across for a bound,
+answers OUTCOME_UNKNOWN, those answers released. A call a side will not make answers REFUSED with a refusal of its own:
+its provider no longer provides the capability, the definition does not offer the operation within its `size`, the
+definition is no longer held, or too many calls or held things are in flight. An ANSWER always answers a call of the
+side reading it, since each direction of a connection carries one sender's frames, so the two sides' call ids never
+meet. A side reads a status beyond the published `weivel_status` values as OUTCOME_UNKNOWN.
+
+**A call whose outcome cannot be known.** REFUSED says that a call was not carried out and may be made again.
+OUTCOME_UNKNOWN says that it may have been: its caller asks before it repeats work that must not be done twice. A caller
+is told so when the connection ends once any byte of the call was handed to the transport and before its answer was
+read, when an answer cannot be read, and when an answer is past what a mirror keeps. No refusal is filled then, so an
+operation without one tells the two apart as well. A call no byte of which left is REFUSED, one queued behind others
+or dropped as the other side stopped reading included. What a transport took and lost cannot be told from what
+arrived, so such a call counts as possibly carried out.
 
 **What ends a connection.** A side ends a connection on a frame it cannot take: a kind it does not read, a payload
 shorter than its target, an entry or an id outside what it holds, an operation outside the description or one that
 does not cross, a ONE_WAY of an operation that is no release crossing, a CALL of a release, or a RELEASE counting
 past what it holds. The export reads CALL, ONE_WAY, DEFINITION_CALL, DEFINITION_ONE_WAY, RELEASE, WITHDRAWN and the ANSWERs
 to its stand-ins' calls; the import reads LIST, LIST_UPDATE, ANSWER, DEFINITION_CALL, DEFINITION_ONE_WAY and RELEASE,
-and ignores a second list. When a connection ends, each side first fails every call still waiting on it with the binding's error,
+and ignores a second list. When a connection ends, each side first fails every call still waiting on it, with
+OUTCOME_UNKNOWN or REFUSED as above,
 then runs once, on the same provider, the cancel its description names for each call it serves on that connection
 (`cancels`, [descriptions.md](descriptions.md#what-a-dropped-connection-cancels)), with inputs copied from the running
 call's, queued like any non-blocking served call, its status ignored and what it answered released; once every cancel

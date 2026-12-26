@@ -91,7 +91,8 @@ static int fits_the_return(preparing *state, const prepared_call *call) {
     return returns_nothing == call->line->is_nothing ||
            refuse_line(state, call->line, returns_nothing ? "returns nothing" : "returns a status",
                        returns_nothing ? "write nothing after its inputs"
-                                       : "write ok, none, malformed, refused or out-of-memory after its inputs");
+                                       : "write ok, none, malformed, refused, out-of-memory or outcome-unknown "
+                                         "after its inputs");
 }
 
 /** The role a status fills, or 0 for one that fills nothing. */

@@ -66,6 +66,8 @@ endfunction()
 run_line("another number" "called.shelves later {} ok {\"answer\": 12}" 1 "`answer` is 11, and 12 was expected")
 run_line("another status" "called.shelves shelve {\"book\": {}} ok" 1
     "answered refused, and ok was expected: the book weighs nothing")
+run_line("a status of a call that may have run" "called.shelves shelve {\"book\": {}} outcome-unknown" 1
+    "answered refused, and outcome-unknown was expected")
 run_line("another text" "called.shelves echo {\"value\": \"one\"} ok {\"answer\": \"two\"}" 1
     "`answer` is \"one\", and \"two\" was expected")
 run_line("another entry" "called.shelves echo {\"value\": {\"a\": 1}} ok {\"answer\": {\"b\": 1}}" 1

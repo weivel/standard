@@ -1200,9 +1200,9 @@ static void open_gate_later(void *argument) {
 #define GATED_CALLS 8u
 
 /**
- * Stopping both pumps while calls are in flight: the importer's calls waiting on the stopped connection are answered
- * REFUSED, and the exporter's stop waits for the call its reading thread is making, whose answer finds the connection
- * ended.
+ * Stopping both pumps while calls are in flight: the importer's calls waiting on the stopped connection are answered,
+ * none of them OK, and the exporter's stop waits for the call its reading thread is making, whose answer finds the
+ * connection ended.
  */
 static void check_a_stop_with_calls_in_flight(void) {
     pump_host exporter;

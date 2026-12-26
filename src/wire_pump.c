@@ -545,14 +545,9 @@ static int write_what_waits(pump_connection *connection, uint8_t *chunk) {
     weivel_standard_wire_pump *pump = connection->pump;
     weivel_standard_wire_engine_outcome taken;
     size_t length = 0;
-    size_t needed = 0;
-    while ((taken = pump->api->take(pump->engine, connection->id, chunk, READ_CHUNK, &length, &needed)) ==
-           WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
-        weivel_standard_wire_outcome sent;
-        if (connection->peer_gone) {
-            continue;
-        }
-        sent = weivel_standard_wire_send(connection->transport, chunk, length);
+    while ((taken = pump->api->take(pump->engine, connection->id, connection->peer_gone ? NULL : chunk, READ_CHUNK,
+                                    &length, NULL)) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        weivel_standard_wire_outcome sent = weivel_standard_wire_send(connection->transport, chunk, length);
         if (sent != WEIVEL_STANDARD_WIRE_DONE &&
             (sent != WEIVEL_STANDARD_WIRE_END_OF_STREAM || !read_out(connection))) {
             return 0;

@@ -487,15 +487,15 @@ static void never_releases(pair *made, const void *definition) {
     weivel_standard_wire_storage_release(counted.storage);
 }
 
-/** A caller answered REFUSED releases nothing, so the engine frees the tree it had already handed over. */
-static void is_refused_past_what_a_stand_in_keeps(pair *made, const void *definition) {
+/** A caller not answered OK releases nothing, so the engine frees the tree it had already handed over. */
+static void is_unknown_past_what_a_stand_in_keeps(pair *made, const void *definition) {
     const releasing *mirror = definition;
     weivel_standard_value_tree tree;
     const char *name = NULL;
     (void)made;
     memset(&tree, 0, sizeof tree);
     tree.size = (uint32_t)sizeof tree;
-    CHECK(mirror->weigh(mirror->context, 1, &tree, &name) == WEIVEL_STATUS_REFUSED);
+    CHECK(mirror->weigh(mirror->context, 1, &tree, &name) == WEIVEL_STATUS_OUTCOME_UNKNOWN);
     CHECK(tree.storage == NULL);
 }
 
@@ -520,7 +520,7 @@ static void check_a_c_callers_stored_structs_leave_no_block(void) {
     leaves_no_block("structs holding a definition released", &provided, releases_structs_holding_a_definition);
     leaves_no_block("answers never released", &provided, never_releases);
     provided.kept_answer_bytes = 1;
-    leaves_no_block("a call refused past the kept bytes", &provided, is_refused_past_what_a_stand_in_keeps);
+    leaves_no_block("a call refused past the kept bytes", &provided, is_unknown_past_what_a_stand_in_keeps);
 }
 
 /* A binding's calls. */

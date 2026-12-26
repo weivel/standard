@@ -4,6 +4,8 @@ What the wire's tests share: a contract reaching every kind of bytes the wire ca
 - [darwin_sockets.c](../../../../test/wire/darwin_sockets.c) - Linux only: `recv` and `connect` wrapped to behave as macOS's do, so a lost wakeup or a refused full backlog shows on Linux
 - [endpoints.c](../../../../test/wire/endpoints.c) - fresh endpoints, sessions, listening, and a raw connection that speaks no handshake
 - [endpoints.h](../../../../test/wire/endpoints.h) - the transport tests' shared helpers
+- [engine_couple.c](../../../../test/wire/engine_couple.c) - two engines joined on one thread, a call's steps in one known order
+- [engine_couple.h](../../../../test/wire/engine_couple.h) - the couple's functions
 - [engine_pair.c](../../../../test/wire/engine_pair.c) - two engines in one process over an in-memory pair of connections
 - [engine_pair.h](../../../../test/wire/engine_pair.h) - the pair's functions
 - [export.h](../../../../test/wire/export.h) - the export macro of the shared library answering the contracts' descriptions
