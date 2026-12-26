@@ -300,6 +300,9 @@ contracts_test(contracts_read_shared_test contracts_read_test weivel_standard_sh
 contracts_test(contracts_limits_test contracts_limits_test weivel_standard)
 target_sources(contracts_limits_test PRIVATE test_threads.c)
 contracts_test(contracts_memory_test contracts_memory_test weivel_standard_testing)
+contracts_test(contracts_words_test contracts_words_test weivel_standard)
+target_include_directories(contracts_words_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+set_tests_properties(contracts_words_test PROPERTIES TIMEOUT 120)
 
 # The fingerprint two programs agree on over the wire, as it was when these texts were first read.
 contracts_test(contracts_fingerprints_test contracts_fingerprints_test weivel_standard)

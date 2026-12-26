@@ -1,5 +1,8 @@
 #include "contract_places.h"
 
+#include "report.h"
+#include "same_text.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -100,4 +103,41 @@ const contract_line *contract_line_at(const contract_text *text, size_t contract
         }
     }
     return &text->lines[at];
+}
+
+/** A column of a parameter's or a member's line that a path ends at under the column's own name. */
+static int is_told_by_its_column(const char *key) {
+    static const char *const COLUMNS[] = {"kind", "role", "element", "type", "count", "release"};
+    size_t at;
+    for (at = 0; at < sizeof COLUMNS / sizeof COLUMNS[0]; at++) {
+        if (same_text(COLUMNS[at], key)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static char *named_line_told(const contract_line *line, const char *key) {
+    int is_part = line->word == CONTRACT_WORD_OPERATION || line->word == CONTRACT_WORD_STRUCT ||
+                  line->word == CONTRACT_WORD_ENUM;
+    const char *name = line->columns[is_part ? 2 : 1];
+    return is_told_by_its_column(key)
+               ? weivel_standard_format_text("the %s of the %s `%s`", key, line->columns[0], name)
+               : weivel_standard_format_text("the %s `%s`", line->columns[0], name);
+}
+
+char *contract_place_told(const contract_line *line, const char *path) {
+    const char *dot = strrchr(path, '.');
+    const char *key = dot == NULL ? path : dot + 1;
+    switch (line->word) {
+    case CONTRACT_WORD_BLOCKS:
+    case CONTRACT_WORD_BORROWS:
+        return weivel_standard_format_text("the line `%s`", line->columns[0]);
+    case CONTRACT_WORD_CANCELS:
+        return weivel_standard_format_text("the line `%s %s`", line->columns[0], line->columns[1]);
+    case CONTRACT_WORD_COPY:
+        return weivel_standard_format_text("the path `%s`", line->columns[same_text(key, "from") ? 2 : 1]);
+    default:
+        return named_line_told(line, key);
+    }
 }

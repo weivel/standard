@@ -56,6 +56,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/contract_places.c
     src/contracts_read.c
     src/description.c
+    src/description_faults.c
     src/event_bus.c
     src/file_names.c
     src/hmac.c

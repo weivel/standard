@@ -48,6 +48,11 @@ the host's, and one that is missing its to refuse. `weivel-library check` asks b
 
 A fault is refused with the number of its line. The check of a description names a place by position, such as
 `operations[1].parameters[1].release`, which stays the refusal's path; the detail puts the line it leads to in front.
+What is wrong and how to put it right is told in the words of the text, such as "the count of the member `items` names
+nothing beside it", since an author without C has no `size_t` to name and no `NULL` to set. Whoever fills the struct in C
+gets the same fault in the struct's words. `src/description_faults.c` holds both for every fault, side by side, and
+`test/contracts_words_test.c` looks for a word of C in the answer to every small edit of two texts.
+
 Beyond a word, kind or column it does not know, it refuses another order than the form's, anything given twice, one
 function answering two contracts, a definition that reaches itself, one nothing reaches, and a text without its last
 line, which counts the lines before it.

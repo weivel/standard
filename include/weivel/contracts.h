@@ -126,8 +126,9 @@ typedef struct weivel_standard_contracts weivel_standard_contracts;
  * @param contracts answers the set, the caller's to release, on WEIVEL_STATUS_OK, and NULL on every other answer.
  * Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on REFUSED and MALFORMED. A fault of the text has
- * the `path` "line 12" and a `detail` that begins with it; a contract the check refuses has the check's own `path` and
- * code, and a `detail` that begins with the contract's id.
+ * the `path` "line 12" and a `detail` that begins with it. A contract the check refuses has the check's own `path` and
+ * code, a `detail` that begins with the line and the contract's id, and both texts in the words of the form, where
+ * weivel_standard_description_check speaks of the struct.
  * @return OK; REFUSED for a fault in the text; MALFORMED for a NULL text or contracts, and for a refusal below its
  * first shape or still holding one, which is left as it was; OUT_OF_MEMORY, with nothing allocated.
  */

@@ -120,6 +120,7 @@ offset 0, which a definition made at run time is written into), every operation 
 cancels](#what-a-dropped-connection-cancels), no refusal reaches a definition, and nested descriptions are checked as a
 whole and refused when they nest too deeply, so a cycle of descriptions is refused instead of followed. It reads only,
 and stops at the first fault, whose path it gives (as `types[2].members[1].count` or `cancels[0].copies[1].from`).
+Its answer speaks of the struct; a fault in a text is told in the text's words ([contracts.md](contracts.md)).
 Putting the rules here once means no language implementation has to rediscover them, and a malformed description from a
 library cannot reach a binding as a wrong pointer arithmetic.
 

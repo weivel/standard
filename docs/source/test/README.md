@@ -19,6 +19,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [contracts_read_test.c](../../../test/contracts_read_test.c) - the reader: what a text says, marked lines at every depth, and each fault refused at its line
 - [contracts_support.c](../../../test/contracts_support.c) - reading a text of `contracts/`, and comparing two descriptions field by field
 - [contracts_support.h](../../../test/contracts_support.h) - what the tests of the reader share
+- [contracts_words_test.c](../../../test/contracts_words_test.c) - each fault told in the words of the text, no word of C in any answer, and a struct answered in its own
 - [describe/](describe/) - headers and scripts for the `weivel-describe` tests
 - [describe_memory_test.c](../../../test/describe_memory_test.c) - reading headers with each allocation failing in turn
 - [describe_program_memory_test.c](../../../test/describe_program_memory_test.c) - the program run in its own process with each allocation failing in turn
