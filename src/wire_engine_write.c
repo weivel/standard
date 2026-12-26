@@ -76,7 +76,7 @@ static void count_frame_out(engine_connection *connection, const engine_frame *f
         connection->feed_frames--;
     }
     if (frame->served != SERVED_NONE) {
-        engine_count_served_out(connection, frame->served == SERVED_BLOCKING);
+        engine_count_served_out(connection, frame->served);
     }
 }
 
@@ -167,13 +167,16 @@ static int queue_frame(engine_connection *connection, uint8_t *bytes, size_t len
     if (connection->state == STATE_ENDED) {
         weivel_standard_memory_release(bytes);
         if (served != SERVED_NONE) {
-            engine_count_served_out(connection, served == SERVED_BLOCKING);
+            engine_count_served_out(connection, served);
         }
         return 0;
     }
     frame = weivel_standard_memory_allocate_zeroed(1, sizeof *frame);
     if (frame == NULL) {
         weivel_standard_memory_release(bytes);
+        if (served != SERVED_NONE) {
+            engine_count_served_out(connection, served);
+        }
         return 0;
     }
     frame->bytes = bytes;
@@ -233,7 +236,7 @@ void engine_send_answer(engine_connection *connection, weivel_standard_wire_buff
     int writes;
     if (!engine_frame_finish(connection->engine, frame)) {
         weivel_standard_wire_buffer_release(frame);
-        engine_count_served_out(connection, served == SERVED_BLOCKING);
+        engine_count_served_out(connection, served);
         return;
     }
     weivel_standard_lock_acquire(connection->lock);

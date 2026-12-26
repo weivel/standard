@@ -234,10 +234,29 @@ static int count_served_in(engine_connection *connection, int blocking, int nest
     return counted;
 }
 
-void engine_count_served_out(engine_connection *connection, int blocking) {
+/**
+ * Counts a call this side refuses unserved against its connection alone, unless past the connection's cap: the
+ * export's cap counts other connections' calls too, which this one's peer cannot know of.
+ */
+static int count_refused_in(engine_connection *connection, int blocking, int nested) {
     engine *engine = connection->engine;
+    uint32_t *held = blocking ? &connection->served_blocking : &connection->served_nonblocking;
+    uint32_t cap = blocking ? engine->bounds.blocking_per_connection : engine->bounds.nonblocking_per_connection;
+    int counted;
     weivel_standard_lock_acquire(engine->counts);
-    (*served_of(connection, blocking))--;
+    counted = nested || *held < cap;
+    *held += (uint32_t)counted;
+    weivel_standard_lock_release(engine->counts);
+    return counted;
+}
+
+void engine_count_served_out(engine_connection *connection, uint32_t served) {
+    engine *engine = connection->engine;
+    int blocking = served == SERVED_BLOCKING || served == REFUSED_BLOCKING;
+    weivel_standard_lock_acquire(engine->counts);
+    if (served == SERVED_BLOCKING || served == SERVED_NONBLOCKING) {
+        (*served_of(connection, blocking))--;
+    }
     if (blocking) {
         connection->served_blocking--;
     } else {
@@ -280,35 +299,40 @@ static void begin_refusal(weivel_standard_wire_buffer *frame, engine_connection 
     }
 }
 
-/** Refuses a call counted in, whose place among the served calls the refusal holds until it is written. */
-static void refuse_served_call(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
-                               const char *detail, uint32_t status, int blocking) {
+/** Refuses a call counted in, whose place, `served`, the refusal holds until it is written. */
+static void refuse_in_its_place(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
+                                const char *detail, uint32_t status, uint32_t served) {
     weivel_standard_wire_buffer frame;
     begin_refusal(&frame, connection, shape, operation, call, detail, status);
-    engine_send_answer(connection, &frame, blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
+    engine_send_answer(connection, &frame, served);
 }
 
-/** Refuses a call past the caps, by one of the feed-made frames past whose bound the connection ends. */
-static void refuse_past_the_caps(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
-                                 const char *detail, uint32_t status) {
+static uint32_t served_kind_of(const engine_run *run) {
+    return run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING;
+}
+
+/** Refuses a call past its connection's cap, by one of the feed-made frames past whose bound the connection ends. */
+static void refuse_past_the_cap(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
+                                const char *detail, uint32_t status) {
     weivel_standard_wire_buffer frame;
     begin_refusal(&frame, connection, shape, operation, call, detail, status);
     engine_send(connection, &frame, 1);
 }
 
 /**
- * Refuses a call the feeder read and will not make.
+ * Refuses a call the feeder read and will not serve.
  *
- * @implNote It takes a place among the served calls while there is one, as a call that is made does, so a peer keeping
- * to its caps never reaches the bound of feed-made frames, however many of its calls are refused in one read.
+ * @implNote It takes a place among its connection's served calls while there is one, so a peer keeping to its caps
+ * never reaches the bound of feed-made frames, however many of its calls are refused in one read.
  */
 static void refuse_read_call(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
                              const char *detail, uint32_t status, int nested) {
     int blocking = shape != NULL && engine_is_blocking(shape, operation);
-    if (count_served_in(connection, blocking, nested)) {
-        refuse_served_call(connection, shape, operation, call, detail, status, blocking);
+    if (count_refused_in(connection, blocking, nested)) {
+        refuse_in_its_place(connection, shape, operation, call, detail, status,
+                            blocking ? REFUSED_BLOCKING : REFUSED_NONBLOCKING);
     } else {
-        refuse_past_the_caps(connection, shape, operation, call, detail, status);
+        refuse_past_the_cap(connection, shape, operation, call, detail, status);
     }
 }
 
@@ -532,7 +556,7 @@ static void refuse_counted_run(engine_connection *connection, engine_run *run, c
         serving_unlink(run);
     }
     engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
-    refuse_served_call(connection, target->shape, run->operation, run->call, detail, status, (int)run->blocking);
+    refuse_in_its_place(connection, target->shape, run->operation, run->call, detail, status, served_kind_of(run));
     if (target->provider != NULL) {
         engine_provider_count(connection->engine, target->provider, -1);
     }
@@ -859,8 +883,8 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     }
     if (!count_served_in(connection, (int)run->blocking, nested)) {
         engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
-        refuse_past_the_caps(connection, target.shape, header->operation, header->call, CAP_REFUSAL,
-                             WEIVEL_STATUS_REFUSED);
+        refuse_read_call(connection, target.shape, header->operation, header->call, CAP_REFUSAL,
+                         WEIVEL_STATUS_REFUSED, nested);
         engine_run_free(run);
         undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -874,8 +898,8 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
     }
     if (!count_run_in(connection, run, &target)) {
         engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
-        refuse_served_call(connection, target.shape, header->operation, header->call, ENDED_REFUSAL,
-                           WEIVEL_STATUS_REFUSED, (int)run->blocking);
+        refuse_in_its_place(connection, target.shape, header->operation, header->call, ENDED_REFUSAL,
+                            WEIVEL_STATUS_REFUSED, served_kind_of(run));
         engine_run_free(run);
         undo_target(connection, &target);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -1139,7 +1163,7 @@ static void send_served_answer(engine_run *run, uint32_t answered) {
     if (is_host_run(run) && !is_native(run)) {
         engine_free_decoded_answers(run->shape, run->operation, run->answers);
     }
-    engine_send_answer(connection, &frame, run->blocking ? SERVED_BLOCKING : SERVED_NONBLOCKING);
+    engine_send_answer(connection, &frame, served_kind_of(run));
     if (crossing.held_answer != NULL && engine_pause_at != NULL) {
         engine_pause_at(connection->engine, ENGINE_PAUSE_ANSWER_SENT);
     }
@@ -1541,8 +1565,8 @@ engine_outcome engine_host_refuse(weivel_standard_wire_engine *handle, uint64_t 
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
     engine_end_holdings_of_call(connection, run->call, run->received, run->received_count, 0);
-    refuse_served_call(connection, run->shape, run->operation, run->call, detail, WEIVEL_STATUS_REFUSED,
-                       (int)run->blocking);
+    refuse_in_its_place(connection, run->shape, run->operation, run->call, detail, WEIVEL_STATUS_REFUSED,
+                        served_kind_of(run));
     finish_run(run);
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
