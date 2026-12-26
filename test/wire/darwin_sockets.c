@@ -9,6 +9,7 @@
 #define LOCK_DROPPED_NANOSECONDS (20 * 1000000L)
 
 ssize_t __real_recv(int descriptor, void *bytes, size_t length, int flags);
+ssize_t __real_send(int descriptor, const void *bytes, size_t length, int flags);
 int __real_connect(int descriptor, const struct sockaddr *address, socklen_t length);
 
 /**
@@ -36,6 +37,16 @@ ssize_t __wrap_recv(int descriptor, void *bytes, size_t length, int flags) {
         }
         nanosleep(&dropped, NULL);
     }
+}
+
+/**
+ * send as macOS runs it: sosendcheck does not know MSG_DONTWAIT, so on a socket that may sleep a send of more than the
+ * room left sleeps until the other side reads.
+ */
+ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags);
+
+ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags) {
+    return __real_send(descriptor, bytes, length, flags & ~MSG_DONTWAIT);
 }
 
 /**
