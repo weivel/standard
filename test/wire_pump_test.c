@@ -28,6 +28,7 @@
 
 #define RECORD_AREA ((size_t)64 * 1024)
 #define SCALARS_OPERATION 3u
+#define OPEN_OPERATION 4u
 #define FIND_OPERATION 2u
 #define SCALARS_INPUTS 36u
 #define LARGE_BYTES ((size_t)1024 * 1024)
@@ -1193,7 +1194,9 @@ static void check_an_end_while_paused_is_heard_at_once(void) {
     weivel_standard_lock_destroy(held.lock);
 }
 
-#define CURSORS 6000u
+#define CURSORS 1000u
+/** More than any system's transport buffers. */
+#define FILLING_LABEL (4u * 1024u * 1024u)
 #define LISTED_PROVIDERS 400u
 #define LONG_NAME 4096u
 
@@ -1228,6 +1231,25 @@ static uint64_t cursors_released(cursor_counts *counts) {
     released = counts->released;
     weivel_standard_lock_release(counts->held.lock);
     return released;
+}
+
+/** Makes a call whose frame alone fills the importer's transport while the exporter reads nothing. */
+static void fill_the_transport(pump_host *importer) {
+    static uint8_t inputs[4 + FILLING_LABEL];
+    uint8_t out[RECORD_AREA];
+    weivel_standard_wire_engine_area area;
+    uint64_t call = 0;
+    memset(inputs, 'l', sizeof inputs);
+    wire_put_u32(inputs, FILLING_LABEL);
+    memset(&area, 0, sizeof area);
+    area.size = (uint32_t)sizeof area;
+    area.in = inputs;
+    area.in_capacity = sizeof inputs;
+    area.in_length = sizeof inputs;
+    area.out = out;
+    area.out_capacity = sizeof out;
+    CHECK(importer->api->call(importer->engine, &area, field_of(importer, &importer->entry), OPEN_OPERATION, 0,
+                              &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
 }
 
 /** Lists one provider more, under a name that fills a transport quickly. */
@@ -1311,6 +1333,7 @@ static void check_two_full_transports_drain_once_one_host_does(void) {
     }
     CHECK(start_scalars_call(&importer, 0, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(await_entered(&counts.held, 1));
+    fill_the_transport(&importer);
     for (at = 0; at < CURSORS; at++) {
         mirror->release_cursor(mirror->context, cursors[at]);
     }
