@@ -1194,7 +1194,8 @@ static void check_an_end_while_paused_is_heard_at_once(void) {
     weivel_standard_lock_destroy(held.lock);
 }
 
-#define CURSORS 1000u
+/** More releases than one read of the pump holds, since a pause asked for within a read still serves the rest of it. */
+#define CURSORS (64u * 1024u / WEIVEL_STANDARD_WIRE_HEADER_SIZE + 1u)
 /** More than any system's transport buffers. */
 #define FILLING_LABEL (4u * 1024u * 1024u)
 #define LISTED_PROVIDERS 400u
