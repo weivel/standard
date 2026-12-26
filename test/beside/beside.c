@@ -1,6 +1,7 @@
 /**
- * The project's own header and the one made of its contracts in one file, compiled as C and, through beside.cpp, as
- * C++: the functions below are of the project's types and stand in the made table without a cast.
+ * The project's own header and the one made of its contracts in one file, compiled as C and, through a file of the build
+ * that includes this one, as C++: the functions below are of the project's types and stand in the made table without a
+ * cast.
  */
 #include "orchard.h"
 #include "orchard_contracts.h"
