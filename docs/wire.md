@@ -176,8 +176,8 @@ stays valid memory and answers REFUSED at once from then on.
 worker drains, and an answer to the call waiting on it, and writes nothing. A call refused past its connection's cap is
 answered by the connection's writer from a bounded queue the reader fills, and a full queue ends the connection. A call
 refused within it (no thread free, its provider withdrawn, the export's cap filled by other connections) keeps its place
-among the connection's served calls until its refusal is written, as an answered one does, so a peer keeping to its caps
-never fills that queue. Every call runs
+among the connection's served calls until its refusal is written, as an answered one does, so the refusals of a
+peer keeping to its caps never fill that queue. Every call runs
 on a worker, since a call into a stand-in waits for an answer only the reader can hand over. Releases are never
 refused: they are bounded by what the connection holds. A call into a stand-in has no deadline, as a mirrored call
 has none. How many calls, held things, stand-ins and received descriptions a side keeps is bounded per connection and,
