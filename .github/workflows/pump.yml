@@ -7,48 +7,43 @@ permissions:
 jobs:
   repeat:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
-      - name: Build and repeat on both commits
+      - name: Name what ends the connection on development
         run: |
           set -u
+          before=da17e5b
+          sysctl kern.num_taskthreads kern.num_threads
           git clone -q https://github.com/weivel/core core
           git clone -q https://github.com/libffi/libffi libffi
           git clone -q https://github.com/weivel/standard source
-          for commit in 648f3a6 66bb91b; do
+          for commit in "$before"; do
             git -C source worktree add -q "../$commit" "$commit"
             mkdir -p "$commit/siblings"
             for sibling in core libffi; do
-              pinned=$(python3 -c "import json,sys;print([d['commit'] for d in json.load(open('$commit/repo.json'))['dependencies'] if d['path']=='siblings/$sibling'][0])")
+              pinned=$(python3 -c "import json;print([d['commit'] for d in json.load(open('$commit/repo.json'))['dependencies'] if d['path']=='siblings/$sibling'][0])")
               git -C "$sibling" worktree add -q "../$commit/siblings/$sibling" "$pinned"
             done
-            python3 - "$commit" <<'EOF'
+          done
+          python3 - "$before/test/wire_pump_test.c" <<'EOF'
           import sys
-          p = sys.argv[1] + '/test/wire_pump_test.c'
-          s = open(p).read()
-          def put(a, b):
-              global s
-              assert s.count(a) == 1, a
-              s = s.replace(a, b)
-          put('            host->ended_outcome = outcome;\n', '            host->ended_outcome = outcome;\n            fprintf(stderr, "TRACE ended outcome %u after %llu answers, %llu of them ok\\n", (unsigned)outcome, (unsigned long long)host->answered_count, (unsigned long long)host->answered_ok);\n')
-          put('    CHECK(field_of(&importer, &importer.answered_ok) == calls);\n    drain_records(&exporter);\n', '    if (importer.answered_ok != calls) {\n        fprintf(stderr, "TRACE %u calls, %llu ok, last status %u\\n", (unsigned)calls, (unsigned long long)importer.answered_ok, (unsigned)importer.answered_status);\n    }\n    CHECK(field_of(&importer, &importer.answered_ok) == calls);\n    drain_records(&exporter);\n')
-          open(p, 'w').write(s)
-          p = sys.argv[1] + '/src/wire_stream_posix.c'
-          s = open(p).read()
-          s = s.replace('#include <errno.h>\n', '#include <errno.h>\n#include <stdio.h>\n', 1)
-          put('        if (put <= 0) {\n', '        if (put <= 0) {\n            { int kept = errno; fprintf(stderr, "TRACE send of %lu answered %ld, errno %d\\n", (unsigned long)(length - sent), (long)put, kept); errno = kept; }\n')
-          put('        return got < 0 && errno != ECONNRESET && errno != ENOTCONN ? WEIVEL_STANDARD_WIRE_BROKEN\n', '        { int kept = errno; fprintf(stderr, "TRACE receive answered %ld, errno %d\\n", (long)got, kept); errno = kept; }\n        return got < 0 && errno != ECONNRESET && errno != ENOTCONN ? WEIVEL_STANDARD_WIRE_BROKEN\n')
-          open(p, 'w').write(s)
+          path = sys.argv[1]
+          text = open(path).read()
+          def put(old, new):
+              global text
+              assert text.count(old) == 1, old
+              text = text.replace(old, new)
+          put('#include <stdlib.h>\n', '#include <stdio.h>\n#include <stdlib.h>\n')
+          put('        uint32_t outcome = (uint32_t)host->pumping->ended(host->pump, subject);\n', '        uint32_t outcome = (uint32_t)host->pumping->ended(host->pump, subject);\n        fprintf(stderr, "TRACE ended why %u, %llu answered, %llu ok\\n", wire_get_u32(record + 16), (unsigned long long)host->answered_count, (unsigned long long)host->answered_ok);\n')
+          put('    made->thread = weivel_standard_thread_start(make_run, made, WEIVEL_STANDARD_WIRE_PUMP_STACK_BYTES);\n', '    made->thread = weivel_standard_thread_start(make_run, made, WEIVEL_STANDARD_WIRE_PUMP_STACK_BYTES);\n    if (made->thread == NULL) {\n        fprintf(stderr, "TRACE no thread for a run\\n");\n    }\n')
+          open(path, 'w').write(text)
           EOF
-            cmake -S "$commit" -B "$commit/build" -DCMAKE_BUILD_TYPE=Debug > "$commit.configure" 2>&1 || tail -20 "$commit.configure"
-            cmake --build "$commit/build" --target wire_pump_test -j3 > "$commit.log" 2>&1 || tail -30 "$commit.log"
+          for commit in "$before"; do
+            cmake -S "$commit" -B "$commit/build" -DCMAKE_BUILD_TYPE=Debug > "$commit.log" 2>&1 || { tail -20 "$commit.log"; exit 1; }
+            cmake --build "$commit/build" --target wire_pump_test -j3 > "$commit.log" 2>&1 || { tail -30 "$commit.log"; exit 1; }
           done
-          for round in 1 2 3 4 5; do
-            for commit in 648f3a6 66bb91b; do
-              failed=0
-              for i in $(seq 60); do
-                "$commit/build/bin/wire_pump_test" > out.txt 2>&1 || { failed=$((failed + 1)); echo "--- failed run"; grep -B12 -A6 "CHECK failed" out.txt | cut -c1-160; }
-              done
-              echo "round $round $commit: $failed of 60 failed"
-            done
+          failed=0
+          for i in $(seq 300); do
+            "$before/build/bin/wire_pump_test" > out.txt 2>&1 || { failed=$((failed + 1)); echo "--- failed run"; grep -E "TRACE|CHECK failed" out.txt | uniq -c; }
           done
+          echo "$before: $failed of 300 failed"
