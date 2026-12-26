@@ -51,6 +51,8 @@ typedef struct pump_connection {
     int closing;
     /** Set once the transport was interrupted, so a reading the engine holds paused ends rather than wait on. */
     int interrupted;
+    /** Set once a write found the other side gone: what it sent before is still read, through a pause too. */
+    int peer_gone;
     /**
      * The connection's reading: held by one of its reading threads at a time, the others idle, never by a host's
      * thread; ended once a holder's read failed and it ended the connection.
@@ -310,13 +312,28 @@ static void interrupt_reading(pump_connection *connection, weivel_standard_wire_
     weivel_standard_lock_release(connection->lock);
 }
 
+/**
+ * Lets the reading go on to the end of what the other side sent before it left, letting go of it when its holder is
+ * making FED runs and waking it when it waits out a pause, whose frames nothing will write any more.
+ *
+ * @implNote An interrupt here would lose answers that arrived: macOS drops what a socket has not read at its shutdown.
+ */
+static void read_out(pump_connection *connection) {
+    weivel_standard_lock_acquire(connection->lock);
+    connection->peer_gone = 1;
+    hand_on_locked(connection);
+    weivel_standard_lock_wake_waiters(connection->lock);
+    weivel_standard_lock_release(connection->lock);
+}
+
 static int stops_reading_locked(const pump_connection *connection) {
     return connection->closing || connection->interrupted;
 }
 
 /**
  * Waits while the engine holds the connection's reading paused, asking the engine, the one record of a pause, after
- * every RESUME it signalled; answers 0 once the connection is closing or its transport was interrupted.
+ * every RESUME it signalled, or until the other side left; answers 0 once the connection is closing or its transport
+ * was interrupted.
  */
 static int await_resume(pump_connection *connection) {
     weivel_standard_wire_pump *pump = connection->pump;
@@ -325,7 +342,7 @@ static int await_resume(pump_connection *connection) {
     for (;;) {
         uint64_t resumes = connection->resumes;
         int paused;
-        if (stops_reading_locked(connection)) {
+        if (stops_reading_locked(connection) || connection->peer_gone) {
             break;
         }
         weivel_standard_lock_release(connection->lock);
@@ -335,7 +352,7 @@ static int await_resume(pump_connection *connection) {
             connection->pause_seen = 0;
             break;
         }
-        if (connection->resumes == resumes && !stops_reading_locked(connection)) {
+        if (connection->resumes == resumes && !stops_reading_locked(connection) && !connection->peer_gone) {
             weivel_standard_lock_wait(connection->lock);
         }
     }
@@ -518,13 +535,18 @@ static void write_connection(void *argument) {
     while (chunk != NULL && await_write(connection)) {
         size_t length = 0;
         size_t needed = 0;
-        int sent = 1;
+        weivel_standard_wire_outcome sent = WEIVEL_STANDARD_WIRE_DONE;
         weivel_standard_wire_engine_outcome taken = WEIVEL_STANDARD_WIRE_ENGINE_NONE;
-        while (sent && (taken = pump->api->take(pump->engine, connection->id, chunk, READ_CHUNK, &length, &needed)) ==
-                           WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
-            sent = weivel_standard_wire_send(connection->transport, chunk, length) == WEIVEL_STANDARD_WIRE_DONE;
+        while (sent == WEIVEL_STANDARD_WIRE_DONE &&
+               (taken = pump->api->take(pump->engine, connection->id, chunk, READ_CHUNK, &length, &needed)) ==
+                   WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            sent = weivel_standard_wire_send(connection->transport, chunk, length);
         }
-        if (!sent || taken == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
+        if (sent == WEIVEL_STANDARD_WIRE_END_OF_STREAM) {
+            read_out(connection);
+            break;
+        }
+        if (sent != WEIVEL_STANDARD_WIRE_DONE || taken == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
             interrupt_reading(connection, connection->transport);
             break;
         }

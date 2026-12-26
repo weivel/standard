@@ -993,6 +993,76 @@ static void check_a_pool_without_threads_refuses_its_calls_and_ends_nothing(void
     weivel_standard_lock_destroy(held.lock);
 }
 
+#if !defined(_WIN32)
+#define UNREAD_ANSWERS 20u
+
+static uint32_t calls_served(pump_host *host, uint64_t id) {
+    engine *serving = ENGINE_OF(host->engine);
+    engine_connection *connection = engine_find_connection(serving, id);
+    uint32_t served;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(serving->counts);
+    served = connection->served_nonblocking;
+    weivel_standard_lock_release(serving->counts);
+    engine_connection_release(connection);
+    return served;
+}
+
+static int await_served(pump_host *host, uint64_t id, uint32_t served) {
+    unsigned long long began = milliseconds_now();
+    while (calls_served(host, id) != served && milliseconds_now() - began < WATCH_MILLISECONDS) {
+        sleep_milliseconds(1);
+    }
+    return calls_served(host, id) == served;
+}
+
+/**
+ * The exporter answers calls and ends the connection while the importer's reading is paused and its writer waits: the
+ * write fails, and the answers that arrived before it are still read and told as they were given.
+ *
+ * @implNote Not on Windows, where a listener's pipe drops what a paused side has not read five seconds after the end,
+ * and only then does the write fail.
+ */
+static void check_answers_that_arrived_before_the_end_are_read(void) {
+    pump_host exporter;
+    pump_host importer;
+    gate held;
+    probe provider = a_gated_provider(&held);
+    weivel_standard_wire_engine_bounds exporter_bounds = unbounded_exporter();
+    weivel_standard_wire_engine_bounds importer_bounds = pausing_importer();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    uint64_t exporting;
+    uint32_t calls;
+    uint32_t served;
+    CHECK(make_pump_host(&exporter, 1, &exporter_bounds));
+    CHECK(make_pump_host(&importer, 0, &importer_bounds));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &importing);
+    CHECK(drain_until(&importer, &importer.entry));
+    CHECK(await_field(&exporter, &exporter.connected));
+    exporting = field_of(&exporter, &exporter.connected);
+    calls = pause_the_importer(&importer, importing, &held);
+    CHECK(await_entered(&held, 1 + POOL_THREADS + 1));
+    served = calls_served(&exporter, exporting);
+    gate_allow(&held, 1 + UNREAD_ANSWERS);
+    CHECK(await_served(&exporter, exporting, served - UNREAD_ANSWERS));
+    CHECK(reading_paused(&importer, importing));
+    CHECK(exporter.pumping->end(exporter.pump, exporting) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(drain_until(&importer, &importer.ended));
+    CHECK(field_of(&importer, &importer.answered_count) == calls);
+    CHECK(field_of(&importer, &importer.answered_ok) == 1 + UNREAD_ANSWERS);
+    gate_allow(&held, EVERY_CALL_ALLOWED);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    weivel_standard_lock_destroy(held.lock);
+}
+#endif
+
 /**
  * Ending a connection whose reading the engine holds paused, its host draining nothing: the paused reading ends it at
  * once and closes the transport, so the other side hears the end before this side's ENDED is drained, which follows.
@@ -1093,6 +1163,9 @@ int main(void) {
     RUN_CASE(check_a_connect_reads_nothing_of_a_connection_ended_while_it_returns);
     RUN_CASE(check_writes_and_resumes_pass_held_records_and_hosts_that_do_not_drain);
     RUN_CASE(check_a_pool_without_threads_refuses_its_calls_and_ends_nothing);
+#if !defined(_WIN32)
+    RUN_CASE(check_answers_that_arrived_before_the_end_are_read);
+#endif
     RUN_CASE(check_an_end_while_paused_is_heard_at_once);
     RUN_CASE(check_a_stop_with_calls_in_flight);
     RUN_CASE(check_a_stopped_pump_refuses_a_listen);
