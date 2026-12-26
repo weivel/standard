@@ -880,8 +880,6 @@ engine_stand_in *engine_stand_in_find(engine_connection *connection, uint64_t id
 void engine_entry_unlink(engine_connection *connection, engine_entry *entry);
 void engine_entry_free(engine_entry *entry);
 void engine_entry_call_returned(engine_connection *connection, engine_entry *entry);
-void engine_refuse_call(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
-                        const char *detail, uint32_t status, uint32_t feed_made);
 void engine_release_entry(engine_connection *connection, engine_entry *entry);
 engine_outcome engine_read_release(engine_connection *connection, const uint8_t *payload, size_t length);
 void engine_end_holdings_of_call(engine_connection *connection, uint64_t call, const uint64_t *ids, size_t count,

@@ -1828,6 +1828,77 @@ static void put_scalars_call(held_bytes *into, uint64_t call) {
     weivel_standard_wire_contract_release(contract);
 }
 
+#define CALLS_OF_ONE_READ 80u
+
+/**
+ * A read brings every call a peer keeping to its caps may have in flight while the writer waits, and every one is
+ * refused, for want of a thread or as the provider was withdrawn: each refusal waits to be written and the connection
+ * lives, since the peer sent nothing it should not have.
+ */
+static void refuse_every_call_of_one_read(int withdrawn) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine_bounds caps;
+    weivel_standard_wire_engine *exporter;
+    weivel_standard_wire_engine *importer = bare_engine(api, NULL);
+    held_bytes *to_importer = calloc(1, sizeof *to_importer);
+    held_bytes *to_exporter = calloc(1, sizeof *to_exporter);
+    const char *capabilities[1] = {"probe"};
+    weivel_standard_host_export planned;
+    weivel_standard_wire_engine_provider described;
+    probe provider = probe_provider();
+    uint64_t export_id = 0;
+    uint64_t provider_id = 0;
+    uint64_t exporting;
+    uint64_t importing;
+    uint64_t call;
+    size_t before;
+    engine_connection *connection;
+    memset(&caps, 0, sizeof caps);
+    caps.size = (uint32_t)sizeof caps;
+    caps.nonblocking_per_connection = CALLS_OF_ONE_READ;
+    exporter = bare_engine(api, &caps);
+    api->contract(exporter, "probe", wire_probe_description(), NULL);
+    api->contract(importer, "probe", wire_probe_description(), NULL);
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capabilities;
+    planned.capability_count = 1;
+    api->export_capabilities(exporter, &planned, &export_id);
+    memset(&described, 0, sizeof described);
+    described.size = (uint32_t)sizeof described;
+    described.capability = "probe";
+    described.import_name = "fixture";
+    described.identity = "fixture.identity";
+    described.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    described.definition = &provider;
+    api->provide(exporter, export_id, &described, &provider_id);
+    open_bare_pair(api, exporter, importer, export_id, &exporting, &importing, to_importer, to_exporter);
+    connection = engine_find_connection(ENGINE_OF(exporter), exporting);
+    connection->try_write = refuse_bytes;
+    for (call = 1; call <= CALLS_OF_ONE_READ; call++) {
+        put_scalars_call(to_exporter, call);
+    }
+    if (withdrawn) {
+        CHECK(api->withdraw(exporter, provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    before = outgoing_of(connection);
+    CHECK(hand_over(api, exporter, exporting, to_exporter) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(outgoing_of(connection) == before + CALLS_OF_ONE_READ);
+    CHECK(engine_state_of(connection) == STATE_OPEN);
+    engine_connection_release(connection);
+    api->end(importer, importing, 0, NULL);
+    api->end(exporter, exporting, 0, NULL);
+    api->destroy(importer);
+    api->destroy(exporter);
+    free(to_importer);
+    free(to_exporter);
+}
+
+static void check_refusals_within_the_caps_end_no_connection(void) {
+    refuse_every_call_of_one_read(0);
+    refuse_every_call_of_one_read(1);
+}
+
 static void check_answers_to_a_peer_that_never_reads_are_bounded(void) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
@@ -2456,6 +2527,7 @@ int main(void) {
     RUN(check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns);
     RUN(check_a_release_ends_the_holding_of_the_side_that_numbered_its_call);
     RUN(check_a_release_inside_another_definitions_call_still_waits);
+    RUN(check_refusals_within_the_caps_end_no_connection);
     RUN(check_answers_to_a_peer_that_never_reads_are_bounded);
     RUN(check_list_updates_are_bounded_and_log_within_their_rate);
     RUN(check_kept_answers_are_held_to_their_bytes);
