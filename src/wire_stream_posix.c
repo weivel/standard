@@ -392,23 +392,26 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endp
 }
 
 /**
- * @implNote On the socket itself rather than MSG_DONTWAIT per send: macOS's sosendcheck does not know that flag, so a
- * send of more than the room left copies what fits and then sleeps until the other side reads.
+ * @implNote On the socket itself, since macOS's sosendcheck does not know MSG_DONTWAIT: a send of more than the room
+ * left copies what fits and then sleeps until the other side reads.
  */
-static void never_sleep_on(int socket) {
+static int never_sleep_on(int socket) {
     int flags = fcntl(socket, F_GETFL);
-    if (flags >= 0) {
-        fcntl(socket, F_SETFL, flags | O_NONBLOCK);
-    }
+    return flags >= 0 && fcntl(socket, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
-static weivel_standard_wire_outcome make_stream(int socket, wire_stream **stream) {
+static weivel_standard_wire_outcome make_stream(int socket, wire_stream **stream, wire_stream_error *error) {
     wire_stream *made = weivel_standard_memory_allocate(sizeof *made);
     if (made == NULL) {
         close(socket);
         return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
     }
-    never_sleep_on(socket);
+    if (!never_sleep_on(socket)) {
+        int reason = errno;
+        close(socket);
+        weivel_standard_memory_release(made);
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the socket could not be kept from blocking", reason);
+    }
     made->socket = socket;
     *stream = made;
     return WEIVEL_STANDARD_WIRE_DONE;
@@ -457,7 +460,7 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_list
             close(accepted);
             return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a process of another user connected", 0);
         }
-        return make_stream(accepted, stream);
+        return make_stream(accepted, stream, error);
     }
 }
 
@@ -540,7 +543,7 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
         close(made);
         return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a process of another user listens at the endpoint", 0);
     }
-    return make_stream(made, stream);
+    return make_stream(made, stream, error);
 }
 
 static int poll_timeout(uint32_t milliseconds) {
@@ -649,9 +652,9 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_strea
 
 size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
 #if defined(MSG_NOSIGNAL)
-    int flags = MSG_NOSIGNAL;
+    int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
 #else
-    int flags = 0;
+    int flags = MSG_DONTWAIT;
 #endif
     ssize_t put;
     do {
