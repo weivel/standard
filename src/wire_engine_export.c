@@ -336,8 +336,8 @@ static size_t keep_live(engine *engine, engine_provider **providers, size_t coun
     return kept;
 }
 
-/** Queues the list of `providers`; the caller holds the connection's lock. Answers whether the caller writes it. */
-static int queue_list(engine_connection *connection, engine_provider **providers, size_t count) {
+/** Queues the list of `providers`; the caller holds the connection's lock. */
+static engine_queueing queue_list(engine_connection *connection, engine_provider **providers, size_t count) {
     weivel_standard_wire_buffer frame;
     size_t at;
     engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_LIST, 0, 0, WEIVEL_STATUS_OK);
@@ -365,8 +365,9 @@ void engine_send_list(engine_connection *connection) {
     engine_provider **providers = weivel_standard_memory_allocate(LIST_MOST_PROVIDERS * sizeof *providers);
     size_t count;
     int stale = 1;
-    int writes = 0;
+    engine_queueing queueing = FRAME_LEFT_TO_WRITER;
     if (providers == NULL) {
+        engine_queued(connection, FRAME_LOST);
         return;
     }
     while (stale) {
@@ -380,14 +381,12 @@ void engine_send_list(engine_connection *connection) {
         weivel_standard_lock_acquire(connection->lock);
         stale = connection->list_stale != 0;
         if (!stale) {
-            writes = queue_list(connection, providers, keep_live(engine, providers, count));
+            queueing = queue_list(connection, providers, keep_live(engine, providers, count));
         }
         weivel_standard_lock_release(connection->lock);
     }
     weivel_standard_memory_release(providers);
-    if (writes) {
-        engine_write_queued(connection);
-    }
+    engine_queued(connection, queueing);
 }
 
 /** Lists every capability of a provider on a connection past its list, in one LIST_UPDATE, so it adds a whole provider. */
@@ -395,7 +394,7 @@ static void add_to_connection(engine_connection *connection, const engine_provid
     weivel_standard_wire_buffer frame;
     uint32_t added = 0;
     size_t at;
-    int writes = 0;
+    engine_queueing queueing = FRAME_LEFT_TO_WRITER;
     size_t before;
     weivel_standard_lock_acquire(connection->lock);
     before = connection->listed_count;
@@ -414,16 +413,14 @@ static void add_to_connection(engine_connection *connection, const engine_provid
             added++;
         }
         if (added == group->member_count) {
-            writes = engine_send_locked(connection, &frame, 0);
+            queueing = engine_send_locked(connection, &frame, 0);
         } else {
             connection->listed_count = before;
             weivel_standard_wire_buffer_release(&frame);
         }
     }
     weivel_standard_lock_release(connection->lock);
-    if (writes) {
-        engine_write_queued(connection);
-    }
+    engine_queued(connection, queueing);
 }
 
 /**
@@ -572,7 +569,7 @@ static void withdraw_from_connection(engine_connection *connection, engine_provi
     uint32_t *indexes = weivel_standard_memory_allocate(group->member_count * sizeof *indexes);
     size_t count = 0;
     size_t at;
-    int writes = 0;
+    engine_queueing queueing = FRAME_LEFT_TO_WRITER;
     if (indexes == NULL) {
         return;
     }
@@ -593,13 +590,11 @@ static void withdraw_from_connection(engine_connection *connection, engine_provi
             engine_put_u32(&frame, indexes[at]);
         }
         engine_put_u32(&frame, 0);
-        writes = engine_send_locked(connection, &frame, 0);
+        queueing = engine_send_locked(connection, &frame, 0);
     }
     weivel_standard_lock_release(connection->lock);
     weivel_standard_memory_release(indexes);
-    if (writes) {
-        engine_write_queued(connection);
-    }
+    engine_queued(connection, queueing);
 }
 
 /** The provider group a host names by `id`, or NULL. */

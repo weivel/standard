@@ -396,7 +396,7 @@ typedef enum weivel_standard_wire_engine_why {
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE = 4,
     /** A queue passed its hard bound. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND = 5,
-    /** Memory ran out. */
+    /** Memory ran out for bytes the peer sent or for a frame it waits for, so no call waits for a lost answer. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6
 } weivel_standard_wire_engine_why;
 
