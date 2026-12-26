@@ -8,8 +8,8 @@
   "standards": [
     {
       "name": "standard",
-      "version": 17,
-      "oldest": 17
+      "version": 18,
+      "oldest": 18
     }
   ],
   "dependencies": [
@@ -18,7 +18,7 @@
       "at": [
         "github:1455223370"
       ],
-      "commit": "a4c1499c6dc98cadeb5d11002d842d303b03c6ba",
+      "commit": "9c872be0a01b720cc146ebdbb04440a926b97cf0",
       "path": "siblings/core"
     },
     {
