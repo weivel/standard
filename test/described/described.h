@@ -186,7 +186,8 @@ typedef struct described_mirror {
      * @param found answers the text the key names, which the library keeps, so nothing releases it. Required.
      * @param refusal the consumer's empty refusal, or NULL for none.
      * @return OK; NONE for a key the table does not hold; MALFORMED for a NULL `key` or `found`, or a refusal below
-     * its first shape or still holding storage; REFUSED for the key "refuse".
+     * its first shape or still holding storage; REFUSED for the key "refuse"; OUTCOME_UNKNOWN
+     * for the key "lost", as a call into another program whose answer never came.
      */
     weivel_status (*find)(void *context, const char *key, const char **found,
                           weivel_standard_service_refusal *refusal);
