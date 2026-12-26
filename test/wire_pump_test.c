@@ -13,6 +13,7 @@
 #include "wire_engine_internal.h"
 #include "wire_pump_internal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(__linux__)
@@ -1192,6 +1193,149 @@ static void check_an_end_while_paused_is_heard_at_once(void) {
     weivel_standard_lock_destroy(held.lock);
 }
 
+#define CURSORS 6000u
+#define LISTED_PROVIDERS 400u
+#define LONG_NAME 4096u
+
+typedef struct cursor_counts {
+    gate held;
+    uint64_t opened;
+    uint64_t released;
+} cursor_counts;
+
+static weivel_status open_counted(void *context, const char *label, probe_cursor **cursor,
+                                  weivel_standard_service_refusal *refusal) {
+    cursor_counts *counts = context;
+    (void)label;
+    (void)refusal;
+    weivel_standard_lock_acquire(counts->held.lock);
+    *cursor = (probe_cursor *)(uintptr_t)++counts->opened;
+    weivel_standard_lock_release(counts->held.lock);
+    return WEIVEL_STATUS_OK;
+}
+
+static void release_counted(void *context, probe_cursor *cursor) {
+    cursor_counts *counts = context;
+    (void)cursor;
+    weivel_standard_lock_acquire(counts->held.lock);
+    counts->released++;
+    weivel_standard_lock_release(counts->held.lock);
+}
+
+static uint64_t cursors_released(cursor_counts *counts) {
+    uint64_t released;
+    weivel_standard_lock_acquire(counts->held.lock);
+    released = counts->released;
+    weivel_standard_lock_release(counts->held.lock);
+    return released;
+}
+
+/** Lists one provider more, under a name that fills a transport quickly. */
+static void list_another(pump_host *exporter, uint64_t export_id, const probe *provider, uint32_t number) {
+    weivel_standard_wire_engine_provider described;
+    char name[LONG_NAME];
+    uint64_t provider_id = 0;
+    memset(name, 'n', sizeof name);
+    snprintf(name + sizeof name - 8, 8, "%u", (unsigned)number);
+    memset(&described, 0, sizeof described);
+    described.size = (uint32_t)sizeof described;
+    described.capability = "probe";
+    described.import_name = name;
+    described.identity = name;
+    described.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    described.definition = provider;
+    CHECK(exporter->api->provide(exporter->engine, export_id, &described, &provider_id) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static int more_than_a_bound_waits(pump_host *host, uint64_t id) {
+    engine_connection *connection = engine_find_connection(ENGINE_OF(host->engine), id);
+    int waits;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    waits = connection->handed_to_writer != 0 &&
+            connection->queued_frames > ENGINE_OF(host->engine)->bounds.frames_high;
+    weivel_standard_lock_release(connection->lock);
+    engine_connection_release(connection);
+    return waits;
+}
+
+/**
+ * Both transports are full and both readings paused: the importer owes a release for each cursor and its host has
+ * drained nothing, and the exporter waits to list its providers. Once the importer's host drains, its reading goes on
+ * whatever it owes, so everything both sides wait to write arrives.
+ */
+static void check_two_full_transports_drain_once_one_host_does(void) {
+    pump_host exporter;
+    pump_host importer;
+    cursor_counts counts;
+    probe provider = a_gated_provider(&counts.held);
+    weivel_standard_wire_engine_bounds importer_bounds;
+    weivel_standard_wire_engine_bounds exporter_bounds;
+    static probe_cursor *cursors[CURSORS];
+    const void *definition = NULL;
+    const probe *mirror;
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t importing = 0;
+    uint64_t exporting;
+    uint64_t call = 0;
+    uint32_t at;
+    unsigned long long began;
+    memset(&importer_bounds, 0, sizeof importer_bounds);
+    importer_bounds.size = (uint32_t)sizeof importer_bounds;
+    importer_bounds.records_high = 2;
+    importer_bounds.entries = NO_BOUND;
+    exporter_bounds = importer_bounds;
+    exporter_bounds.records_high = 0;
+    exporter_bounds.frames_bound = NO_BOUND;
+    counts.opened = 0;
+    counts.released = 0;
+    provider.context = &counts;
+    provider.open = open_counted;
+    provider.release_cursor = release_counted;
+    CHECK(make_pump_host(&exporter, 1, &exporter_bounds));
+    CHECK(make_pump_host(&importer, 0, &importer_bounds));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &importing);
+    CHECK(drain_until(&importer, &importer.entry));
+    CHECK(await_field(&exporter, &exporter.connected));
+    exporting = field_of(&exporter, &exporter.connected);
+    importer.api->stand_in(importer.engine, field_of(&importer, &importer.entry), &definition);
+    mirror = definition;
+    for (at = 0; at < CURSORS; at++) {
+        CHECK(mirror->open(mirror->context, "a walk", &cursors[at], NULL) == WEIVEL_STATUS_OK);
+    }
+    CHECK(start_scalars_call(&importer, 0, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(await_entered(&counts.held, 1));
+    for (at = 0; at < CURSORS; at++) {
+        mirror->release_cursor(mirror->context, cursors[at]);
+    }
+    CHECK(await_condition_of(&importer, importing, more_than_a_bound_waits));
+    for (at = 0; at < LISTED_PROVIDERS; at++) {
+        list_another(&exporter, export_id, &provider, at);
+    }
+    CHECK(await_condition_of(&importer, importing, reading_paused));
+    CHECK(await_condition_of(&exporter, exporting, more_than_a_bound_waits));
+    gate_allow(&counts.held, EVERY_CALL_ALLOWED);
+    CHECK(await_condition_of(&exporter, exporting, reading_paused));
+    CHECK(cursors_released(&counts) < CURSORS);
+    began = milliseconds_now();
+    while (cursors_released(&counts) < CURSORS && milliseconds_now() - began < WATCH_MILLISECONDS) {
+        drain_records(&importer);
+        sleep_milliseconds(1);
+    }
+    CHECK(cursors_released(&counts) == CURSORS);
+    CHECK(drain_until(&importer, &importer.answered_call));
+    CHECK(field_of(&importer, &importer.ended) == 0);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    weivel_standard_lock_destroy(counts.held.lock);
+}
+
 static void open_gate_later(void *argument) {
     sleep_milliseconds(100);
     gate_allow(argument, EVERY_CALL_ALLOWED);
@@ -1266,6 +1410,7 @@ int main(void) {
     RUN_CASE(check_a_peer_that_stops_receiving_and_stays_is_ended);
 #endif
     RUN_CASE(check_an_end_while_paused_is_heard_at_once);
+    RUN_CASE(check_two_full_transports_drain_once_one_host_does);
     RUN_CASE(check_a_stop_with_calls_in_flight);
     RUN_CASE(check_a_stopped_pump_refuses_a_listen);
     endpoints_end();

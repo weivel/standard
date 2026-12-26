@@ -538,7 +538,7 @@ static int drained_below_low_water(engine *engine, engine_connection *connection
     weivel_standard_lock_acquire(engine->queue);
     if (connection->paused && connection->records <= engine->bounds.records_high / 2 &&
         connection->feed_frames <= engine->bounds.feed_frames_high / 2 &&
-        connection->queued_frames <= engine->bounds.frames_high / 2) {
+        engine_bounded_frames(connection) <= engine->bounds.frames_high / 2) {
         connection->paused = 0;
         resumed = 1;
     }
@@ -571,6 +571,18 @@ void engine_resume_if_drained(engine *engine, engine_connection *connection) {
     }
 }
 
+uint32_t engine_bounded_frames(const engine_connection *connection) {
+    return connection->queued_frames - connection->owed_frames;
+}
+
+int engine_is_paused(engine_connection *connection) {
+    int paused;
+    weivel_standard_lock_acquire(connection->engine->queue);
+    paused = connection->paused != 0;
+    weivel_standard_lock_release(connection->engine->queue);
+    return paused;
+}
+
 int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id) {
     engine *engine = ENGINE_OF(handle);
     engine_connection *connection = engine == NULL ? NULL : engine_find_connection(engine, id);
@@ -578,9 +590,7 @@ int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id) {
     if (connection == NULL) {
         return 0;
     }
-    weivel_standard_lock_acquire(engine->queue);
-    paused = connection->paused != 0;
-    weivel_standard_lock_release(engine->queue);
+    paused = engine_is_paused(connection);
     engine_connection_release(connection);
     return paused;
 }

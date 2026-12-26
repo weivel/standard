@@ -149,13 +149,14 @@ it has sent this or ended. An export ends the connection on an index it did not 
 
 **An answer.** Kind ANSWER, the call's id and operation, and the operation's status, a `weivel_status`. Its payload is
 the answers part on OK, the refusal part on REFUSED when the operation takes a refusal, and nothing otherwise. A call
-whose inputs a side cannot decode answers MALFORMED, and so does one whose refusal it cannot encode, each with
-nothing in its payload. One that was carried out and whose answers it cannot encode, or cannot hand across for a bound,
-answers OUTCOME_UNKNOWN, those answers released. A call a side will not make answers REFUSED with a refusal of its own:
-its provider no longer provides the capability, the definition does not offer the operation within its `size`, the
-definition is no longer held, or too many calls or held things are in flight. An ANSWER always answers a call of the
-side reading it, since each direction of a connection carries one sender's frames, so the two sides' call ids never
-meet. A side reads a status beyond the published `weivel_status` values as OUTCOME_UNKNOWN.
+whose inputs a side cannot decode answers MALFORMED, and one whose refusal it cannot encode REFUSED, each with nothing
+in its payload. One that was carried out and whose answers it cannot encode, or cannot hand across for a bound, or that
+answered NONE and found no memory to say so, answers OUTCOME_UNKNOWN, its answers released. A call a side will not make
+answers REFUSED with a refusal of its own: its provider no longer provides the capability, the definition does not offer
+the operation within its `size`, the definition is no longer held, or too many calls or held things are in flight. An
+ANSWER always answers a call of the side reading it, since each direction of a connection carries one sender's frames,
+so the two sides' call ids never meet. A side reads a status beyond the published `weivel_status` values as
+OUTCOME_UNKNOWN.
 
 **A call whose outcome cannot be known.** REFUSED says that a call was not carried out and may be made again.
 OUTCOME_UNKNOWN says that it may have been: its caller asks before it repeats work that must not be done twice. A caller
@@ -188,7 +189,8 @@ answered by the connection's writer from a bounded queue the reader fills, and a
 refused within it (no thread free, its provider withdrawn, the export's cap filled by other connections) keeps its place
 among the connection's served calls until its refusal is written, as an answered one does, so the refusals of a
 peer keeping to its caps never fill that queue. A release and the answer to a withdrawal each give back one thing the
-connection holds, so however many wait they only pause the reading, and end nothing. A frame no memory is left
+connection holds, so however many wait they neither end the connection nor pause its reading: two sides that paused
+for what they owe each other would wait for ever. A frame no memory is left
 for, an answer above all, ends the connection, so its caller hears of it rather than wait for ever; a call whose own frame finds no memory is answered OUT_OF_MEMORY
 and never sent, and a binding's call holds from its start the memory its last answer needs. Every call runs
 on a worker, since a call into a stand-in waits for an answer only the reader can hand over. Releases are never
@@ -227,10 +229,11 @@ proved the secret, and logs at most one refusal per such connection and sixteen 
 The C defaults of every bound are in `weivel_standard_wire_engine_bounds`: 4096 entries and 4096 stand-ins per
 connection, 65536 kept answers and 16 MiB of them per stand-in, 256 received descriptions per connection and 1024 per
 program, 16 blocking and 64 non-blocking calls served per connection and 64 and 256 per export or import, feed-made
-frames high water 48 and bound 64, every queued frame high water 160 and bound 256, records high water 768 and bound
-1024, 16384 stand-ins kept until destroy, 1024 mirrors per connection and 16384 per program, sixteen log records a
-second per connection, and a withdrawn provider's importers ended after 30 seconds. A served call keeps its place
-among the served calls until its answer is written, so a peer that stops reading stops being served.
+frames high water 48 and bound 64, every queued frame but those giving something back high water 160 and bound 256,
+records high water 768 and bound 1024, 16384 stand-ins kept until destroy, 1024 mirrors per connection and 16384 per
+program, sixteen log records a second per connection, and a withdrawn provider's importers ended after 30 seconds. A
+served call keeps its place among the served calls until its answer is written, so a peer that stops reading stops being
+served.
 
 What ended is let go. A connection leaves the engine's list once its end completed and its last call returned, and
 its memory goes with its last holder. A stand-in whose holdings reach 0 under its contract's rules (a borrowed

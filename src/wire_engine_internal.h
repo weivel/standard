@@ -410,17 +410,21 @@ typedef struct engine_served {
     size_t received_count;
 } engine_served;
 
-/** A frame waiting to be written. */
 /** Whose doing a queued frame is, which says what bounds how many of them wait. */
 typedef enum engine_frame_origin {
     /** A call, an answer or a list: bounded with every other frame. */
     FRAME_OF_CALLER = 0,
     /** Asked for by what the feeder read: bounded closest. */
     FRAME_OF_FEED = 1,
-    /** Gives back one thing the connection holds, which bounds it: it pauses reading and never ends the connection. */
+    /**
+     * Gives back one thing the connection holds, so it neither pauses reading nor ends the connection. At most one
+     * waits for each thing held when the transport stopped taking bytes, for each a served call waiting to be answered
+     * was lent, and for each provider ever listed, since whatever would hold more waits behind it.
+     */
     FRAME_OWED = 2
 } engine_frame_origin;
 
+/** A frame waiting to be written. */
 typedef struct engine_frame {
     struct engine_frame *next;
     uint8_t *bytes;
@@ -807,6 +811,9 @@ void engine_run_returned(engine_connection *connection);
  * and no order of PAUSE and RESUME can strand it; 0 for a connection no longer known.
  */
 int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id);
+int engine_is_paused(engine_connection *connection);
+/** The queued frames that count to the bounds: every one but those owed. The caller holds the connection's lock. */
+uint32_t engine_bounded_frames(const engine_connection *connection);
 /** A cancel a drop queued finished, run or let go; the last one reports CANCELS_RAN. Before its run is counted out. */
 void engine_cancel_finished(engine_connection *connection);
 
