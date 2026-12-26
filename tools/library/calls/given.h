@@ -61,6 +61,8 @@ typedef struct giving {
     int is_skipped;
     name_use *uses;
     struct heard_table *tables;
+    /** The form of the file, which says the statuses its lines may name. */
+    unsigned form;
 } giving;
 
 /** Fills the fields the object names; 0 with `why` for a name or a value the description has no place for. */
