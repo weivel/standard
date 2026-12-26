@@ -489,29 +489,27 @@ static engine_outcome act_on_frame(engine_connection *connection) {
     return engine_dispatch(connection, &header, payload, length);
 }
 
-/** Past the hard bounds the connection ends; past the high-water marks feed answers PAUSE. */
+/** Past the hard bounds the connection ends; past the high-water marks its reading pauses. */
 static engine_outcome backpressure(engine_connection *connection) {
     engine *engine = connection->engine;
     uint32_t records;
     uint32_t frames;
-    uint32_t queued;
-    uint32_t owed;
+    uint32_t bounded;
     int high;
     weivel_standard_lock_acquire(connection->lock);
     weivel_standard_lock_acquire(engine->queue);
     records = connection->records;
     frames = connection->feed_frames;
-    queued = connection->queued_frames;
-    owed = connection->owed_frames;
+    bounded = engine_bounded_frames(connection);
     high = records > engine->bounds.records_high || frames > engine->bounds.feed_frames_high ||
-           queued > engine->bounds.frames_high;
+           bounded > engine->bounds.frames_high;
     if (high) {
         connection->paused = 1;
     }
     weivel_standard_lock_release(engine->queue);
     weivel_standard_lock_release(connection->lock);
     if (records > engine->bounds.records_bound || frames > engine->bounds.feed_frames_bound ||
-        queued - owed > engine->bounds.frames_bound) {
+        bounded > engine->bounds.frames_bound) {
         return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     }
     return high ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -573,7 +571,8 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
     if (connection == NULL) {
         return engine_no_connection(engine, id);
     }
-    while (length > 0 && outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+    while (length > 0 &&
+           (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_PAUSE)) {
         size_t taken;
         if (engine_state_of(connection) == STATE_ENDED) {
             outcome = WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
@@ -591,9 +590,6 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
             connection->reading_length = 0;
             if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
                 outcome = backpressure(connection);
-                if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_PAUSE && length > 0) {
-                    outcome = WEIVEL_STANDARD_WIRE_ENGINE_DONE;
-                }
             }
         }
     }
@@ -607,6 +603,8 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
                                   : why_of_feed(connection, outcome),
                               "the other side sent bytes this wire refuses");
         outcome = WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    } else {
+        outcome = engine_is_paused(connection) ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
     engine_connection_release(connection);
     if (pending != NULL) {
