@@ -3,7 +3,8 @@
 #include <string.h>
 
 #define FIRST_WORD "weivel-calls"
-#define FORM "1"
+#define FORM "2"
+#define STATUS_COUNT_OF_FORM_1 5u
 
 static const char *const STATUSES[] = {"ok", "none", "malformed", "refused", "out-of-memory",
                                        "outcome-unknown"};
@@ -21,6 +22,19 @@ typedef struct reading {
 
 const char *call_status_word(weivel_status status) {
     return (size_t)status < STATUS_COUNT ? STATUSES[status] : "a status the core does not know";
+}
+
+const char *call_status_read(const char *word, unsigned form, weivel_status *status) {
+    size_t at;
+    for (at = 0; word != NULL && at < STATUS_COUNT; at++) {
+        if (strcmp(word, STATUSES[at]) == 0) {
+            *status = (weivel_status)at;
+            return form > 1 || at < STATUS_COUNT_OF_FORM_1
+                       ? NULL
+                       : "needs `" FIRST_WORD " " FORM "` as the first line for its status";
+        }
+    }
+    return "says no status a call answers";
 }
 
 static int refuse(const reading *state, const char *what, const char *fix) {
@@ -93,16 +107,11 @@ static int read_object(reading *state, weivel_json_value **value) {
 
 static int read_status(reading *state, call_line *line) {
     const char *word = take_word(state);
-    size_t at;
+    const char *wrong;
     line->is_nothing = word != NULL && strcmp(word, "nothing") == 0;
-    for (at = 0; word != NULL && at < STATUS_COUNT; at++) {
-        if (strcmp(word, STATUSES[at]) == 0) {
-            line->status = (weivel_status)at;
-            return 1;
-        }
-    }
-    return line->is_nothing ||
-           refuse(state, "says no status after its inputs",
+    wrong = line->is_nothing ? NULL : call_status_read(word, state->lines->form, &line->status);
+    return wrong == NULL ||
+           refuse(state, wrong,
                   "write ok, none, malformed, refused, out-of-memory or outcome-unknown, or nothing for an operation "
                   "returning nothing");
 }
@@ -171,7 +180,8 @@ static int read_first_line(reading *state) {
     if (word == NULL || strcmp(word, FIRST_WORD) != 0 || form == NULL) {
         return refuse(state, "is not `" FIRST_WORD " " FORM "`", "begin a file of calls with that line");
     }
-    return (strcmp(form, FORM) == 0 ||
+    state->lines->form = strcmp(form, "1") == 0 ? 1 : 2;
+    return (state->lines->form == 1 || strcmp(form, FORM) == 0 ||
             refuse(state, "says a form this program does not know", "update weivel-library, or write form " FORM)) &&
            ends_here(state);
 }

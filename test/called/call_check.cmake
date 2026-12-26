@@ -66,8 +66,14 @@ endfunction()
 run_line("another number" "called.shelves later {} ok {\"answer\": 12}" 1 "`answer` is 11, and 12 was expected")
 run_line("another status" "called.shelves shelve {\"book\": {}} ok" 1
     "answered refused, and ok was expected: the book weighs nothing")
-run_line("a status of a call that may have run" "called.shelves shelve {\"book\": {}} outcome-unknown" 1
+string(REPLACE "weivel-calls 1" "weivel-calls 2" second "${calls}")
+set(unknown "called.shelves shelve {\"book\": {}} outcome-unknown")
+file(WRITE ${WORK}/second.calls "${second}")
+run_calls("the second form" "" ${WORK}/second.calls 0 "16 calls, 0 lines with a fault")
+file(WRITE ${WORK}/second.calls "${second}${unknown}\n")
+run_calls("a status of a call that may have run" "" ${WORK}/second.calls 1
     "answered refused, and outcome-unknown was expected")
+run_line("a status of the second form in the first" "${unknown}" 2 "needs `weivel-calls 2`")
 run_line("another text" "called.shelves echo {\"value\": \"one\"} ok {\"answer\": \"two\"}" 1
     "`answer` is \"one\", and \"two\" was expected")
 run_line("another entry" "called.shelves echo {\"value\": {\"a\": 1}} ok {\"answer\": {\"b\": 1}}" 1
@@ -127,8 +133,8 @@ file(WRITE ${WORK}/none.calls "${excused}uncalled called.shelves shelve \"not he
 run_calls("everything left out" "" ${WORK}/none.calls 1 "no line calls anything")
 file(WRITE ${WORK}/none.calls "weivel-calls 1\n")
 run_calls("no call at all" "" ${WORK}/none.calls 1 "no line calls anything")
-string(REPLACE "weivel-calls 1" "weivel-calls 2" newer "${calls}")
+string(REPLACE "weivel-calls 1" "weivel-calls 3" newer "${calls}")
 file(WRITE ${WORK}/newer.calls "${newer}")
 run_calls("a newer form" "" ${WORK}/newer.calls 2 "a form this program does not know")
 file(WRITE ${WORK}/newer.calls "called.shelves later {} ok\n")
-run_calls("no first line" "" ${WORK}/newer.calls 2 "is not `weivel-calls 1`")
+run_calls("no first line" "" ${WORK}/newer.calls 2 "is not `weivel-calls 2`")
