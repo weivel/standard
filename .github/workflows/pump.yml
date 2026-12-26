@@ -7,17 +7,17 @@ permissions:
 jobs:
   repeat:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
-      - name: Name what ends the connection on development
+      - name: Repeat the mend
         run: |
           set -u
-          before=da17e5b
+          after=49a2dca
           sysctl kern.num_taskthreads kern.num_threads
           git clone -q https://github.com/weivel/core core
           git clone -q https://github.com/libffi/libffi libffi
           git clone -q https://github.com/weivel/standard source
-          for commit in "$before"; do
+          for commit in "$after"; do
             git -C source worktree add -q "../$commit" "$commit"
             mkdir -p "$commit/siblings"
             for sibling in core libffi; do
@@ -25,25 +25,15 @@ jobs:
               git -C "$sibling" worktree add -q "../$commit/siblings/$sibling" "$pinned"
             done
           done
-          python3 - "$before/test/wire_pump_test.c" <<'EOF'
-          import sys
-          path = sys.argv[1]
-          text = open(path).read()
-          def put(old, new):
-              global text
-              assert text.count(old) == 1, old
-              text = text.replace(old, new)
-          put('#include <stdlib.h>\n', '#include <stdio.h>\n#include <stdlib.h>\n')
-          put('        uint32_t outcome = (uint32_t)host->pumping->ended(host->pump, subject);\n', '        uint32_t outcome = (uint32_t)host->pumping->ended(host->pump, subject);\n        fprintf(stderr, "TRACE ended why %u, %llu answered, %llu ok\\n", wire_get_u32(record + 16), (unsigned long long)host->answered_count, (unsigned long long)host->answered_ok);\n')
-          put('    made->thread = weivel_standard_thread_start(make_run, made, WEIVEL_STANDARD_WIRE_PUMP_STACK_BYTES);\n', '    made->thread = weivel_standard_thread_start(make_run, made, WEIVEL_STANDARD_WIRE_PUMP_STACK_BYTES);\n    if (made->thread == NULL) {\n        fprintf(stderr, "TRACE no thread for a run\\n");\n    }\n')
-          open(path, 'w').write(text)
-          EOF
-          for commit in "$before"; do
+          for commit in "$after"; do
             cmake -S "$commit" -B "$commit/build" -DCMAKE_BUILD_TYPE=Debug > "$commit.log" 2>&1 || { tail -20 "$commit.log"; exit 1; }
-            cmake --build "$commit/build" --target wire_pump_test -j3 > "$commit.log" 2>&1 || { tail -30 "$commit.log"; exit 1; }
+            cmake --build "$commit/build" --target wire_pump_test wire_engine_test wire_driver_test -j3 > "$commit.log" 2>&1 || { tail -30 "$commit.log"; exit 1; }
           done
+          "$after/build/bin/wire_engine_test" | tail -1
+          "$after/build/bin/wire_driver_test" | tail -1
           failed=0
-          for i in $(seq 300); do
-            "$before/build/bin/wire_pump_test" > out.txt 2>&1 || { failed=$((failed + 1)); echo "--- failed run"; grep -E "TRACE|CHECK failed" out.txt | uniq -c; }
+          for i in $(seq 600); do
+            "$after/build/bin/wire_pump_test" > out.txt 2>&1 || { echo "--- failed run $i, exit $?"; failed=$((failed + 1)); grep "CHECK failed" out.txt || tail -5 out.txt; }
           done
-          echo "$before: $failed of 300 failed"
+          echo "$after: $failed of 600 failed"
+          test "$failed" = 0
