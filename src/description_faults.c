@@ -224,14 +224,15 @@ static const described_fault FAULTS[DESCRIPTION_FAULT_COUNT] = {
          {"%s does not begin the definition's struct with its size, a U32 named size at offset 0",
           "declare the definition's first member as uint32_t size, and describe it first in %s"},
          {"%s begins the definition's own struct, which has to begin with its size",
-          "let `member size u32 none - - -` be the first member, before %s, and write `sized` in the `struct` line "
-          "above it"}},
+          "let `member size u32 none - - -` be the first member, before %s, and let the `struct` line above say "
+          "`sized` and how many members its first shape holds, the context among them"}},
     [FAULT_SIZE_OF_OTHER_KIND] =
         {INVALID,
          {"%s does not begin the definition's struct with its size, a U32 named size at offset 0",
           "declare %s as uint32_t, and describe it as a U32 at offset 0"},
          {"%s begins the definition's own struct, and is not of the kind `u32`",
-          "write %s as `member size u32 none - - -`, and `sized` in the `struct` line above it"}},
+          "write %s as `member size u32 none - - -`, and let the `struct` line above say `sized` and how many members "
+          "its first shape holds, the context among them"}},
     [FAULT_OPERATION_NAMED_AS_MEMBER] =
         {DUPLICATE,
          {"%s repeats the name of a member of the definition's struct",

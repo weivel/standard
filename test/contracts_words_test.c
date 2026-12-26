@@ -345,6 +345,133 @@ static void tells_every_fault_in_the_words_of_the_text(void) {
     }
 }
 
+/* What a fix says to write. */
+
+/** Room for a line of the text, its indent and its end. */
+#define LINE_ROOM 128
+
+/** The edits of which the answer says a line or a word to write. */
+static const faulty_text MENDABLE[] = {
+    {"struct a a sized 2\n  member size u32 none - - -", "struct a a unsized 0\n  member size u64 none - - -", "",
+     FAULT_SIZE_OF_OTHER_KIND},
+    {"struct a a sized 2\n  member size u32 none - - -", "struct a a unsized 0\n  member size text none - - -", "",
+     FAULT_SIZE_OF_OTHER_KIND},
+    {"struct a a sized 2\n  member size u32 none - - -\n", "struct a a unsized 0\n", "", FAULT_DEFINITION_WITHOUT_SIZE},
+    {"sized 2\n  member size u32 none - - -\n  member context context none - - -\n",
+     "unsized 0\n  member context context none - - -\n  member size u32 none - - -\n", "",
+     FAULT_DEFINITION_WITHOUT_SIZE},
+    {"context context input", "context context answer", "", FAULT_CONTEXT_ROLE},
+    {"context context input", "context context refusal", "", FAULT_CONTEXT_ROLE},
+    {"context context input", "context u32 input", "", FAULT_CONTEXT_OF_OTHER_KIND},
+    {"context context input none -", "context u32 input none mode", "", FAULT_CONTEXT_OF_OTHER_KIND},
+    {CONTEXT "  parameter words", "  parameter words", "", FAULT_FIRST_IS_NO_CONTEXT},
+};
+
+/** Puts `line` in the place of the `length` bytes at `at`. */
+static void put_line(built_text *text, size_t at, size_t length, const char *line) {
+    built_text made = built_begin("");
+    built_add(&made, "%.*s%s%s", (int)at, text->bytes, line, text->bytes + at + length);
+    built_release(text);
+    *text = made;
+}
+
+static size_t start_of_line(const char *text, unsigned long number) {
+    const char *at = text;
+    while (--number > 0) {
+        at = strchr(at, '\n') + 1;
+    }
+    return (size_t)(at - text);
+}
+
+/** Takes out the line below `at` that begins as `line` does up to its second word's end, within the same part. */
+static void take_the_other_out(built_text *text, size_t at, const char *line) {
+    size_t begins = strcspn(line + strcspn(line + 2, " ") + 3, " ") + strcspn(line + 2, " ") + 4;
+    at += strcspn(text->bytes + at, "\n") + 1;
+    while (strncmp(text->bytes + at, "  ", 2) == 0) {
+        size_t length = strcspn(text->bytes + at, "\n") + 1;
+        if (strncmp(text->bytes + at, line, begins) == 0) {
+            put_line(text, at, length, "");
+            return;
+        }
+        at += length;
+    }
+}
+
+/**
+ * Writes the line the fix quotes: in the place of the one refused, or before it when the fix says so. Only a fix that
+ * lets the line be the first moves one of its name that stands there already.
+ */
+static void write_the_line(built_text *text, size_t at, const char *fix, const char *quoted) {
+    char line[LINE_ROOM];
+    int is_before = strstr(fix, " before ") != NULL;
+    snprintf(line, sizeof line, "  %.*s\n", (int)strcspn(quoted, "`"), quoted);
+    put_line(text, at, is_before ? 0 : strcspn(text->bytes + at, "\n") + 1, line);
+    if (strncmp(fix, "let ", 4) == 0) {
+        take_the_other_out(text, at, line);
+    }
+}
+
+/** Writes the word the fix quotes as the column it names: the kind, the third word of a line, or the role. */
+static void write_the_word(built_text *text, size_t at, const char *fix, const char *quoted) {
+    char word[LINE_ROOM];
+    size_t column = at + 2;
+    int skipped = strstr(fix, "as the role of") != NULL ? 3 : 2;
+    snprintf(word, sizeof word, "%.*s", (int)strcspn(quoted, "`"), quoted);
+    while (skipped-- > 0) {
+        column += strcspn(text->bytes + column, " ") + 1;
+    }
+    put_line(text, column, strcspn(text->bytes + column, " "), word);
+}
+
+/** Does to the text, whose last line is counted anew, what the fix says of the line numbered `number`. */
+static void apply(built_text *text, unsigned long number, const char *fix) {
+    const char *line = strstr(fix, "`member ");
+    size_t at = start_of_line(text->bytes, number);
+    size_t above = start_of_line(text->bytes, number - 1);
+    line = line == NULL ? strstr(fix, "`parameter ") : line;
+    *strstr(text->bytes, "\nend ") = '\0';
+    text->length = strlen(text->bytes);
+    built_add(text, "\n");
+    if (line != NULL) {
+        write_the_line(text, at, fix, line + 1);
+    } else {
+        write_the_word(text, at, fix, strchr(fix, '`') + 1);
+    }
+    if (strstr(fix, "say `sized`") != NULL) {
+        size_t sized = above + strcspn(text->bytes + above, "\n") - strlen("unsized 0");
+        CHECK(strncmp(text->bytes + sized, "unsized 0", strlen("unsized 0")) == 0);
+        put_line(text, sized, strlen("unsized 0"), "sized 2");
+    }
+    built_end(text);
+}
+
+static void is_mended_as_it_says(const faulty_text *item) {
+    built_text text = edited(item->from, item->to);
+    weivel_standard_contracts *contracts = NULL;
+    weivel_standard_refusal refusal = WEIVEL_INIT(weivel_standard_refusal);
+    CHECK(weivel_standard_read_contracts(text.bytes, text.length, &contracts, &refusal) == WEIVEL_STATUS_REFUSED);
+    if (refusal.detail != NULL && strncmp(refusal.detail, "line ", 5) == 0) {
+        char fix[1024];
+        snprintf(fix, sizeof fix, "%s", refusal.fix);
+        apply(&text, strtoul(refusal.detail + 5, NULL, 10), fix);
+        weivel_standard_refusal_release(&refusal);
+        if (weivel_standard_read_contracts(text.bytes, text.length, &contracts, &refusal) != WEIVEL_STATUS_OK) {
+            fprintf(stderr, "\"%s\" leads to \"%s\"\n", fix, refusal.detail);
+            check_failures++;
+        }
+    }
+    weivel_standard_refusal_release(&refusal);
+    weivel_standard_contracts_release(contracts);
+    built_release(&text);
+}
+
+static void mends_what_it_refuses(void) {
+    size_t at;
+    for (at = 0; at < sizeof MENDABLE / sizeof MENDABLE[0]; at++) {
+        is_mended_as_it_says(&MENDABLE[at]);
+    }
+}
+
 /* Every small edit. */
 
 /** What each column in turn becomes: every word of the form, a name nothing has, and numbers. */
@@ -480,6 +607,7 @@ static void tells_a_struct_in_its_own_words(void) {
 int main(void) {
     knows_a_word_of_c();
     tells_every_fault_in_the_words_of_the_text();
+    mends_what_it_refuses();
     finds_no_word_of_c_in_any_answer();
     tells_a_struct_in_its_own_words();
     return check_summary("contracts_words_test");
