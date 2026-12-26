@@ -1832,10 +1832,11 @@ static void put_scalars_call(held_bytes *into, uint64_t call) {
 
 /**
  * A read brings every call a peer keeping to its caps may have in flight while the writer waits, and every one is
- * refused, for want of a thread or as the provider was withdrawn: each refusal waits to be written and the connection
- * lives, since the peer sent nothing it should not have.
+ * refused, for want of a thread, as the provider was withdrawn or as other connections fill the export
+ * (`export_cap`, 0 for the default): each refusal waits to be written and the connection lives, since the peer sent
+ * nothing it should not have. Once all are written, the served counts are back at 0.
  */
-static void refuse_every_call_of_one_read(int withdrawn) {
+static void refuse_every_call_of_one_read(int withdrawn, uint32_t export_cap) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     weivel_standard_wire_engine_bounds caps;
@@ -1852,11 +1853,14 @@ static void refuse_every_call_of_one_read(int withdrawn) {
     uint64_t exporting;
     uint64_t importing;
     uint64_t call;
+    uint8_t written[1024];
+    size_t length = 0;
     size_t before;
     engine_connection *connection;
     memset(&caps, 0, sizeof caps);
     caps.size = (uint32_t)sizeof caps;
     caps.nonblocking_per_connection = CALLS_OF_ONE_READ;
+    caps.nonblocking_per_export = export_cap;
     exporter = bare_engine(api, &caps);
     api->contract(exporter, "probe", wire_probe_description(), NULL);
     api->contract(importer, "probe", wire_probe_description(), NULL);
@@ -1885,6 +1889,9 @@ static void refuse_every_call_of_one_read(int withdrawn) {
     CHECK(hand_over(api, exporter, exporting, to_exporter) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(outgoing_of(connection) == before + CALLS_OF_ONE_READ);
     CHECK(engine_state_of(connection) == STATE_OPEN);
+    while (api->take(exporter, exporting, written, sizeof written, &length, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+    }
+    CHECK(connection->served_nonblocking == 0 && connection->export->served_nonblocking == 0);
     engine_connection_release(connection);
     api->end(importer, importing, 0, NULL);
     api->end(exporter, exporting, 0, NULL);
@@ -1895,8 +1902,9 @@ static void refuse_every_call_of_one_read(int withdrawn) {
 }
 
 static void check_refusals_within_the_caps_end_no_connection(void) {
-    refuse_every_call_of_one_read(0);
-    refuse_every_call_of_one_read(1);
+    refuse_every_call_of_one_read(0, 0);
+    refuse_every_call_of_one_read(1, 0);
+    refuse_every_call_of_one_read(0, 10);
 }
 
 static void check_answers_to_a_peer_that_never_reads_are_bounded(void) {

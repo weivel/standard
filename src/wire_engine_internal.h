@@ -420,11 +420,16 @@ typedef struct engine_frame {
     uint32_t served;
 } engine_frame;
 
-/** What an answer frame's call counted against while it was served. */
+/**
+ * What an answer frame's call counted against until it is written: the connection's served calls and the export's, or
+ * the connection's alone for a call refused before it was served.
+ */
 typedef enum engine_served_kind {
     SERVED_NONE = 0,
     SERVED_NONBLOCKING = 1,
-    SERVED_BLOCKING = 2
+    SERVED_BLOCKING = 2,
+    REFUSED_NONBLOCKING = 3,
+    REFUSED_BLOCKING = 4
 } engine_served_kind;
 
 typedef enum connection_state {
@@ -843,7 +848,7 @@ int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer);
 void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
 /** Sends a served call's answer, which counts the call out of the served caps once it is written. */
 void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served);
-void engine_count_served_out(engine_connection *connection, int blocking);
+void engine_count_served_out(engine_connection *connection, uint32_t served);
 void engine_put_u32(weivel_standard_wire_buffer *buffer, uint32_t value);
 void engine_put_u64(weivel_standard_wire_buffer *buffer, uint64_t value);
 void engine_put_text(weivel_standard_wire_buffer *buffer, const char *text);
