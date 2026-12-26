@@ -1,0 +1,54 @@
+name: Pump
+on:
+  push:
+    branches: [feature/pump-repeat-mend]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      MENDED: 0a08252
+      CORE_BASE: 84f1d7957b58adc6b3cefbc8f5e31ccc7e243218
+      LIBFFI: 0051b11c99779f8aa9ea912919c8421dea3e7a24
+      RUNS: 120
+    steps:
+      - name: Build the mend
+        run: |
+          set -eu
+          sysctl kern.num_taskthreads kern.num_threads
+          git clone -q "https://github.com/$GITHUB_REPOSITORY" source
+          git -C source checkout -q "$GITHUB_SHA"
+          patch="$PWD/source/.github/pump/core.patch"
+          git -C source worktree add -q ../mend "$MENDED"
+          git clone -q https://github.com/weivel/core mend/siblings/core
+          git -C mend/siblings/core checkout -q "$CORE_BASE"
+          git -C mend/siblings/core apply "$patch"
+          git clone -q https://github.com/libffi/libffi mend/siblings/libffi
+          git -C mend/siblings/libffi checkout -q "$LIBFFI"
+          cmake -S mend -B mend/build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build mend/build --target wire_pump_test wire_pause_test wire_engine_test wire_driver_test -j3
+      - name: Run the others once
+        run: |
+          set -eu
+          mend/build/bin/wire_pause_test
+          mend/build/bin/wire_engine_test
+          mend/build/bin/wire_driver_test
+      - name: Repeat the pump's test
+        if: success() || failure()
+        run: |
+          set -u
+          failed=0
+          for i in $(seq "$RUNS"); do
+            if mend/build/bin/wire_pump_test > out.txt 2>&1; then continue; else code=$?; fi
+            failed=$((failed + 1))
+            echo "--- failed run $i, exit $code"
+            grep "CHECK failed" out.txt || tail -5 out.txt
+          done
+          echo "part ${{ matrix.part }}: $failed of $RUNS failed"
+          test "$failed" = 0
