@@ -73,6 +73,7 @@ void engine_run_free(engine_run *run) {
     weivel_standard_memory_release(run->variables);
     weivel_standard_memory_release(run->received);
     weivel_standard_memory_release(run->handed);
+    weivel_standard_memory_release(run->spare);
     if (run->ended != NULL) {
         engine_entry_free(run->ended);
     }
@@ -288,7 +289,7 @@ static void begin_refusal(weivel_standard_wire_buffer *frame, engine_connection 
         size_t count = described->parameter_count - 1;
         void *refusal = engine_empty_answer(shape, &described->parameters[count]);
         void **arguments = weivel_standard_memory_allocate_zeroed(count, sizeof(void *));
-        if (refusal != NULL && arguments != NULL) {
+        if (refusal != NULL && arguments != NULL && frame->bytes != NULL) {
             engine_fill_refusal(shape, operation, refusal, detail);
             arguments[count - 1] = &refusal;
             weivel_standard_wire_encode(shape->wire, operation, WEIVEL_STANDARD_WIRE_REFUSAL, arguments, NULL,
@@ -1081,7 +1082,9 @@ static uint32_t encode_answer(engine_run *run, engine_crossing *crossing, uint32
                               weivel_standard_wire_buffer *frame) {
     weivel_standard_wire_handles handles = engine_handles_for(crossing);
     weivel_status encoded;
-    if (status == WEIVEL_STATUS_OK) {
+    if (frame->bytes == NULL) {
+        encoded = WEIVEL_STATUS_OUT_OF_MEMORY;
+    } else if (status == WEIVEL_STATUS_OK) {
         encoded = weivel_standard_wire_encode(run->shape->wire, run->operation, WEIVEL_STANDARD_WIRE_ANSWERS,
                                               (void *const *)run->arguments, &handles, &run->connection->engine->limits,
                                               frame, NULL);
@@ -1310,7 +1313,7 @@ static void run_invoke(engine_run *run) {
     engine *engine = run->invoker;
     engine_crossing kept;
     uint32_t answered = (uint32_t)engine_call_definition(run->shape, run->definition, run->operation, run->arguments);
-    engine_record_answered(engine, NULL, run->id, run->shape, run->operation, (void *const *)run->arguments, NULL,
+    engine_record_answered(engine, NULL, run, run->shape, run->operation, (void *const *)run->arguments, NULL,
                            answered);
     memset(&kept, 0, sizeof kept);
     release_answers(run, &kept, answered, WEIVEL_STATUS_OK);
@@ -1425,6 +1428,24 @@ engine_run *engine_run_prepare(engine *engine, engine_shape *shape, size_t opera
     run->operation = operation;
     run->blocking = (uint32_t)engine_is_blocking(shape, operation);
     if (!prepare_variables(run)) {
+        engine_run_free(run);
+        return NULL;
+    }
+    return run;
+}
+
+engine_run *engine_run_prepare_recorded(engine *engine, engine_shape *shape, size_t operation) {
+    engine_run *run = engine_run_prepare(engine, shape, operation);
+    uint8_t record[ENGINE_ANSWERED_STATUS_AT + 4];
+    if (run == NULL) {
+        return NULL;
+    }
+    wire_put_u32(record, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ANSWERED);
+    wire_put_u32(record + 4, (uint32_t)sizeof record);
+    wire_put_u64(record + 8, run->id);
+    wire_put_u32(record + ENGINE_ANSWERED_STATUS_AT, WEIVEL_STATUS_OUT_OF_MEMORY);
+    run->spare = engine_record_make(NULL, record, sizeof record);
+    if (run->spare == NULL) {
         engine_run_free(run);
         return NULL;
     }
@@ -1590,7 +1611,7 @@ engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_ar
         shape->description->operations[operation].returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_NOTHING) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    run = engine_run_prepare(engine, shape, operation);
+    run = engine_run_prepare_recorded(engine, shape, operation);
     if (run == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
