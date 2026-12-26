@@ -391,11 +391,26 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endp
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-static weivel_standard_wire_outcome make_stream(int socket, wire_stream **stream) {
+/**
+ * @implNote On the socket itself, since macOS's sosendcheck does not know MSG_DONTWAIT: a send of more than the room
+ * left copies what fits and then sleeps until the other side reads.
+ */
+static int never_sleep_on(int socket) {
+    int flags = fcntl(socket, F_GETFL);
+    return flags >= 0 && fcntl(socket, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+static weivel_standard_wire_outcome make_stream(int socket, wire_stream **stream, wire_stream_error *error) {
     wire_stream *made = weivel_standard_memory_allocate(sizeof *made);
     if (made == NULL) {
         close(socket);
         return WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY;
+    }
+    if (!never_sleep_on(socket)) {
+        int reason = errno;
+        close(socket);
+        weivel_standard_memory_release(made);
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the socket could not be kept from blocking", reason);
     }
     made->socket = socket;
     *stream = made;
@@ -445,7 +460,7 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_list
             close(accepted);
             return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a process of another user connected", 0);
         }
-        return make_stream(accepted, stream);
+        return make_stream(accepted, stream, error);
     }
 }
 
@@ -528,7 +543,7 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
         close(made);
         return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "a process of another user listens at the endpoint", 0);
     }
-    return make_stream(made, stream);
+    return make_stream(made, stream, error);
 }
 
 static int poll_timeout(uint32_t milliseconds) {
@@ -568,7 +583,7 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *st
             return WIRE_STREAM_TIMED_OUT;
         }
         got = recv(stream->socket, at + *received, length - *received, 0);
-        if (got < 0 && errno == EINTR) {
+        if (got < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
             continue;
         }
         if (got <= 0) {
@@ -582,6 +597,14 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive(wire_stream *st
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
+static void wait_writable(int socket) {
+    struct pollfd watched;
+    watched.fd = socket;
+    watched.events = POLLOUT;
+    watched.revents = 0;
+    poll(&watched, 1, -1);
+}
+
 weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length) {
     const unsigned char *at = bytes;
     size_t sent = 0;
@@ -593,6 +616,10 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *strea
     while (sent < length) {
         ssize_t put = send(stream->socket, at + sent, length - sent, flags);
         if (put < 0 && errno == EINTR) {
+            continue;
+        }
+        if (put < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            wait_writable(stream->socket);
             continue;
         }
         if (put <= 0) {
@@ -623,30 +650,6 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_strea
     }
 }
 
-/**
- * 1 when a send would not wait. A poll that answers writable on macOS means the room is past the send low-water mark, so
- * a send takes part of the bytes rather than sleeping.
- *
- * @implNote macOS's send on a Unix stream socket sleeps for room despite MSG_DONTWAIT once less than the low-water mark
- * is free; measured on CI, a pump's caller hung in try_write past 3000 small frames to a peer that stopped reading.
- */
-static int sends_without_waiting(int socket) {
-#if defined(__APPLE__)
-    struct pollfd watched;
-    int ready;
-    watched.fd = socket;
-    watched.events = POLLOUT;
-    do {
-        watched.revents = 0;
-        ready = poll(&watched, 1, 0);
-    } while (ready < 0 && errno == EINTR);
-    return ready > 0 && (watched.revents & POLLOUT) != 0;
-#else
-    (void)socket;
-    return 1;
-#endif
-}
-
 size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
 #if defined(MSG_NOSIGNAL)
     int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
@@ -654,9 +657,6 @@ size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *byt
     int flags = MSG_DONTWAIT;
 #endif
     ssize_t put;
-    if (!sends_without_waiting(stream->socket)) {
-        return 0;
-    }
     do {
         put = send(stream->socket, bytes, length, flags);
     } while (put < 0 && errno == EINTR);

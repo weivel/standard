@@ -329,13 +329,24 @@ static weivel_standard_wire_outcome write_whole(weivel_standard_wire_connection 
     return outcome;
 }
 
+/**
+ * @implNote The interrupt comes before the lock is let go, or a writer waiting for it would start its frame inside this
+ * one. An end of the stream needs none: every later send ends so too, and macOS would drop what arrived unread.
+ */
 weivel_standard_wire_outcome weivel_standard_wire_write_frame(weivel_standard_wire_connection *connection,
                                                               const uint8_t *frame, size_t length) {
+    weivel_standard_wire_outcome outcome;
     if (connection == NULL || !connection->handshaken || frame == NULL ||
         length < WEIVEL_STANDARD_WIRE_HEADER_SIZE || wire_get_u32(frame) != length - LENGTH_PREFIX_SIZE) {
         return WEIVEL_STANDARD_WIRE_MALFORMED;
     }
-    return write_whole(connection, frame, length);
+    weivel_standard_lock_acquire(connection->write_lock);
+    outcome = weivel_standard_wire_stream_send(connection->stream, frame, length);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE && outcome != WEIVEL_STANDARD_WIRE_END_OF_STREAM) {
+        weivel_standard_wire_stream_interrupt(connection->stream);
+    }
+    weivel_standard_lock_release(connection->write_lock);
+    return outcome;
 }
 
 /** Sends one handshake frame: its step, then `body`. */
