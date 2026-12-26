@@ -195,7 +195,7 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_read_frame
  *
  * @return DONE; MALFORMED for a NULL argument, a connection whose handshake has not succeeded, or bytes whose length
  * prefix does not count the rest of them; END_OF_STREAM when the other side has closed or the connection was
- * interrupted; BROKEN.
+ * interrupted; BROKEN for a system failure, which may have sent a part of the frame and interrupts the connection.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_write_frame(
     weivel_standard_wire_connection *connection, const uint8_t *frame, size_t length);

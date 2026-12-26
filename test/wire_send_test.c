@@ -1,6 +1,6 @@
 /**
  * @file
- * What a connection does when the system fails it, with fcntl linked over by --wrap so a test can fail it.
+ * What a connection does when the system fails it, with send and fcntl linked over by --wrap so a test can fail them.
  */
 
 #define _GNU_SOURCE
@@ -11,6 +11,7 @@
 #include "check.h"
 #include "wire/endpoints.h"
 
+#include "weivel/wire.h"
 #include "weivel/wire_endpoint.h"
 
 #include <errno.h>
@@ -19,15 +20,39 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/types.h>
 
 #define CASE_DEADLINE 30000u
 #define RUN_CASE(body) run_case(#body, body, CASE_DEADLINE)
+#define PAYLOAD 1000u
 
+typedef enum send_failure {
+    SENDS_WORK = 0,
+    NEXT_SENDS_HALF = 1,
+    NEXT_FAILS = 2
+} send_failure;
+
+static send_failure FAILING;
 static int REFUSES_NONBLOCKING;
 
+ssize_t __real_send(int descriptor, const void *bytes, size_t length, int flags);
+ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags);
 int __real_fcntl(int descriptor, int command, ...);
 int __wrap_fcntl(int descriptor, int command, ...);
 int __wrap_fcntl64(int descriptor, int command, ...);
+
+ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags) {
+    if (FAILING == NEXT_SENDS_HALF) {
+        FAILING = NEXT_FAILS;
+        return __real_send(descriptor, bytes, length / 2, flags);
+    }
+    if (FAILING == NEXT_FAILS) {
+        FAILING = SENDS_WORK;
+        errno = ENOBUFS;
+        return -1;
+    }
+    return __real_send(descriptor, bytes, length, flags);
+}
 
 static int is_connected(int descriptor) {
     struct sockaddr_storage address;
@@ -96,6 +121,41 @@ static void leave(accepting_side *side, weivel_standard_wire_connection *connect
     weivel_standard_wire_listener_close(side->listener);
 }
 
+static size_t build_frame(uint8_t *frame) {
+    size_t length = WEIVEL_STANDARD_WIRE_HEADER_SIZE + PAYLOAD;
+    weivel_standard_wire_buffer buffer = empty_buffer();
+    weivel_standard_wire_header header;
+    memset(&header, 0, sizeof header);
+    header.size = (uint32_t)sizeof header;
+    header.kind = WEIVEL_STANDARD_WIRE_CALL;
+    header.call = 1;
+    CHECK(weivel_standard_wire_frame_begin(&buffer, &header) == WEIVEL_STATUS_OK);
+    memset(frame, 0, length);
+    memcpy(frame, buffer.bytes, buffer.length);
+    frame[0] = (uint8_t)((length - 4) & 0xFF);
+    frame[1] = (uint8_t)((length - 4) >> 8);
+    weivel_standard_wire_buffer_release(&buffer);
+    return length;
+}
+
+/** A frame written after half of another would be read as the rest of it. */
+static void a_frame_sent_in_part_ends_the_connection(void) {
+    accepting_side side;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer read = empty_buffer();
+    uint8_t frame[WEIVEL_STANDARD_WIRE_HEADER_SIZE + PAYLOAD];
+    size_t length = build_frame(frame);
+    CHECK(connect_to(&side, &connection) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(side.accepted == WEIVEL_STANDARD_WIRE_DONE);
+    FAILING = NEXT_SENDS_HALF;
+    CHECK(weivel_standard_wire_write_frame(connection, frame, length) == WEIVEL_STANDARD_WIRE_BROKEN);
+    CHECK(FAILING == SENDS_WORK);
+    CHECK(weivel_standard_wire_write_frame(connection, frame, length) == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    CHECK(weivel_standard_wire_read_frame(side.connection, NULL, &read) == WEIVEL_STANDARD_WIRE_BROKEN);
+    weivel_standard_wire_buffer_release(&read);
+    leave(&side, connection);
+}
+
 static void a_socket_that_may_block_makes_no_connection(void) {
     accepting_side side;
     weivel_standard_wire_connection *connection = NULL;
@@ -112,6 +172,7 @@ int main(void) {
         fprintf(stderr, "wire_send_test: no directory for the endpoints\n");
         return 2;
     }
+    RUN_CASE(a_frame_sent_in_part_ends_the_connection);
     RUN_CASE(a_socket_that_may_block_makes_no_connection);
     endpoints_end();
     return check_summary("wire_send_test");
