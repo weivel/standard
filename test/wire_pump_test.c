@@ -999,6 +999,8 @@ static void check_a_pool_without_threads_refuses_its_calls_and_ends_nothing(void
 
 #if !defined(_WIN32)
 #define UNREAD_ANSWERS 20u
+/** More frames than wait when a reading is first paused, which are at most those of one look past what a look wants. */
+#define FRAMES_PAST_A_PAUSE (2u * (FRAMES_BEHIND_THE_WRITER + CALLS_BETWEEN_LOOKS))
 
 static uint32_t calls_served(pump_host *host, uint64_t id) {
     engine *serving = ENGINE_OF(host->engine);
@@ -1041,8 +1043,11 @@ static void check_answers_that_arrived_before_the_end_are_read(void) {
     uint64_t export_id = 0;
     uint64_t importing = 0;
     uint64_t exporting;
+    uint64_t call = 0;
+    uint32_t behind;
     uint32_t calls;
     uint32_t served;
+    importer_bounds.frames_bound = FRAMES_PAST_A_PAUSE;
     CHECK(make_pump_host(&exporter, 1, &exporter_bounds));
     CHECK(make_pump_host(&importer, 0, &importer_bounds));
     fresh_endpoint(endpoint, sizeof endpoint);
@@ -1052,12 +1057,14 @@ static void check_answers_that_arrived_before_the_end_are_read(void) {
     CHECK(await_field(&exporter, &exporter.connected));
     exporting = field_of(&exporter, &exporter.connected);
     calls = pause_the_importer(&importer, importing, &held);
+    for (behind = 0; behind < FRAMES_PAST_A_PAUSE; behind++) {
+        CHECK(start_scalars_call(&importer, calls++, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
     CHECK(await_entered(&held, 1 + POOL_THREADS + 1));
     served = calls_served(&exporter, exporting);
     gate_allow(&held, 1 + UNREAD_ANSWERS);
     CHECK(await_served(&exporter, exporting, served - UNREAD_ANSWERS));
     CHECK(reading_paused(&importer, importing));
-    ENGINE_OF(importer.engine)->bounds.frames_bound = UNREAD_ANSWERS;
     CHECK(exporter.pumping->end(exporter.pump, exporting) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
     CHECK(drain_until(&importer, &importer.ended));
     CHECK(field_of(&importer, &importer.answered_count) == calls);
