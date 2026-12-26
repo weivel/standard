@@ -19,6 +19,47 @@
 /** Makes one call and answers its status, or COUPLE_NEVER_ANSWERED when it never came back. */
 typedef uint32_t (*one_call)(couple *made);
 
+/** One call and what its provider answers. */
+typedef struct tried_call {
+    const char *name;
+    one_call call;
+    weivel_status answered;
+} tried_call;
+
+static weivel_status the_answered = WEIVEL_STATUS_OK;
+
+static weivel_status answer_without_answers(void *context, uint32_t flags, uint64_t big, int64_t delta, double ratio,
+                                            size_t amount, uint32_t *inverted, uint64_t *doubled, int64_t *negated,
+                                            double *half, size_t *grown) {
+    (void)flags;
+    (void)big;
+    (void)delta;
+    (void)ratio;
+    (void)amount;
+    (void)inverted;
+    (void)doubled;
+    (void)negated;
+    (void)half;
+    (void)grown;
+    ((couple *)context)->provider_calls++;
+    return the_answered;
+}
+
+static weivel_status refuse_with_texts(void *context, const char *key, const char *const *keys, size_t key_count,
+                                       const uint8_t *bytes, size_t length, const char **found,
+                                       weivel_standard_service_refusal *refusal) {
+    (void)key;
+    (void)keys;
+    (void)key_count;
+    (void)bytes;
+    (void)length;
+    (void)found;
+    ((couple *)context)->provider_calls++;
+    refusal->detail = "no such key";
+    refusal->fix = "add it";
+    return the_answered;
+}
+
 static uint32_t call_scalars(couple *made) {
     const probe *mirror = couple_stand_in(made);
     uint32_t inverted;
@@ -53,7 +94,7 @@ static uint32_t call_staged(couple *made) {
 }
 
 typedef struct attempt {
-    one_call call;
+    const tried_call *tried;
     uint64_t failing;
     couple *made;
     uint32_t status;
@@ -64,7 +105,7 @@ typedef struct attempt {
 static void attempt_on_thread(void *argument) {
     attempt *tried = argument;
     weivel_standard_memory_fail_at(tried->failing);
-    tried->status = tried->call(tried->made);
+    tried->status = tried->tried->call(tried->made);
     tried->failed = tried->made->failed || weivel_standard_memory_failed();
     weivel_standard_memory_fail_at(0);
     flag_set(&tried->returned);
@@ -78,45 +119,70 @@ static int came_back(guarded_flag *returned) {
     return flag_read(returned);
 }
 
+/** What the caller may be told once the provider ran: what it answered, or that nobody knows. */
+static int is_told_what_happened(const attempt *tried) {
+    return tried->status == (uint32_t)tried->tried->answered || tried->status == WEIVEL_STATUS_OUTCOME_UNKNOWN;
+}
+
 /** Makes the call with its `failing`th allocation failing; answers 0 once it makes fewer. */
-static int call_once(one_call call, const char *name, uint64_t failing) {
+static int call_once(const tried_call *call, uint64_t failing) {
     attempt tried;
     started_thread thread;
     memset(&tried, 0, sizeof tried);
-    tried.call = call;
+    tried.tried = call;
     tried.failing = failing;
     tried.made = couple_make(NULL, NULL);
+    the_answered = call->answered;
+    if (call->answered != WEIVEL_STATUS_OK) {
+        tried.made->provider.scalars = answer_without_answers;
+        tried.made->provider.find = refuse_with_texts;
+    }
     flag_initialise(&tried.returned);
     CHECK(thread_start(&thread, attempt_on_thread, &tried));
     if (!came_back(&tried.returned)) {
-        fprintf(stderr, "%s waits for ever once allocation %llu failed\n", name, (unsigned long long)failing);
+        fprintf(stderr, "%s waits for ever once allocation %llu failed\n", call->name, (unsigned long long)failing);
         exit(1);
     }
     thread_join(&thread);
     flag_destroy(&tried.returned);
     if (tried.status == COUPLE_NEVER_ANSWERED) {
-        fprintf(stderr, "%s was never answered once allocation %llu failed\n", name, (unsigned long long)failing);
+        fprintf(stderr, "%s was never answered once allocation %llu failed\n", call->name, (unsigned long long)failing);
     }
     CHECK(tried.status != COUPLE_NEVER_ANSWERED);
-    CHECK(tried.made->provider_calls == 0 || tried.status == WEIVEL_STATUS_OK ||
-          tried.status == WEIVEL_STATUS_OUTCOME_UNKNOWN);
-    CHECK(tried.failed || (tried.status == WEIVEL_STATUS_OK && tried.made->provider_calls == 1));
+    if (tried.made->provider_calls > 0 && !is_told_what_happened(&tried)) {
+        fprintf(stderr, "%s was told %u once allocation %llu failed\n", call->name, (unsigned)tried.status,
+                (unsigned long long)failing);
+    }
+    CHECK(tried.made->provider_calls == 0 || is_told_what_happened(&tried));
+    CHECK(tried.failed || (tried.status == (uint32_t)call->answered && tried.made->provider_calls == 1));
     couple_free(tried.made);
     CHECK(weivel_standard_memory_live_blocks() == 0);
     return tried.failed;
 }
 
-static void check_a_call_comes_back_whatever_allocation_fails(one_call call, const char *name) {
+static void check_a_call_comes_back_whatever_allocation_fails(const tried_call *call) {
     uint64_t failing = 1;
-    while (failing < MOST_ALLOCATIONS && call_once(call, name, failing)) {
+    while (failing < MOST_ALLOCATIONS && call_once(call, failing)) {
         failing++;
     }
     CHECK(failing > 1 && failing < MOST_ALLOCATIONS);
 }
 
 int main(void) {
-    check_a_call_comes_back_whatever_allocation_fails(call_scalars, "a call");
-    check_a_call_comes_back_whatever_allocation_fails(call_find, "a call answering a text");
-    check_a_call_comes_back_whatever_allocation_fails(call_staged, "a binding's call");
+    static const tried_call CALLS[] = {
+        {"a call", call_scalars, WEIVEL_STATUS_OK},
+        {"a call answering none", call_scalars, WEIVEL_STATUS_NONE},
+        {"a call refused", call_scalars, WEIVEL_STATUS_REFUSED},
+        {"a call of an unknown outcome", call_scalars, WEIVEL_STATUS_OUTCOME_UNKNOWN},
+        {"a call answering a text", call_find, WEIVEL_STATUS_OK},
+        {"a call refused with texts", call_find, WEIVEL_STATUS_REFUSED},
+        {"a binding's call", call_staged, WEIVEL_STATUS_OK},
+        {"a binding's call answering none", call_staged, WEIVEL_STATUS_NONE},
+        {"a binding's call of an unknown outcome", call_staged, WEIVEL_STATUS_OUTCOME_UNKNOWN},
+    };
+    size_t at;
+    for (at = 0; at < sizeof CALLS / sizeof *CALLS; at++) {
+        check_a_call_comes_back_whatever_allocation_fails(&CALLS[at]);
+    }
     return check_summary("wire_engine_memory_test");
 }
