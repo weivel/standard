@@ -14,7 +14,7 @@ jobs:
           set -eu
           git clone -q "https://github.com/$GITHUB_REPOSITORY" source
           git -C source checkout -q "$GITHUB_SHA"
-          git -C source worktree add -q --detach ../tree d471d9f
+          git -C source worktree add -q --detach ../tree 300f903
           git clone -q https://github.com/weivel/core tree/siblings/core
           git -C tree/siblings/core checkout -q d2f6ec1317478ad351ba0f7a87db28819f1e75dd
           git clone -q https://github.com/libffi/libffi tree/siblings/libffi
@@ -23,11 +23,18 @@ jobs:
           cmake --build tree/build -j4
       - name: Run the suite
         run: ctest --test-dir tree/build --output-on-failure -j4
-      - name: See both faults before the two mends
+      - name: See the interrupt that comes after the unlock
         if: success() || failure()
         run: |
           set -eu
-          git -C tree checkout -q 2693da7 -- src
+          for i in 1 2 3 4 5; do tree/build/bin/wire_send_test > /dev/null; done
+          f=tree/src/wire_endpoint.c
+          start=$(grep -n "^weivel_standard_wire_outcome weivel_standard_wire_write_frame" $f | cut -d: -f1)
+          unlock=$(awk -v s=$start 'NR>s && /lock_release\(connection->write_lock\)/{print NR; exit}' $f)
+          sed -i "${unlock}d" $f
+          test=$(awk -v s=$start 'NR>s && /outcome != WEIVEL_STANDARD_WIRE_DONE &&/{print NR; exit}' $f)
+          sed -i "${test}i\    weivel_standard_lock_release(connection->write_lock);" $f
+          git -C tree diff
           cmake --build tree/build --target wire_send_test -j4
           if tree/build/bin/wire_send_test > out.txt 2>&1; then cat out.txt; exit 1; fi
           grep -E "CHECK failed|checks failed" out.txt
