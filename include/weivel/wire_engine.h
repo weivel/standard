@@ -139,12 +139,15 @@ typedef struct weivel_standard_wire_engine_bounds {
     /** Bytes of answers with no release a mirror keeps; default 16 MiB. */
     uint64_t kept_answer_bytes;
     /**
-     * Every frame in a connection's outgoing queue, whoever made it: high water 160, bound 256. A served call's answer,
-     * a refusal within the connection's caps among them, holds its place among the connection's served calls until it
-     * is written, so a peer that never reads stops being served, and one keeping to those caps never fills the queue of
-     * feed-made frames with refusals. A frame giving back what the connection holds, a release or the answer to a
-     * withdrawal, is not counted: what the connection holds bounds it, and two sides that paused for what they owe
-     * each other would wait for ever.
+     * Every frame in a connection's outgoing queue, whoever made it. The high water is by default twice the blocking
+     * and non-blocking calls per connection together (160), room for every call either side may have open; the bound is
+     * eight fifths of that or of a larger high water given (256). A host that gives them keeps the high water at no
+     * less than that, or two sides whose calls and answers wait for each other pause and wait for ever, and the bound
+     * above the high water, or the connection ends where it should pause. A served call's answer, a refusal within the
+     * connection's caps among them, holds its place among the connection's served calls until it is written, so a peer
+     * that never reads stops being served, and one keeping to those caps never fills the queue of feed-made frames with
+     * refusals. A frame giving back what the connection holds, a release or the answer to a withdrawal, is not counted:
+     * what the connection holds bounds it, and two sides that paused for what they owe each other would wait for ever.
      */
     uint32_t frames_high;
     uint32_t frames_bound;

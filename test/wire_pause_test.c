@@ -18,6 +18,7 @@
 #define OWED 10u
 #define LISTED 6u
 #define MIRRORS_OF_A_CONNECTION 1024u
+#define RAISED_CALLS 200u
 
 static weivel_standard_wire_engine_bounds bounds_of_frames(void) {
     weivel_standard_wire_engine_bounds narrow;
@@ -105,6 +106,53 @@ static void check_what_a_side_owes_never_pauses_it(void) {
     couple_free(made);
 }
 
+/** A host that raises a call cap alone: the calls it may make by it leave its reading on. */
+static void check_calls_within_raised_caps_never_pause(void) {
+    weivel_standard_wire_engine_bounds raised;
+    couple *made;
+    uint64_t call;
+    uint32_t at;
+    memset(&raised, 0, sizeof raised);
+    raised.size = (uint32_t)sizeof raised;
+    raised.nonblocking_per_connection = RAISED_CALLS;
+    made = couple_make(NULL, &raised);
+    made->importer.room = 0;
+    for (at = 0; at < RAISED_CALLS; at++) {
+        CHECK(couple_call_scalars(made, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    couple_provide_again(made, "listed while the calls wait");
+    CHECK(!is_paused(&made->importer));
+    couple_free(made);
+}
+
+static void check_frames(const weivel_standard_wire_engine_bounds *given, uint32_t high, uint32_t bound) {
+    couple *made = couple_make(NULL, given);
+    const engine_bounds *filled = &ENGINE_OF(made->importer.engine)->bounds;
+    CHECK(filled->frames_high == high);
+    CHECK(filled->frames_bound == bound);
+    couple_free(made);
+}
+
+static void check_the_frame_bounds_follow_the_call_caps(void) {
+    weivel_standard_wire_engine_bounds given;
+    memset(&given, 0, sizeof given);
+    given.size = (uint32_t)sizeof given;
+    check_frames(&given, 160, 256);
+    given.blocking_per_connection = 50;
+    given.nonblocking_per_connection = 200;
+    check_frames(&given, 500, 800);
+    given.frames_high = 1000;
+    check_frames(&given, 1000, 1600);
+    given.frames_high = FRAMES_HIGH;
+    check_frames(&given, FRAMES_HIGH, 800);
+    given.frames_bound = FRAMES_BOUND;
+    check_frames(&given, FRAMES_HIGH, FRAMES_BOUND);
+    memset(&given, 0, sizeof given);
+    given.size = (uint32_t)sizeof given;
+    given.nonblocking_per_connection = UINT32_MAX;
+    check_frames(&given, UINT32_MAX, UINT32_MAX);
+}
+
 /** A peer that reads nothing is owed one answer for each provider it ever listed, which the connection bounds. */
 static void check_what_a_side_owes_is_bounded(void) {
     weivel_standard_wire_engine_bounds narrow = bounds_of_frames();
@@ -130,5 +178,7 @@ int main(void) {
     check_a_feed_that_ends_inside_a_frame_says_the_pause();
     check_what_a_side_owes_never_pauses_it();
     check_what_a_side_owes_is_bounded();
+    check_calls_within_raised_caps_never_pause();
+    check_the_frame_bounds_follow_the_call_caps();
     return check_summary("wire_pause_test");
 }
