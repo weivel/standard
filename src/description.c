@@ -5,13 +5,13 @@
 #include "allocation.h"
 #include "definition_reach.h"
 #include "described_paths.h"
+#include "description_faults.h"
 #include "report.h"
 #include "sized.h"
 
 #include <string.h>
 
 typedef weivel_standard_field_path field_path;
-typedef weivel_standard_refusal_texts refusal_texts;
 typedef weivel_standard_described_member described_member;
 typedef weivel_standard_described_type described_type;
 typedef weivel_standard_described_enum described_enum;
@@ -26,7 +26,7 @@ typedef weivel_standard_described_parameter described_parameter;
  */
 typedef struct checking {
     const weivel_standard_description *description;
-    weivel_standard_refusal *refusal;
+    description_finding *finding;
     weivel_status status;
     const weivel_standard_field_path *root;
     unsigned depth;
@@ -48,44 +48,38 @@ typedef struct reference {
     const void *siblings;
 } reference;
 
-static const char *subject_of(const char *path) {
-    return path[0] == '\0' ? "the description" : path;
-}
-
-/** `what` may hold one %s, the subject; `fix` may hold one %s, the subject too. */
-static int refuse(checking *state, uint32_t code, const field_path *path, const char *what, const char *fix) {
-    refusal_texts texts = {NULL, NULL, NULL};
+/** Always 0. */
+static int refuse(checking *state, description_fault fault, const field_path *path) {
     state->status = WEIVEL_STATUS_MALFORMED;
-    if (state->refusal == NULL) {
-        return 0;
-    }
-    texts.path = weivel_standard_path_text(path);
-    if (texts.path != NULL) {
-        texts.detail = weivel_standard_format_text(what, subject_of(texts.path));
-        texts.fix = weivel_standard_format_text(fix, subject_of(texts.path));
-    }
-    if (!weivel_standard_fill_refusal(state->refusal, code, texts)) {
-        state->status = WEIVEL_STATUS_OUT_OF_MEMORY;
+    if (state->finding != NULL) {
+        state->finding->fault = fault;
+        state->finding->path = weivel_standard_path_text(path);
+        if (state->finding->path == NULL) {
+            state->status = WEIVEL_STATUS_OUT_OF_MEMORY;
+        }
     }
     return 0;
 }
 
-static int refuse_invalid(checking *state, const field_path *path, const char *what, const char *fix) {
-    return refuse(state, WEIVEL_STANDARD_REFUSAL_INVALID_VALUE, path, what, fix);
+static int require_named(checking *state, const char *text, const field_path *parent, const char *key,
+                         description_fault missing) {
+    field_path path = {parent, key, 0};
+    return text != NULL || refuse(state, missing, &path);
 }
 
 static int require_text(checking *state, const char *text, const field_path *parent, const char *key) {
-    field_path path = {parent, key, 0};
-    return text != NULL || refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, &path,
-                                  "%s is NULL, and a description requires it", "set %s");
+    return require_named(state, text, parent, key, FAULT_NAME_MISSING);
+}
+
+static int require_type(checking *state, const reference *slot, const field_path *parent) {
+    return require_named(state, slot->type, parent, "type", FAULT_TYPE_MISSING);
 }
 
 static int require_array(checking *state, const void *items, size_t count, const field_path *parent,
                          const char *key) {
     field_path path = {parent, key, 0};
     return items != NULL || count == 0 ||
-           refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, &path,
-                  "%s is NULL beside a count above zero", "point %s at its items, or set its count to 0");
+           refuse(state, FAULT_LIST_MISSING, &path);
 }
 
 /** A longer list is sorted to find a name listed twice, and only one that has it is compared pair by pair. */
@@ -125,8 +119,7 @@ static int names_once(checking *state, const void *items, size_t stride, size_t 
             if (strcmp(*(const char *const *)(const void *)(bytes + before * stride), name) == 0) {
                 field_path item = {&list, NULL, at};
                 field_path path = {&item, "name", 0};
-                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &path, "%s repeats a name listed before it",
-                              "give each item of its list its own name, so %s names one thing");
+                return refuse(state, FAULT_NAME_REPEATED, &path);
             }
         }
     }
@@ -194,13 +187,11 @@ static int names_operations_once(checking *state, const char *const *names, size
     for (at = 0; at < count; at++) {
         field_path item = {&list, NULL, at};
         if (names[at] == NULL) {
-            return refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, &item,
-                          "%s is NULL, and a description requires it", "set %s to the name of an operation");
+            return refuse(state, FAULT_OPERATION_NAME_MISSING, &item);
         }
         for (before = 0; before < at; before++) {
             if (strcmp(names[before], names[at]) == 0) {
-                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &item, "%s repeats a name listed before it",
-                              "name each operation once, so %s is listed once");
+                return refuse(state, FAULT_OPERATION_LISTED_TWICE, &item);
             }
         }
     }
@@ -217,12 +208,10 @@ static int reads_nested(checking *state, const weivel_standard_description *nest
                         weivel_standard_description *own) {
     field_path size = {path, "size", 0};
     if (nested == NULL) {
-        return refuse(state, WEIVEL_STANDARD_REFUSAL_MISSING_FIELD, path, "%s is NULL, and a description requires it",
-                      "point %s at the description of the definition it describes");
+        return refuse(state, FAULT_NESTED_MISSING, path);
     }
     if (nested->size < DESCRIPTION_FIRST_SHAPE) {
-        return refuse_invalid(state, &size, "%s is below the description's first shape",
-                              "set %s to sizeof the description, as the library compiled it");
+        return refuse(state, FAULT_NESTED_TOO_SMALL, &size);
     }
     weivel_standard_sized_read(own, sizeof *own, nested);
     return 1;
@@ -249,9 +238,7 @@ static int names_definitions(checking *state, const weivel_standard_description 
         for (before = 0; before < at; before++) {
             weivel_standard_sized_read(&other, sizeof other, description->definitions[before]);
             if (strcmp(other.definition, own.definition) == 0) {
-                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &name,
-                              "%s repeats the definition of a description listed before it",
-                              "describe each definition once, so %s names one description");
+                return refuse(state, FAULT_NESTED_REPEATED, &name);
             }
         }
     }
@@ -392,18 +379,13 @@ static int check_kind(checking *state, const reference *slot, const field_path *
     field_path kind = {parent, "kind", 0};
     field_path element = {parent, "element", 0};
     if (!is_published_kind(slot->kind)) {
-        return refuse_invalid(state, &kind, "%s is not a kind weivel/description.h publishes",
-                              "set %s to a weivel_standard_described_kind");
+        return refuse(state, FAULT_KIND_UNKNOWN, &kind);
     }
     if (slot->kind == WEIVEL_STANDARD_DESCRIBED_POINTER && !is_pointer_element(slot->element)) {
-        return refuse_invalid(state, &element, "%s is not STRUCT or VALUE, the elements a pointer points at",
-                              "set %s to STRUCT or VALUE");
+        return refuse(state, FAULT_POINTER_ELEMENT, &element);
     }
     if (slot->kind == WEIVEL_STANDARD_DESCRIBED_ARRAY && !is_array_element(slot->element)) {
-        return refuse_invalid(state, &element,
-                              "%s is not a scalar, STRUCT or VALUE, the elements an array holds, a text array "
-                              "being TEXTS",
-                              "set %s to the kind of the array's elements, or describe an array of texts as TEXTS");
+        return refuse(state, FAULT_ARRAY_ELEMENT, &element);
     }
     return 1;
 }
@@ -412,46 +394,41 @@ static int check_kind(checking *state, const reference *slot, const field_path *
 static int names_its_description(checking *state, const reference *slot, const field_path *parent) {
     field_path type = {parent, "type", 0};
     uint32_t named;
-    if (!require_text(state, slot->type, parent, "type")) {
+    if (!require_type(state, slot, parent)) {
         return 0;
     }
     named = slot->count_kind(slot->siblings, slot->type);
     if (named == WEIVEL_STANDARD_DESCRIBED_NONE) {
-        return refuse_invalid(state, &type, "%s names no member beside it",
-                              "name in %s the member beside it holding its description");
+        return refuse(state, FAULT_DESCRIPTION_NOT_BESIDE, &type);
     }
     return named == WEIVEL_STANDARD_DESCRIBED_DESCRIPTION ||
-           refuse_invalid(state, &type, "%s names a member beside it that is not of kind DESCRIPTION",
-                          "name in %s the member beside it holding its description");
+           refuse(state, FAULT_DESCRIPTION_OF_OTHER_KIND, &type);
 }
 
 static int check_type_name(checking *state, const reference *slot, const field_path *parent) {
     field_path type = {parent, "type", 0};
     if (names_a_struct(slot)) {
-        if (!require_text(state, slot->type, parent, "type")) {
+        if (!require_type(state, slot, parent)) {
             return 0;
         }
         return type_named(state->description, slot->type) != NULL ||
-               refuse_invalid(state, &type, "%s names a struct the description does not hold",
-                              "add the struct %s names to the description's types");
+               refuse(state, FAULT_STRUCT_UNKNOWN, &type);
     }
     if (slot->kind == WEIVEL_STANDARD_DESCRIBED_U32 && slot->type != NULL) {
         return enum_named(state->description, slot->type) != NULL ||
-               refuse_invalid(state, &type, "%s names an enum the description does not hold",
-                              "add the enum %s names to the description's enums, or set it to NULL");
+               refuse(state, FAULT_ENUM_UNKNOWN, &type);
     }
     if (slot->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION) {
-        if (!require_text(state, slot->type, parent, "type")) {
+        if (!require_type(state, slot, parent)) {
             return 0;
         }
         return defines_a_nested(state->description, slot->type) ||
-               refuse_invalid(state, &type, "%s names a definition no description of `definitions` defines",
-                              "add the description of the definition %s names to the description's definitions");
+               refuse(state, FAULT_DEFINITION_UNKNOWN, &type);
     }
     if (slot->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
         return names_its_description(state, slot, parent);
     }
-    return slot->kind != WEIVEL_STANDARD_DESCRIBED_HANDLE || require_text(state, slot->type, parent, "type");
+    return slot->kind != WEIVEL_STANDARD_DESCRIBED_HANDLE || require_type(state, slot, parent);
 }
 
 static int check_count(checking *state, const reference *slot, const field_path *parent) {
@@ -460,26 +437,25 @@ static int check_count(checking *state, const reference *slot, const field_path 
     if (!is_counted(slot->kind)) {
         return 1;
     }
-    if (!require_text(state, slot->count, parent, "count")) {
+    if (!require_named(state, slot->count, parent, "count", FAULT_COUNT_MISSING)) {
         return 0;
     }
     counting = slot->count_kind(slot->siblings, slot->count);
     if (counting == WEIVEL_STANDARD_DESCRIBED_NONE) {
-        return refuse_invalid(state, &count, "%s names nothing beside it", "name the size_t beside it in %s");
+        return refuse(state, FAULT_COUNT_NOT_BESIDE, &count);
     }
     return counting == WEIVEL_STANDARD_DESCRIBED_SIZE ||
-           refuse_invalid(state, &count, "%s names something beside it that is not of kind SIZE",
-                          "name the size_t that counts it in %s");
+           refuse(state, FAULT_COUNT_OF_OTHER_KIND, &count);
 }
 
 static int check_release(checking *state, const reference *slot, const field_path *parent) {
     field_path release = {parent, "release", 0};
-    if (slot->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE && !require_text(state, slot->release, parent, "release")) {
+    if (slot->kind == WEIVEL_STANDARD_DESCRIBED_HANDLE &&
+        !require_named(state, slot->release, parent, "release", FAULT_RELEASE_MISSING)) {
         return 0;
     }
     return slot->release == NULL || operation_named(state->description, slot->release) != NULL ||
-           refuse_invalid(state, &release, "%s names an operation the description does not hold",
-                          "name the release that frees it in %s, as the description's operations list it");
+           refuse(state, FAULT_RELEASE_UNKNOWN, &release);
 }
 
 static int check_reference(checking *state, const reference *slot, const field_path *path) {
@@ -514,16 +490,14 @@ static size_t size_of_kind(const checking *state, const described_member *member
 static int check_member_size(checking *state, const described_member *member, const field_path *parent) {
     field_path size = {parent, "size", 0};
     return member->size == size_of_kind(state, member) ||
-           refuse_invalid(state, &size, "%s is not the size a member of its kind has",
-                          "set %s to sizeof the member, as the header declares it");
+           refuse(state, FAULT_MEMBER_SIZE, &size);
 }
 
 static int check_member_bounds(checking *state, const described_type *type, const described_member *member,
                                const field_path *parent) {
     field_path offset = {parent, "offset", 0};
     return (member->offset <= type->size && member->size <= type->size - member->offset) ||
-           refuse_invalid(state, &offset, "%s puts the member past the end of its struct",
-                          "set %s to offsetof the member, and the struct's size to its sizeof");
+           refuse(state, FAULT_MEMBER_PAST_ITS_STRUCT, &offset);
 }
 
 static int check_member(checking *state, const described_type *type, const described_member *member,
@@ -549,9 +523,7 @@ static int describes_each_once(checking *state, const described_type *type, cons
             const described_member *earlier = &type->members[before];
             if (earlier->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION &&
                 strcmp(earlier->type, member->type) == 0) {
-                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &named,
-                              "%s names a description another member already names",
-                              "give each described definition a DESCRIPTION member of its own, and name it in %s");
+                return refuse(state, FAULT_DESCRIPTION_NAMED_TWICE, &named);
             }
         }
     }
@@ -563,8 +535,7 @@ static int check_type(checking *state, const described_type *type, const field_p
     field_path members = {parent, "members", 0};
     size_t at;
     if (type->first_shape > type->size) {
-        return refuse_invalid(state, &first_shape, "%s lies past the end of its struct",
-                              "set %s to the offset just past the field the first shape ends at");
+        return refuse(state, FAULT_FIRST_SHAPE_PAST_ITS_STRUCT, &first_shape);
     }
     for (at = 0; at < type->member_count; at++) {
         field_path item = {&members, NULL, at};
@@ -605,10 +576,7 @@ static int holds_no_second_filler(checking *state, const weivel_standard_descrip
             field_path member = {&members, NULL, member_at};
             field_path offset = {&member, "offset", 0};
             if (&type->members[member_at] != first && fills_its_struct(type, &type->members[member_at])) {
-                return refuse_invalid(state, &offset,
-                                      "%s lays a second STRUCT member over the whole of its struct, where no C "
-                                      "struct lays two members over each other",
-                                      "set %s to offsetof the member, and its size to its sizeof");
+                return refuse(state, FAULT_SECOND_FILLING_MEMBER, &offset);
             }
         }
     }
@@ -655,11 +623,7 @@ static int holds_nothing_inside_itself(checking *state, const weivel_standard_de
         field_path held = {&members, NULL, filler == NULL ? 0 : (size_t)(filler - type->members)};
         field_path named = {&held, "type", 0};
         if (filler != NULL && comes_back_to(description, type, filler)) {
-            return refuse_invalid(state, &named,
-                                  "%s names a struct that is, or holds by value, the struct holding it, so no "
-                                  "struct of that cycle has a finite size",
-                                  "point at the struct %s names through a POINTER or an ARRAY, as a struct "
-                                  "reaching itself must");
+            return refuse(state, FAULT_STRUCT_IN_ITSELF, &named);
         }
     }
     return 1;
@@ -684,20 +648,16 @@ static int check_parameter(checking *state, const described_operation *operation
                       parameter->release, parameter_kind,     operation};
     field_path kind = {path, "kind", 0};
     if (is_member_only(parameter->kind)) {
-        return refuse_invalid(state, &kind, "%s is DESCRIPTION or DESCRIBED_DEFINITION, which only a member holds",
-                              "describe %s by another kind, or carry the definition and its description in a "
-                              "struct the operation takes or answers");
+        return refuse(state, FAULT_MEMBER_KIND_ON_PARAMETER, &kind);
     }
     if (!check_reference(state, &slot, path)) {
         return 0;
     }
     if (!is_published_role(parameter->role)) {
-        return refuse_invalid(state, &role, "%s is not a role weivel/description.h publishes",
-                              "set %s to INPUT, ANSWER or REFUSAL");
+        return refuse(state, FAULT_ROLE_UNKNOWN, &role);
     }
     return parameter->kind != WEIVEL_STANDARD_DESCRIBED_VALUE || parameter->role != WEIVEL_STANDARD_DESCRIBED_INPUT ||
-           refuse_invalid(state, &kind, "%s is VALUE on an input, which only an answer tree is",
-                          "describe an input value as a POINTER of VALUE in %s");
+           refuse(state, FAULT_VALUE_ON_INPUT, &kind);
 }
 
 static int check_operation(checking *state, const described_type *definition, const described_operation *operation,
@@ -707,12 +667,10 @@ static int check_operation(checking *state, const described_type *definition, co
     field_path parameters = {parent, "parameters", 0};
     size_t at;
     if (!is_published_return(operation->returns)) {
-        return refuse_invalid(state, &returns, "%s is not a return weivel/description.h publishes",
-                              "set %s to STATUS or NOTHING");
+        return refuse(state, FAULT_RETURN_UNKNOWN, &returns);
     }
     if (operation->offset > definition->size || sizeof(void (*)(void)) > definition->size - operation->offset) {
-        return refuse_invalid(state, &offset, "%s puts the operation past the end of the definition's struct",
-                              "set %s to offsetof the operation's function pointer in the definition");
+        return refuse(state, FAULT_OPERATION_PAST_ITS_DEFINITION, &offset);
     }
     for (at = 0; at < operation->parameter_count; at++) {
         field_path item = {&parameters, NULL, at};
@@ -737,32 +695,28 @@ static int may_name_a_type(const reference *slot) {
            slot->kind == WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION;
 }
 
-static int refuse_unused(checking *state, const field_path *parent, const char *key, const char *fix) {
+static int refuse_unused(checking *state, const field_path *parent, const char *key, description_fault fault) {
     field_path path = {parent, key, 0};
-    return refuse_invalid(state, &path, "%s is set, and its kind leaves it unused", fix);
+    return refuse(state, fault, &path);
 }
 
 /** Every field the header says is NULL, or NONE, for a slot's kind is. `may_release` is whether it may name one. */
 static int leaves_unused_fields_empty(checking *state, const reference *slot, int may_release,
                                       const field_path *parent) {
     if (!reaches_an_element(slot->kind) && slot->element != WEIVEL_STANDARD_DESCRIBED_NONE) {
-        return refuse_unused(state, parent, "element", "set %s to NONE: only a POINTER or an ARRAY reaches one");
+        return refuse_unused(state, parent, "element", FAULT_ELEMENT_UNUSED);
     }
     if (!may_name_a_type(slot) && slot->type != NULL) {
-        return refuse_unused(state, parent, "type",
-                             "set %s to NULL: only a struct, a U32 holding an enum, a handle or a definition names a "
-                             "type, and a described definition its description");
+        return refuse_unused(state, parent, "type", FAULT_TYPE_UNUSED);
     }
     if (!is_counted(slot->kind) && slot->count != NULL) {
-        return refuse_unused(state, parent, "count", "set %s to NULL: only texts, bytes or an array is counted");
+        return refuse_unused(state, parent, "count", FAULT_COUNT_UNUSED);
     }
     if (slot->kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION && slot->release != NULL) {
-        return refuse_unused(state, parent, "release",
-                             "set %s to NULL: a definition lives as long as what carried it, so nothing frees it");
+        return refuse_unused(state, parent, "release", FAULT_DEFINITION_RELEASED);
     }
     return may_release || slot->release == NULL ||
-           refuse_unused(state, parent, "release",
-                         "set %s to NULL: only a handle, an answer or a refusal is freed by a release");
+           refuse_unused(state, parent, "release", FAULT_RELEASE_UNUSED);
 }
 
 /** A release named anywhere is one: an operation answering NOTHING, never one answering a status. */
@@ -770,8 +724,7 @@ static int names_a_release(checking *state, const char *release, const field_pat
     field_path path = {parent, "release", 0};
     return release == NULL ||
            operation_named(state->description, release)->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING ||
-           refuse_invalid(state, &path, "%s names an operation answering a status, where a release answers nothing",
-                          "name in %s the release that frees it, an operation answering NOTHING");
+           refuse(state, FAULT_RELEASE_ANSWERS_STATUS, &path);
 }
 
 static int ranges_overlap(size_t first, size_t first_size, size_t second, size_t second_size) {
@@ -787,16 +740,13 @@ static int places_the_context(checking *state, const described_type *type, int i
         return 1;
     }
     if (!is_definition) {
-        return refuse_invalid(state, &kind, "%s is CONTEXT outside the definition's struct, which alone holds one",
-                              "describe %s by the kind of what it holds, or move the context to the definition");
+        return refuse(state, FAULT_CONTEXT_OUTSIDE_DEFINITION, &kind);
     }
     if (++*contexts > 1) {
-        return refuse_invalid(state, &kind, "%s is a second CONTEXT, where the definition holds one",
-                              "describe the definition's one context once, and %s by the kind of what it holds");
+        return refuse(state, FAULT_SECOND_CONTEXT, &kind);
     }
     return member->offset + member->size <= type->first_shape ||
-           refuse_invalid(state, &offset, "%s puts the context past the definition's first shape",
-                          "declare the context, which %s places, inside the definition's first shape");
+           refuse(state, FAULT_CONTEXT_PAST_FIRST_SHAPE, &offset);
 }
 
 /** A definition is size-prefixed: its first member is its `size`, a U32 at offset 0, as weivel_standard_config's is. */
@@ -807,9 +757,10 @@ static int begins_with_its_size(checking *state, const described_type *definitio
         member->offset == 0) {
         return 1;
     }
-    return refuse_invalid(state, member == NULL ? members : &first,
-                          "%s does not begin the definition's struct with its size, a U32 named size at offset 0",
-                          "declare the definition's first member as uint32_t size, and describe it first in %s");
+    if (member != NULL && strcmp(member->name, "size") == 0 && member->kind != WEIVEL_STANDARD_DESCRIBED_U32) {
+        return refuse(state, FAULT_SIZE_OF_OTHER_KIND, &first);
+    }
+    return refuse(state, FAULT_DEFINITION_WITHOUT_SIZE, member == NULL ? members : &first);
 }
 
 static int type_follows_convention(checking *state, const described_type *type, int is_definition,
@@ -848,19 +799,15 @@ static int lays_out_the_definition(checking *state, const weivel_standard_descri
         for (other = 0; other < definition->member_count; other++) {
             const described_member *member = &definition->members[other];
             if (strcmp(member->name, operation->name) == 0) {
-                return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &name,
-                              "%s repeats the name of a member of the definition's struct",
-                              "give %s a name no member of the definition's struct has");
+                return refuse(state, FAULT_OPERATION_NAMED_AS_MEMBER, &name);
             }
             if (ranges_overlap(operation->offset, pointer_size, member->offset, member->size)) {
-                return refuse_invalid(state, &offset, "%s overlaps a data member of the definition's struct",
-                                      "set %s to offsetof the operation's own function pointer");
+                return refuse(state, FAULT_OPERATION_OVER_MEMBER, &offset);
             }
         }
         for (other = 0; other < at; other++) {
             if (ranges_overlap(operation->offset, pointer_size, description->operations[other].offset, pointer_size)) {
-                return refuse_invalid(state, &offset, "%s overlaps an operation listed before it",
-                                      "set %s to offsetof the operation's own function pointer");
+                return refuse(state, FAULT_OPERATION_OVER_OPERATION, &offset);
             }
         }
     }
@@ -886,25 +833,19 @@ static int takes_its_kind_in_its_role(checking *state, const described_parameter
     field_path element = {parent, "element", 0};
     if (parameter->role == WEIVEL_STANDARD_DESCRIBED_INPUT) {
         return is_input_kind(parameter->kind) ||
-               refuse_invalid(state, &kind, "%s is a kind an input does not take",
-                              "describe the input in %s as the context, a scalar, a text, texts, bytes, a pointer, "
-                              "an array, a handle or a definition");
+               refuse(state, FAULT_INPUT_KIND, &kind);
     }
     if (parameter->role == WEIVEL_STANDARD_DESCRIBED_ANSWER) {
         if (!is_answer_kind(parameter->kind)) {
-            return refuse_invalid(state, &kind, "%s is a kind an answer does not take",
-                                  "describe the answer in %s as a scalar, a text, a pointer to a struct, a value "
-                                  "tree, a handle or a definition");
+            return refuse(state, FAULT_ANSWER_KIND, &kind);
         }
         return parameter->kind != WEIVEL_STANDARD_DESCRIBED_POINTER ||
                parameter->element == WEIVEL_STANDARD_DESCRIBED_STRUCT ||
-               refuse_invalid(state, &element, "%s is VALUE on a pointer answer, where an answer tree is a VALUE",
-                              "describe the answer as a VALUE, and %s as NONE");
+               refuse(state, FAULT_ANSWER_POINTER_ELEMENT, &element);
     }
     return (parameter->kind == WEIVEL_STANDARD_DESCRIBED_POINTER &&
             parameter->element == WEIVEL_STANDARD_DESCRIBED_STRUCT) ||
-           refuse_invalid(state, &kind, "%s is not a POINTER of STRUCT, the one form a refusal takes",
-                          "describe the refusal in %s as a POINTER of STRUCT");
+           refuse(state, FAULT_REFUSAL_FORM, &kind);
 }
 
 static int may_name_a_release(const described_parameter *parameter) {
@@ -917,8 +858,7 @@ static int frees_only_what_owns_storage(checking *state, const described_paramet
     field_path release = {parent, "release", 0};
     int owns_nothing = is_scalar(parameter->kind) || parameter->kind == WEIVEL_STANDARD_DESCRIBED_TEXT;
     return parameter->role != WEIVEL_STANDARD_DESCRIBED_ANSWER || !owns_nothing || parameter->release == NULL ||
-           refuse_invalid(state, &release, "%s names a release for a scalar or a text answer, which owns nothing",
-                          "set %s to NULL");
+           refuse(state, FAULT_RELEASE_OF_NOTHING_OWNED, &release);
 }
 
 static int carries_a_text(const described_type *type, const char *name) {
@@ -939,12 +879,10 @@ static int refuses_with_texts(checking *state, const described_parameter *parame
     }
     type = type_named(state->description, parameter->type);
     if (!carries_a_text(type, "detail")) {
-        return refuse_invalid(state, &type_path, "%s names a struct carrying no TEXT member named detail",
-                              "name in %s a refusal struct carrying `detail` and `fix` texts");
+        return refuse(state, FAULT_REFUSAL_WITHOUT_DETAIL, &type_path);
     }
     return carries_a_text(type, "fix") ||
-           refuse_invalid(state, &type_path, "%s names a struct carrying no TEXT member named fix",
-                          "name in %s a refusal struct carrying `detail` and `fix` texts");
+           refuse(state, FAULT_REFUSAL_WITHOUT_FIX, &type_path);
 }
 
 static int parameter_follows_convention(checking *state, const described_parameter *parameter, size_t at,
@@ -953,8 +891,7 @@ static int parameter_follows_convention(checking *state, const described_paramet
     reference slot = {parameter->kind, parameter->element, parameter->type, parameter->count, parameter->release,
                       NULL, NULL};
     if (at > 0 && parameter->kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT) {
-        return refuse_invalid(state, &kind, "%s is CONTEXT past the first parameter, the one the context is",
-                              "describe %s by the kind of what it is");
+        return refuse(state, FAULT_CONTEXT_NOT_FIRST, &kind);
     }
     return takes_its_kind_in_its_role(state, parameter, parent) &&
            leaves_unused_fields_empty(state, &slot, may_name_a_release(parameter), parent) &&
@@ -966,13 +903,18 @@ static int takes_the_context_first(checking *state, const described_operation *o
     field_path parameters = {parent, "parameters", 0};
     field_path first = {&parameters, NULL, 0};
     field_path kind = {&first, "kind", 0};
+    field_path role = {&first, "role", 0};
     if (operation->parameter_count == 0) {
-        return refuse_invalid(state, &parameters, "%s is empty, where every operation takes the context first",
-                              "describe the context as the first of %s");
+        return refuse(state, FAULT_NO_PARAMETER, &parameters);
     }
-    return operation->parameters[0].kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT ||
-           refuse_invalid(state, &kind, "%s is not CONTEXT, which every operation takes first",
-                          "describe the context as the operation's first parameter, so %s is CONTEXT");
+    if (operation->parameters[0].kind == WEIVEL_STANDARD_DESCRIBED_CONTEXT) {
+        return operation->parameters[0].role == WEIVEL_STANDARD_DESCRIBED_INPUT ||
+               refuse(state, FAULT_CONTEXT_ROLE, &role);
+    }
+    return refuse(state,
+                  strcmp(operation->parameters[0].name, "context") == 0 ? FAULT_CONTEXT_OF_OTHER_KIND
+                                                                       : FAULT_FIRST_IS_NO_CONTEXT,
+                  &kind);
 }
 
 /** A status operation's refusal, when it takes one, is its last parameter, and it takes no second. */
@@ -983,8 +925,7 @@ static int refuses_last(checking *state, const described_operation *operation, c
         field_path item = {&parameters, NULL, at};
         field_path role = {&item, "role", 0};
         if (operation->parameters[at].role == WEIVEL_STANDARD_DESCRIBED_REFUSAL) {
-            return refuse_invalid(state, &role, "%s is a REFUSAL before the operation's last parameter",
-                                  "take the one refusal last, so no parameter follows %s");
+            return refuse(state, FAULT_REFUSAL_NOT_LAST, &role);
         }
     }
     return 1;
@@ -993,9 +934,7 @@ static int refuses_last(checking *state, const described_operation *operation, c
 static int frees_one_thing(checking *state, const described_operation *operation, const field_path *parent) {
     field_path parameters = {parent, "parameters", 0};
     return operation->parameter_count == 2 ||
-           refuse_invalid(state, &parameters,
-                          "%s is not two parameters, where a release takes the context and the one thing it frees",
-                          "describe %s as the context and the one thing the release frees");
+           refuse(state, FAULT_RELEASE_PARAMETERS, &parameters);
 }
 
 /** A definition lives as long as what carried it, so no release is handed one. */
@@ -1006,8 +945,7 @@ static int frees_no_definition(checking *state, const described_operation *opera
         field_path item = {&parameters, NULL, at};
         field_path kind = {&item, "kind", 0};
         if (operation->parameters[at].kind == WEIVEL_STANDARD_DESCRIBED_DEFINITION) {
-            return refuse_invalid(state, &kind, "%s is DEFINITION in a release, which frees nothing a definition is",
-                                  "describe the release in %s as freeing an answer, a refusal or a handle");
+            return refuse(state, FAULT_RELEASE_TAKES_DEFINITION, &kind);
         }
     }
     return 1;
@@ -1072,12 +1010,10 @@ static int blocks_only_in_operations(checking *state, const weivel_standard_desc
         field_path item = {&list, NULL, at};
         const described_operation *operation = operation_named(description, description->blocking[at]);
         if (operation == NULL) {
-            return refuse_invalid(state, &item, "%s names an operation the description does not hold",
-                                  "name in %s an operation as the description's operations list it");
+            return refuse(state, FAULT_OPERATION_UNKNOWN, &item);
         }
         if (operation->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
-            return refuse_invalid(state, &item, "%s names a release, which never blocks",
-                                  "name in %s an operation answering a status, or take the release out of it");
+            return refuse(state, FAULT_BLOCKING_RELEASE, &item);
         }
     }
     return 1;
@@ -1115,17 +1051,13 @@ static int borrows_only_where_lent(checking *state, const weivel_standard_descri
         field_path item = {&list, NULL, at};
         const described_operation *operation = operation_named(description, description->borrowing[at]);
         if (operation == NULL) {
-            return refuse_invalid(state, &item, "%s names an operation the description does not hold",
-                                  "name in %s an operation as the description's operations list it");
+            return refuse(state, FAULT_OPERATION_UNKNOWN, &item);
         }
         if (operation->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
-            return refuse_invalid(state, &item, "%s names a release, which is handed no definition",
-                                  "name in %s an operation answering a status, or take the release out of it");
+            return refuse(state, FAULT_BORROWING_RELEASE, &item);
         }
         if (!lends_a_definition(reach, operation)) {
-            return refuse_invalid(state, &item, "%s names an operation handed no definition",
-                                  "name in %s an operation taking a DEFINITION input, directly or in a struct an input "
-                                  "points at");
+            return refuse(state, FAULT_BORROWS_NOTHING, &item);
         }
     }
     return 1;
@@ -1146,10 +1078,7 @@ static int refuses_without_definitions(checking *state, const weivel_standard_de
             field_path type = {&parameter, "type", 0};
             if (described->parameters[at].role == WEIVEL_STANDARD_DESCRIBED_REFUSAL &&
                 definition_reach_of(reach, &described->parameters[at], REACHES_A_DESCRIPTION_TOO)) {
-                return refuse_invalid(state, &type,
-                                      "%s names a refusal struct reaching a definition or a description, which "
-                                      "nothing could keep alive once the refusal is released",
-                                      "carry in the struct %s names texts and scalars, never a definition");
+                return refuse(state, FAULT_REFUSAL_REACHES_DEFINITION, &type);
             }
         }
     }
@@ -1192,24 +1121,15 @@ typedef struct input_walk {
 } input_walk;
 
 static int refuse_uncopiable(input_walk *walk) {
-    return refuse_invalid(walk->state, walk->cancelling,
-                          "%s names an operation taking an input no copy can fill, which would hand a running call's "
-                          "holdings to a second call",
-                          "take in the operation %s names only scalars, TEXTs and POINTERs to structs of them, no "
-                          "struct reaching itself");
+    return refuse(walk->state, FAULT_INPUT_NOT_COPIABLE, walk->cancelling);
 }
 
 static int refuse_reached_twice(input_walk *walk, const field_path *reference) {
-    return refuse_invalid(walk->state, reference,
-                          "%s points at a struct the cancelling operation's inputs reach already, and a cancel's "
-                          "inputs reach each struct once",
-                          "point %s at a struct no other input or member of the cancelling operation reaches");
+    return refuse(walk->state, FAULT_INPUT_REACHED_TWICE, reference);
 }
 
 static int refuse_too_deep(input_walk *walk, const field_path *reference) {
-    return refuse_invalid(walk->state, reference,
-                          "%s points at a struct deeper below the cancelling operation's inputs than a cancel copies",
-                          "point %s at a struct that lies less deep, or take what it holds as an input of its own");
+    return refuse(walk->state, FAULT_INPUT_TOO_DEEP, reference);
 }
 
 static int walks_struct(input_walk *walk, const described_type *type, const struct_trail *outer);
@@ -1335,16 +1255,13 @@ static int cancels_by_an_operation(checking *state, const weivel_standard_descri
     field_path path = {item, "operation", 0};
     const described_operation *operation = operation_named(description, cancel->operation);
     if (operation == NULL) {
-        return refuse_invalid(state, &path, "%s names an operation the description does not hold",
-                              "name in %s an operation as the description's operations list it");
+        return refuse(state, FAULT_OPERATION_UNKNOWN, &path);
     }
     if (operation->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
-        return refuse_invalid(state, &path, "%s names a release, which cancels nothing",
-                              "name in %s an operation answering a status");
+        return refuse(state, FAULT_CANCELLING_RELEASE, &path);
     }
     if (is_named_in(description->blocking, description->blocking_count, cancel->operation)) {
-        return refuse_invalid(state, &path, "%s names a blocking operation, and a drop runs a cancel without waiting",
-                              "name in %s an operation that answers without waiting, or take it out of `blocking`");
+        return refuse(state, FAULT_CANCELLING_BLOCKS, &path);
     }
     return counts_input_leaves(state, description, operation, &path, leaves);
 }
@@ -1354,16 +1271,13 @@ static int cancels_an_operation(checking *state, const weivel_standard_descripti
     field_path path = {item, "cancelled", 0};
     const described_operation *cancelled = operation_named(description, cancel->cancelled);
     if (cancelled == NULL) {
-        return refuse_invalid(state, &path, "%s names an operation the description does not hold",
-                              "name in %s an operation as the description's operations list it");
+        return refuse(state, FAULT_OPERATION_UNKNOWN, &path);
     }
     if (cancelled->returns != WEIVEL_STANDARD_DESCRIBED_STATUS) {
-        return refuse_invalid(state, &path, "%s names a release, which is never a running call",
-                              "name in %s an operation answering a status");
+        return refuse(state, FAULT_CANCELLED_RELEASE, &path);
     }
     if (strcmp(cancel->cancelled, cancel->operation) == 0) {
-        return refuse_invalid(state, &path, "%s names the cancelling operation, and an operation never cancels itself",
-                              "name in %s an operation other than the cancelling one");
+        return refuse(state, FAULT_CANCELS_ITSELF, &path);
     }
     return 1;
 }
@@ -1376,15 +1290,10 @@ static int cancels_once(checking *state, const weivel_standard_description *desc
     size_t before;
     for (before = 0; before < at; before++) {
         if (strcmp(description->cancels[before].operation, description->cancels[at].operation) == 0) {
-            return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &operation,
-                          "%s names an operation another cancel names, and an operation cancels at most one",
-                          "give the operation %s names one cancel");
+            return refuse(state, FAULT_CANCELS_TWO, &operation);
         }
         if (strcmp(description->cancels[before].cancelled, description->cancels[at].cancelled) == 0) {
-            return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &cancelled,
-                          "%s names an operation another cancel cancels, and a running call is cancelled by one "
-                          "operation at most",
-                          "cancel the operation %s names by one operation");
+            return refuse(state, FAULT_CANCELLED_TWICE, &cancelled);
         }
     }
     return 1;
@@ -1404,25 +1313,19 @@ static int copies_one_leaf(checking *state, const weivel_standard_description *d
     size_t before;
     if (!described_path_resolve(description, operation_named(description, cancel->operation), cancel->copies[at].to,
                                 &filled)) {
-        return refuse_invalid(state, &to, "%s names no scalar or TEXT the cancelling operation takes",
-                              "name in %s an input of the cancelling operation, then a member of each struct an "
-                              "input points at, ending at a scalar or a TEXT that is no leading `size`");
+        return refuse(state, FAULT_FILLS_NOTHING, &to);
     }
     for (before = 0; before < at; before++) {
         if (strcmp(cancel->copies[before].to, cancel->copies[at].to) == 0) {
-            return refuse(state, WEIVEL_STANDARD_REFUSAL_DUPLICATE, &to, "%s names an input another copy fills",
-                          "fill each input once, so %s names it alone");
+            return refuse(state, FAULT_FILLED_TWICE, &to);
         }
     }
     if (!described_path_resolve(description, operation_named(description, cancel->cancelled),
                                 cancel->copies[at].from, &read)) {
-        return refuse_invalid(state, &from, "%s names no scalar or TEXT the cancelled operation takes",
-                              "name in %s an input of the cancelled operation, then a member of each struct an input "
-                              "points at, ending at a scalar or a TEXT that is no leading `size`");
+        return refuse(state, FAULT_COPIES_NOTHING, &from);
     }
     if (read.kind != filled.kind || !same_type(read.type, filled.type)) {
-        return refuse_invalid(state, &from, "%s names an input of another kind or type than the one it fills",
-                              "name in %s an input of the kind, and for a U32 the type, its `to` names");
+        return refuse(state, FAULT_COPIES_OTHER_KIND, &from);
     }
     return 1;
 }
@@ -1443,8 +1346,7 @@ static int check_cancel(checking *state, const weivel_standard_description *desc
         }
     }
     return cancel->copy_count == leaves ||
-           refuse_invalid(state, &copies, "%s leaves a scalar or TEXT of the cancelling operation uncopied",
-                          "name in %s a copy for every scalar and TEXT the cancelling operation takes");
+           refuse(state, FAULT_LEFT_UNCOPIED, &copies);
 }
 
 static int cancels_running_calls(checking *state, const weivel_standard_description *description) {
@@ -1486,16 +1388,14 @@ static int checks_every_nested(checking *state, const weivel_standard_descriptio
         weivel_standard_description own;
         checking nested;
         if (encloses(state, description->definitions[at])) {
-            return refuse_invalid(state, &item, "%s is a description that holds it, so it nests itself",
-                                  "point %s at the description of another definition, never at one holding it");
+            return refuse(state, FAULT_NESTS_ITSELF, &item);
         }
         if (state->depth >= WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT) {
-            return refuse_invalid(state, &item, "%s nests deeper than WEIVEL_STANDARD_DESCRIPTION_DEPTH_LIMIT",
-                                  "nest %s no deeper than the limit");
+            return refuse(state, FAULT_NESTS_TOO_DEEP, &item);
         }
         weivel_standard_sized_read(&own, sizeof own, description->definitions[at]);
         nested.description = &own;
-        nested.refusal = state->refusal;
+        nested.finding = state->finding;
         nested.status = WEIVEL_STATUS_OK;
         nested.root = &item;
         nested.depth = state->depth + 1;
@@ -1531,8 +1431,7 @@ static int check_described(checking *state, const weivel_standard_description *d
     }
     definition = type_named(description, description->definition);
     if (definition == NULL) {
-        return refuse_invalid(state, &definition_path, "%s names a struct the description does not hold",
-                              "add the definition's struct to the description's types");
+        return refuse(state, FAULT_DEFINITION_WITHOUT_STRUCT, &definition_path);
     }
     for (at = 0; at < description->type_count; at++) {
         field_path item = {&types, NULL, at};
@@ -1553,10 +1452,36 @@ static int check_described(checking *state, const weivel_standard_description *d
            keeps_definitions_apart(state, description) && checks_every_nested(state, description);
 }
 
-weivel_status weivel_standard_description_check(const weivel_standard_description *description,
-                                                 weivel_standard_refusal *refusal) {
+weivel_status description_find_fault(const weivel_standard_description *description, description_finding *finding) {
     weivel_standard_description own;
     checking state;
+    weivel_standard_sized_read(&own, sizeof own, description);
+    state.description = &own;
+    state.finding = finding;
+    state.status = WEIVEL_STATUS_OK;
+    state.root = NULL;
+    state.depth = 0;
+    state.given = description;
+    state.enclosing = NULL;
+    check_described(&state, &own);
+    return state.status;
+}
+
+/** Tells a fault to whoever filled the struct, in its words, and takes the path. */
+static weivel_status refuse_the_struct(weivel_standard_refusal *refusal, const description_finding *found) {
+    const described_fault *fault = description_fault_told(found->fault);
+    weivel_standard_refusal_texts texts = {NULL, NULL, NULL};
+    texts.path = found->path;
+    texts.detail = weivel_standard_format_text(fault->in_the_struct.detail, found->path);
+    texts.fix = weivel_standard_format_text(fault->in_the_struct.fix, found->path);
+    return weivel_standard_fill_refusal(refusal, fault->code, texts) ? WEIVEL_STATUS_MALFORMED
+                                                                     : WEIVEL_STATUS_OUT_OF_MEMORY;
+}
+
+weivel_status weivel_standard_description_check(const weivel_standard_description *description,
+                                                 weivel_standard_refusal *refusal) {
+    description_finding found = {FAULT_NAME_MISSING, NULL};
+    weivel_status status;
     if (weivel_standard_refusal_is_unusable(refusal)) {
         return WEIVEL_STATUS_MALFORMED;
     }
@@ -1570,14 +1495,6 @@ weivel_status weivel_standard_description_check(const weivel_standard_descriptio
                                            "its first shape",
                                            "set the description's size to its sizeof, as the library compiled it");
     }
-    weivel_standard_sized_read(&own, sizeof own, description);
-    state.description = &own;
-    state.refusal = refusal;
-    state.status = WEIVEL_STATUS_OK;
-    state.root = NULL;
-    state.depth = 0;
-    state.given = description;
-    state.enclosing = NULL;
-    check_described(&state, &own);
-    return state.status;
+    status = description_find_fault(description, refusal == NULL ? NULL : &found);
+    return found.path == NULL ? status : refuse_the_struct(refusal, &found);
 }

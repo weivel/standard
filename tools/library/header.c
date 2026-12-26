@@ -3,10 +3,15 @@
 #include <string.h>
 
 #include "allocation.h"
+#include "checked.h"
 #include "contract_origins.h"
 #include "declared.h"
+#include "patterns.h"
 
 #include "weivel/descriptions.h"
+
+/** What operations answer unless the request names another type. */
+#define OWN_STATUS "weivel_status"
 
 typedef enum name_kind { NAME_OF_STRUCT, NAME_OF_ENUM, NAME_OF_ENTRY, NAME_OF_HANDLE } name_kind;
 
@@ -15,13 +20,16 @@ typedef struct declared_name {
     const char *name;
     name_kind kind;
     declared_text text;
-    /** The header of the standard's declaring it, NULL for one of the library's own. */
+    /** The other header declaring it, NULL for one this header declares. */
     const char *include;
     int is_used;
+    /** Left to its header by the request, so what that declares is held to the text. */
+    int is_left;
     /** The id of the contract a definition is, NULL for any other struct. */
     const char *contract;
     const weivel_standard_description *description;
     const weivel_standard_described_type *type;
+    const weivel_standard_described_enum *enumeration;
     /** The structs it needs, `need_count` of the list's from `first_need` on. */
     size_t first_need;
     size_t need_count;
@@ -40,6 +48,7 @@ typedef struct struct_need {
 
 typedef struct header_making {
     const weivel_standard_contracts *contracts;
+    const header_request *request;
     written_text *why;
     declared_name *names;
     size_t count;
@@ -134,7 +143,7 @@ static int add_struct(header_making *state, const weivel_standard_description *d
     named.contract = strcmp(type->name, description->definition) == 0 ? contract : NULL;
     named.description = description;
     named.type = type;
-    declare_struct(&named.text, description, type);
+    declare_struct(&named.text, description, type, type->name, OWN_STATUS);
     if (!add_name(state, &named)) {
         return 0;
     }
@@ -154,6 +163,7 @@ static int add_enum(header_making *state, const weivel_standard_described_enum *
     named.name = described->name;
     named.kind = NAME_OF_ENUM;
     named.include = include;
+    named.enumeration = described;
     declare_enum(&named.text, described);
     if (!add_name(state, &named)) {
         return 0;
@@ -193,8 +203,8 @@ static int add_description(header_making *state, const weivel_standard_descripti
     const char *reserved = declared_reserved_name(description);
     size_t at;
     if (reserved != NULL) {
-        written_put(state->why, "`%s` is a word of C or of the standard's headers, and `%s` gives it to something else. "
-                    "Fix: give it another name",
+        written_put(state->why, "`%s` is a word of C, of C++ or of the standard's headers, and `%s` gives it to "
+                    "something else. Fix: give it another name",
                     reserved, description->definition);
         return 0;
     }
@@ -242,6 +252,153 @@ static int add_every_name(header_making *state) {
         }
     }
     return 1;
+}
+
+/* What other headers declare. */
+
+static int refuse_header(header_making *state, const declared_elsewhere *named) {
+    written_put(state->why,
+                "`%s` is no header an #include can name. Fix: write its path as it stands between the quotes, with `/` "
+                "between folders",
+                named->header);
+    return 0;
+}
+
+static int is_header(const char *header) {
+    size_t at;
+    for (at = 0; header[at] != '\0'; at++) {
+        if ((unsigned char)header[at] < 0x20 || header[at] == '"' || header[at] == '\\') {
+            return 0;
+        }
+    }
+    return at > 0;
+}
+
+/** Leaves the type to its header, once, and never one the standard's headers declare. */
+static int leave_type(header_making *state, const declared_elsewhere *named) {
+    declared_name *name = find_name(state, named->type);
+    if (!is_header(named->header)) {
+        return refuse_header(state, named);
+    }
+    if (name == NULL || name->kind == NAME_OF_ENTRY || (name->include != NULL && !name->is_used)) {
+        written_put(state->why, "no contract names a type `%s`. Fix: name a struct, an enum or a handle of the text",
+                    named->type);
+        return 0;
+    }
+    if (name->include != NULL) {
+        written_put(state->why, "`%s` comes from \"%s\" already. Fix: name the type once, and none of the standard's",
+                    named->type, name->include);
+        return 0;
+    }
+    name->include = named->header;
+    name->is_used = 1;
+    name->is_left = 1;
+    return 1;
+}
+
+/** An enum stays, since a struct holds its number as a uint32_t and the header declaring the struct may not know it. */
+static size_t take_along(header_making *state, const char *type, const char *include, size_t *waiting, size_t count) {
+    declared_name *name = type == NULL ? NULL : find_name(state, type);
+    if (name != NULL && name->include == NULL && name->kind != NAME_OF_ENUM) {
+        name->include = include;
+        name->is_left = 1;
+        waiting[count++] = (size_t)(name - state->names);
+    }
+    return count;
+}
+
+/** The type of a member is that of its struct but for a described definition, which names the member beside it. */
+static size_t take_members_along(header_making *state, const declared_name *name, size_t *waiting, size_t count) {
+    size_t at;
+    for (at = 0; at < name->type->member_count; at++) {
+        const weivel_standard_described_member *member = &name->type->members[at];
+        if (member->kind != WEIVEL_STANDARD_DESCRIBED_DESCRIBED_DEFINITION) {
+            count = take_along(state, member->type, name->include, waiting, count);
+        }
+    }
+    return count;
+}
+
+static size_t take_operations_along(header_making *state, const declared_name *name, size_t *waiting, size_t count) {
+    const weivel_standard_description *description = name->description;
+    size_t operation;
+    size_t at;
+    if (strcmp(name->name, description->definition) != 0) {
+        return count;
+    }
+    for (operation = 0; operation < description->operation_count; operation++) {
+        const weivel_standard_described_operation *described = &description->operations[operation];
+        for (at = 0; at < described->parameter_count; at++) {
+            count = take_along(state, described->parameters[at].type, name->include, waiting, count);
+        }
+    }
+    return count;
+}
+
+/** Leaves to its header every struct and handle the one named is made of, but for one named with a header itself. */
+static void leave_what_it_is_made_of(header_making *state, const char *type, size_t *waiting) {
+    size_t count = 0;
+    waiting[count++] = (size_t)(find_name(state, type) - state->names);
+    while (count > 0) {
+        const declared_name *name = &state->names[waiting[--count]];
+        if (name->kind == NAME_OF_STRUCT) {
+            count = take_members_along(state, name, waiting, count);
+            count = take_operations_along(state, name, waiting, count);
+        }
+    }
+}
+
+/** An enum of the text may be the status when the request leaves it to a header too. */
+static int is_name_of_the_text(const header_making *state, const char *type) {
+    const declared_name *name = find_name(state, type);
+    return name != NULL && !(name->is_left && name->kind == NAME_OF_ENUM);
+}
+
+static int check_status(header_making *state) {
+    const declared_elsewhere *status = &state->request->status;
+    if (status->type == NULL) {
+        return 1;
+    }
+    if (!is_header(status->header)) {
+        return refuse_header(state, status);
+    }
+    if (!weivel_standard_matches_identifier(status->type, strlen(status->type))) {
+        written_put(state->why, "`%s` is no name of a type. Fix: name the type operations answer", status->type);
+        return 0;
+    }
+    if (declared_is_reserved(status->type)) {
+        written_put(state->why, "`%s` is a word of C, of C++ or of the standard's headers, and no status of your own. "
+                    "Fix: name the type your header declares, or leave `--status` out to answer `weivel_status`",
+                    status->type);
+        return 0;
+    }
+    if (is_name_of_the_text(state, status->type)) {
+        written_put(state->why, "`%s` is declared by a contract or by the standard, and is no status. Fix: name the "
+                    "type your header declares for what operations answer",
+                    status->type);
+        return 0;
+    }
+    return 1;
+}
+
+static int leave_every_type(header_making *state) {
+    const header_request *request = state->request;
+    size_t *waiting;
+    size_t at;
+    for (at = 0; at < request->type_count; at++) {
+        if (!leave_type(state, &request->types[at])) {
+            return 0;
+        }
+    }
+    waiting = weivel_standard_memory_allocate_zeroed(state->count + 1, sizeof *waiting);
+    if (waiting == NULL) {
+        return out_of_memory(state);
+    }
+    for (at = 0; at < request->type_count; at++) {
+        leave_what_it_is_made_of(state, request->types[at].type, waiting);
+    }
+    weivel_standard_memory_release(waiting);
+    return check_status(state);
 }
 
 /* What each struct needs. */
@@ -393,10 +550,13 @@ static int uses_include(const header_making *state, const char *include) {
     return 0;
 }
 
+/** Whether a struct the header spells holds `type`: one of its own, or the copy of one left to another header. */
 static int spells(const header_making *state, const char *type) {
     size_t at;
     for (at = 0; at < state->count; at++) {
-        if (is_own(&state->names[at], NAME_OF_STRUCT) && strstr(state->names[at].text.body.bytes, type) != NULL) {
+        const declared_name *name = &state->names[at];
+        int is_spelled = name->kind == NAME_OF_STRUCT && (name->include == NULL || name->is_left);
+        if (is_spelled && strstr(name->text.body.bytes, type) != NULL) {
             return 1;
         }
     }
@@ -409,11 +569,23 @@ static void put_include(written_text *text, const char *include, int is_needed) 
     }
 }
 
-static void put_guard(written_text *text, const char *directive, const char *id) {
-    written_put(text, "%s WEIVEL_CONTRACTS_", directive);
-    for (; *id != '\0'; id++) {
-        written_put(text, "%c", *id >= 'a' && *id <= 'z' ? *id - 'a' + 'A' : *id == '.' || *id == '-' ? '_' : *id);
+/** The headers of the request in its order, the status's last, each once. */
+static void put_requested_includes(const header_making *state, written_text *text) {
+    const header_request *request = state->request;
+    size_t at;
+    for (at = 0; at <= request->type_count; at++) {
+        const char *header = at < request->type_count ? request->types[at].header : request->status.header;
+        size_t before = 0;
+        while (header != NULL && before < at && strcmp(request->types[before].header, header) != 0) {
+            before++;
+        }
+        put_include(text, header, header != NULL && before == at);
     }
+}
+
+static void put_guard(written_text *text, const char *directive, const char *id) {
+    written_put(text, "%s ", directive);
+    checked_put_macro(text, id);
     written_put(text, "_H\n");
 }
 
@@ -423,11 +595,36 @@ static void put_beginning(const header_making *state, written_text *text) {
     put_guard(text, "#ifndef", id);
     put_guard(text, "#define", id);
     written_put(text, "\n#include <stddef.h>\n#include <stdint.h>\n\n");
-    put_include(text, "weivel/core.h", 1);
+    put_include(text, "weivel/core.h", state->request->status.type == NULL);
     put_include(text, "weivel/description.h", spells(state, "weivel_standard_description "));
     put_include(text, "weivel/events.h", uses_include(state, "weivel/events.h"));
     put_include(text, "weivel/services.h", uses_include(state, "weivel/services.h"));
     put_include(text, "weivel/value.h", spells(state, "weivel_standard_value"));
+    put_requested_includes(state, text);
+}
+
+/** Holds what the headers of the request declare to what the text says of it. */
+static void put_checks(const header_making *state, written_text *text) {
+    size_t count = 0;
+    const char *id = weivel_standard_contracts_all(state->contracts, &count)[0].id;
+    const char *status = state->request->status.type;
+    size_t at;
+    if (status == NULL && state->request->type_count == 0) {
+        return;
+    }
+    checked_begin(text, id);
+    if (status != NULL) {
+        checked_status(text, id, status);
+    }
+    for (at = 0; at < state->count; at++) {
+        const declared_name *name = &state->names[at];
+        if (name->is_left && name->kind == NAME_OF_ENUM) {
+            checked_enum(text, id, name->enumeration);
+        } else if (name->is_left && name->kind == NAME_OF_STRUCT) {
+            checked_struct(text, id, name->description, name->type, status == NULL ? OWN_STATUS : status);
+        }
+    }
+    checked_end(text, id);
 }
 
 static void put_ahead(const header_making *state, written_text *text) {
@@ -442,28 +639,46 @@ static void put_ahead(const header_making *state, written_text *text) {
     }
 }
 
-static void put_declaration(written_text *text, const declared_name *name) {
+/** A struct is compared with its other copies while it answers weivel's status, and spelled anew with another. */
+static void put_body(const header_making *state, written_text *text, const declared_name *name) {
+    const char *status = state->request->status.type;
+    declared_text spelled;
+    if (name->kind != NAME_OF_STRUCT || status == NULL) {
+        written_put(text, "%s", name->text.body.bytes);
+        return;
+    }
+    memset(&spelled, 0, sizeof spelled);
+    declare_struct(&spelled, name->description, name->type, name->name, status);
+    text->failed = text->failed || spelled.doc.failed || spelled.body.failed;
+    if (!text->failed) {
+        written_put(text, "%s", spelled.body.bytes);
+    }
+    declared_release(&spelled);
+}
+
+static void put_declaration(const header_making *state, written_text *text, const declared_name *name) {
     written_put(text, "\n");
     if (name->contract != NULL) {
         written_put(text, "/** The contract `%s`. %s */\n", name->contract, name->text.doc.bytes);
     } else if (name->text.doc.length > 0) {
         written_put(text, "/** %s */\n", name->text.doc.bytes);
     }
-    written_put(text, "%s", name->text.body.bytes);
+    put_body(state, text, name);
 }
 
 static void put_header(const header_making *state, written_text *text) {
     size_t at;
     put_beginning(state, text);
+    put_checks(state, text);
     put_ahead(state, text);
     for (at = 0; at < state->count; at++) {
         if (is_own(&state->names[at], NAME_OF_ENUM)) {
-            put_declaration(text, &state->names[at]);
+            put_declaration(state, text, &state->names[at]);
         }
     }
     for (at = 0; at < state->placed; at++) {
         if (is_own(&state->names[state->order[at]], NAME_OF_STRUCT)) {
-            put_declaration(text, &state->names[state->order[at]]);
+            put_declaration(state, text, &state->names[state->order[at]]);
         }
     }
     written_put(text, "\n#endif\n");
@@ -480,13 +695,16 @@ static void release_making(header_making *state) {
     weivel_standard_memory_release(state->path);
 }
 
-int library_header(const weivel_standard_contracts *contracts, written_text *text, written_text *why) {
+int library_header(const weivel_standard_contracts *contracts, const header_request *request, written_text *text,
+                   written_text *why) {
     header_making state;
     int is_made;
     memset(&state, 0, sizeof state);
     state.contracts = contracts;
+    state.request = request;
     state.why = why;
-    is_made = add_every_name(&state) && add_every_need(&state) && place_every_struct(&state);
+    is_made = add_every_name(&state) && leave_every_type(&state) && add_every_need(&state) &&
+              place_every_struct(&state);
     if (is_made) {
         put_header(&state, text);
         why->failed = why->failed || text->failed;

@@ -5,6 +5,7 @@
 #include "contract_places.h"
 #include "contract_origins.h"
 #include "contract_reading.h"
+#include "description_faults.h"
 #include "report.h"
 
 #include <string.h>
@@ -94,35 +95,49 @@ static int lay_out_definition(contract_reading *state, const contract_definition
 
 /* One contract. */
 
-/** The check names a place by position, so its refusal is told with the number of that place's line in front. */
+/**
+ * Tells a fault in the words of the text, at the number of its line, since the check names a place by position; takes
+ * the path. A fault no text should hold is told in the words of the struct.
+ */
 static int refuse_description(contract_reading *state, size_t begins, const weivel_standard_contract *contract,
-                              const weivel_standard_refusal *found) {
+                              const description_finding *found) {
     const contract_line *line = contract_line_at(&state->text, begins, contract->description, found->path);
+    const described_fault *fault = description_fault_told(found->fault);
+    int is_in_a_text = fault->in_a_text.detail != NULL;
+    const fault_words *words = is_in_a_text ? &fault->in_a_text : &fault->in_the_struct;
+    char *place =
+        is_in_a_text ? contract_place_told(line, found->path) : weivel_standard_format_text("%s", found->path);
+    char *detail = place == NULL ? NULL : weivel_standard_format_text(words->detail, place);
     weivel_standard_refusal_texts texts = {NULL, NULL, NULL};
-    state->text.status = WEIVEL_STATUS_REFUSED;
-    if (state->text.refusal == NULL) {
-        return 0;
+    int is_filled;
+    texts.path = found->path;
+    if (detail != NULL) {
+        texts.detail = weivel_standard_format_text("line %lu, in the contract `%s`: %s", (unsigned long)line->number,
+                                                   contract->id, detail);
+        texts.fix = weivel_standard_format_text(words->fix, place);
     }
-    texts.path = weivel_standard_format_text("%s", found->path);
-    texts.detail = weivel_standard_format_text("line %lu, in the contract `%s`: %s", (unsigned long)line->number,
-                                               contract->id, found->detail);
-    texts.fix = weivel_standard_format_text("%s", found->fix);
-    return weivel_standard_fill_refusal(state->text.refusal, found->code, texts)
-               ? 0
-               : contract_text_out_of_memory(&state->text);
+    weivel_standard_memory_release(place);
+    weivel_standard_memory_release(detail);
+    is_filled = weivel_standard_fill_refusal(state->text.refusal, fault->code, texts);
+    state->text.status = WEIVEL_STATUS_REFUSED;
+    return is_filled ? 0 : contract_text_out_of_memory(&state->text);
 }
 
 static int check_description(contract_reading *state, size_t begins, const weivel_standard_contract *contract) {
-    weivel_standard_refusal found = WEIVEL_INIT(weivel_standard_refusal);
-    weivel_status status = weivel_standard_description_check(contract->description, &found);
-    int passed = status == WEIVEL_STATUS_OK;
-    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
-        contract_text_out_of_memory(&state->text);
-    } else if (!passed) {
-        refuse_description(state, begins, contract, &found);
+    description_finding found = {FAULT_NAME_MISSING, NULL};
+    weivel_status status =
+        description_find_fault(contract->description, state->text.refusal == NULL ? NULL : &found);
+    if (status == WEIVEL_STATUS_OK) {
+        return 1;
     }
-    weivel_standard_refusal_release(&found);
-    return passed;
+    if (status == WEIVEL_STATUS_OUT_OF_MEMORY) {
+        return contract_text_out_of_memory(&state->text);
+    }
+    if (found.path != NULL) {
+        return refuse_description(state, begins, contract, &found);
+    }
+    state->text.status = WEIVEL_STATUS_REFUSED;
+    return 0;
 }
 
 static int answers_another(const weivel_standard_contracts *set, const char *function) {

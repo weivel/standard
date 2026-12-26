@@ -609,7 +609,7 @@ int main(int argument_count, char **arguments) {
     names_a_function_it_does_not_export(library);
     refuses_a_broken_text(library, "described_broken_count_contracts", "count");
     refuses_a_broken_text(library, "described_broken_definition_contracts",
-                          "names a definition no description of `definitions` defines");
+                          "names a definition its contract does not hold");
     refuses_a_broken_text(library, "described_cut_off_contracts", "end");
     refuses_a_broken_text(library, "described_newer_contracts", "form 2");
     publishes_one_contract_alone(library);

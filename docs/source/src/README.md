@@ -16,8 +16,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [contract_nesting.c](../../../src/contract_nesting.c) - which definitions of a contract nest which, in the order they are reached, circles and depths refused first
 - [contract_nesting.h](../../../src/contract_nesting.h) - a definition while its contract is read, and the walk that nests it
 - [contract_origins.h](../../../src/contract_origins.h) - the contract a nested description was copied from, for the standard's tools
-- [contract_places.c](../../../src/contract_places.c) - the line that a place named by position in a description stands in
-- [contract_places.h](../../../src/contract_places.h) - finding that line
+- [contract_places.c](../../../src/contract_places.c) - the line that a place named by position in a description stands in, and that place in the words of the text
+- [contract_places.h](../../../src/contract_places.h) - finding that line and naming the place
 - [contract_reading.h](../../../src/contract_reading.h) - what the readers of a definition and of the whole text share
 - [contract_words.c](../../../src/contract_words.c) - the words the kinds, roles and returns are written with
 - [contract_words.h](../../../src/contract_words.h) - those words by number, and the numbers by word
@@ -27,6 +27,8 @@ The implementation of the library, one file per part and a few helpers they shar
 - [described_paths.c](../../../src/described_paths.c) - the paths a cancel's copies name, resolved against a description and followed through a call's inputs
 - [described_paths.h](../../../src/described_paths.h) - resolving a path and finding what it names in a call's arguments
 - [description.c](../../../src/description.c) - the description check: every rule a binding relies on, applied in order, stopping at the first fault
+- [description_faults.c](../../../src/description_faults.c) - every fault of the check, told once in the words of the struct and once in those of a text
+- [description_faults.h](../../../src/description_faults.h) - the faults, and the check without the words
 - [event_bus.c](../../../src/event_bus.c) - the event bus: each plugin's definition, the queues and their bound, delivery on the program's thread, release and close
 - [file_names.c](../../../src/file_names.c) - the list of names a directory listing builds
 - [files.h](../../../src/files.h) - the library's only reach into the file system: listing, reading and the kind of a path, never following a link

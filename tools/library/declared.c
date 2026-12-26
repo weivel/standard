@@ -130,11 +130,11 @@ static void put_operation_doc(written_text *body, const weivel_standard_descript
 }
 
 static void put_operation(written_text *body, const weivel_standard_description *description,
-                          const weivel_standard_described_operation *operation) {
+                          const weivel_standard_described_operation *operation, const char *status) {
     size_t at;
     put_operation_doc(body, description, operation);
     written_put(body, "    %s (*%s)(",
-                operation->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING ? "void" : "weivel_status", operation->name);
+                operation->returns == WEIVEL_STANDARD_DESCRIBED_NOTHING ? "void" : status, operation->name);
     for (at = 0; at < operation->parameter_count; at++) {
         const weivel_standard_described_parameter *parameter = &operation->parameters[at];
         const spelled_item item = {parameter->name, parameter->kind, parameter->role, parameter->element,
@@ -168,7 +168,7 @@ static const char *last_of_first_shape(const weivel_standard_description *descri
 }
 
 void declare_struct(declared_text *declared, const weivel_standard_description *description,
-                    const weivel_standard_described_type *type) {
+                    const weivel_standard_described_type *type, const char *name, const char *status) {
     int is_definition = strcmp(type->name, description->definition) == 0;
     const char *last = last_of_first_shape(description, type, is_definition);
     size_t at;
@@ -178,14 +178,14 @@ void declare_struct(declared_text *declared, const weivel_standard_description *
     if (is_definition && description->revision != 0) {
         written_put(&declared->doc, " @revision %u", (unsigned)description->revision);
     }
-    written_put(&declared->body, "typedef struct %s {\n", type->name);
+    written_put(&declared->body, "typedef struct %s {\n", name);
     for (at = 0; at < type->member_count; at++) {
         put_member(&declared->body, &type->members[at]);
     }
     for (at = 0; is_definition && at < description->operation_count; at++) {
-        put_operation(&declared->body, description, &description->operations[at]);
+        put_operation(&declared->body, description, &description->operations[at], status);
     }
-    written_put(&declared->body, "} %s;\n", type->name);
+    written_put(&declared->body, "} %s;\n", name);
 }
 
 void declare_enum(declared_text *declared, const weivel_standard_described_enum *described) {
@@ -213,24 +213,43 @@ void declared_release(declared_text *declared) {
 
 /* Reserved names. */
 
-static int is_reserved(const char *name) {
-    static const char *const RESERVED[] = {
-        "auto",     "break",    "case",     "char",   "const",    "continue", "default",  "do",       "double",
-        "else",     "enum",     "extern",   "float",  "for",      "goto",     "if",       "inline",   "int",
-        "long",     "register", "restrict", "return", "short",    "signed",   "sizeof",   "static",   "struct",
-        "switch",   "typedef",  "union",    "unsigned", "void",   "volatile", "while",    "size_t",   "uint8_t",
-        "uint32_t", "uint64_t", "int64_t",  "weivel_status", "weivel_standard_value", "weivel_standard_value_tree",
-        "weivel_standard_description"};
-    return is_named(RESERVED, sizeof RESERVED / sizeof RESERVED[0], name);
+/** What a made header names itself begins like this, in small letters or in capitals. */
+static int is_of_a_made_header(const char *name) {
+    static const char SMALL[] = "weivel_contract";
+    static const char CAPITAL[] = "WEIVEL_CONTRACT";
+    return strncmp(name, SMALL, sizeof SMALL - 1) == 0 || strncmp(name, CAPITAL, sizeof CAPITAL - 1) == 0;
+}
+
+int declared_is_reserved(const char *name) {
+    static const char *const OF_C[] = {
+        "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern",
+        "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed",
+        "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while",
+        "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary", "_Noreturn",
+        "_Static_assert", "_Thread_local", "typeof", "typeof_unqual"};
+    static const char *const OF_CPP[] = {
+        "alignas", "alignof", "and", "and_eq", "asm", "bitand", "bitor", "bool", "catch", "char8_t", "char16_t",
+        "char32_t", "class", "co_await", "co_return", "co_yield", "compl", "concept", "const_cast", "consteval",
+        "constexpr", "constinit", "decltype", "delete", "dynamic_cast", "explicit", "export", "false", "friend",
+        "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private",
+        "protected", "public", "reinterpret_cast", "requires", "static_assert", "static_cast", "template", "this",
+        "thread_local", "throw", "true", "try", "typeid", "typename", "using", "virtual", "wchar_t", "xor", "xor_eq"};
+    static const char *const OF_THE_HEADERS[] = {
+        "NULL", "offsetof", "size_t", "ptrdiff_t", "max_align_t", "int8_t", "int16_t", "int32_t", "int64_t",
+        "uint8_t", "uint16_t", "uint32_t", "uint64_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t",
+        "weivel_status", "weivel_standard_value", "weivel_standard_value_tree", "weivel_standard_description"};
+    return is_of_a_made_header(name) || is_named(OF_C, sizeof OF_C / sizeof OF_C[0], name) ||
+           is_named(OF_CPP, sizeof OF_CPP / sizeof OF_CPP[0], name) ||
+           is_named(OF_THE_HEADERS, sizeof OF_THE_HEADERS / sizeof OF_THE_HEADERS[0], name);
 }
 
 static const char *reserved_in_type(const weivel_standard_described_type *type) {
     size_t at;
-    if (is_reserved(type->name)) {
+    if (declared_is_reserved(type->name)) {
         return type->name;
     }
     for (at = 0; at < type->member_count; at++) {
-        if (is_reserved(type->members[at].name)) {
+        if (declared_is_reserved(type->members[at].name)) {
             return type->members[at].name;
         }
     }
@@ -239,11 +258,11 @@ static const char *reserved_in_type(const weivel_standard_described_type *type) 
 
 static const char *reserved_in_operation(const weivel_standard_described_operation *operation) {
     size_t at;
-    if (is_reserved(operation->name)) {
+    if (declared_is_reserved(operation->name)) {
         return operation->name;
     }
     for (at = 0; at < operation->parameter_count; at++) {
-        if (is_reserved(operation->parameters[at].name)) {
+        if (declared_is_reserved(operation->parameters[at].name)) {
             return operation->parameters[at].name;
         }
     }
@@ -252,11 +271,11 @@ static const char *reserved_in_operation(const weivel_standard_described_operati
 
 static const char *reserved_in_enum(const weivel_standard_described_enum *described) {
     size_t at;
-    if (is_reserved(described->name)) {
+    if (declared_is_reserved(described->name)) {
         return described->name;
     }
     for (at = 0; at < described->entry_count; at++) {
-        if (is_reserved(described->entries[at].name)) {
+        if (declared_is_reserved(described->entries[at].name)) {
             return described->entries[at].name;
         }
     }

@@ -1,5 +1,5 @@
 function(library_commands target record)
-    add_library(${target} STATIC ${ARGN} beside.c check.c declared.c header.c layout.c
+    add_library(${target} STATIC ${ARGN} beside.c check.c checked.c declared.c header.c layout.c
         calls/arena.c calls/compare.c calls/covered.c calls/field.c calls/frame.c calls/given.c calls/heard.c
         calls/lines.c calls/prepared.c calls/run.c)
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/calls)

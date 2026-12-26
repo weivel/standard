@@ -39,11 +39,13 @@ typedef struct subject {
 static int usage(void) {
     fprintf(stderr, "usage: weivel-library check <library.json> [<library>]\n"
                     "       weivel-library layout [<library.json> [<library>] | <text>]\n"
-                    "       weivel-library header <library.json> [<library>] | <text>\n"
+                    "       weivel-library header [--from <header> <type>]... [--status <header> <type>] <library.json> "
+                    "[<library>] | <text>\n"
                     "       weivel-library text <library.json> [<library>]\n"
                     "       weivel-library call [--caller older|newer] [--wait <seconds>] <library.json> [<library>] <calls>\n"
                     "The library is the one beside its declaration when none is named, and `layout` alone prints the "
-                    "standard's own structs.\n");
+                    "standard's own structs. `header` includes the <header> declaring a <type> instead of declaring it, and "
+                    "`--status` names the type operations answer.\n");
     return LIBRARY_EXIT_USAGE;
 }
 
@@ -122,14 +124,14 @@ static int run_check(const subject *asked, written_text *why) {
     return LIBRARY_EXIT_DONE;
 }
 
-static int run_print(const char *command, const subject *asked, written_text *why) {
+static int run_print(const char *command, const subject *asked, const header_request *request, written_text *why) {
     written_text text = {NULL, 0, 0, 0};
     int code;
     if (strcmp(command, "text") == 0) {
         return print(asked->carried.text, strlen(asked->carried.text));
     }
     if (strcmp(command, "layout") == 0 ? library_layout(asked->contracts, &text)
-                                       : library_header(asked->contracts, &text, why)) {
+                                       : library_header(asked->contracts, request, &text, why)) {
         code = print(text.bytes, text.length);
     } else {
         code = fail(why);
@@ -145,8 +147,11 @@ static int run_standards(void) {
     return code;
 }
 
-/** Runs a command over `arguments`, those after its name; a text in a file has no library to check or to carry it. */
-static int run(const char *command, char **arguments, size_t count) {
+/**
+ * Runs a command over `arguments`, those after its name and its options; a text in a file has no library to check or to
+ * carry it. `request` is read by `header` alone.
+ */
+static int run(const char *command, char **arguments, size_t count, const header_request *request) {
     int needs_library = strcmp(command, "check") == 0 || strcmp(command, "text") == 0;
     written_text why = {NULL, 0, 0, 0};
     subject asked;
@@ -158,10 +163,44 @@ static int run(const char *command, char **arguments, size_t count) {
     } else if (strcmp(command, "check") == 0) {
         code = run_check(&asked, &why);
     } else {
-        code = has_text(arguments[0], &asked, &why) ? run_print(command, &asked, &why) : fail(&why);
+        code = has_text(arguments[0], &asked, &why) ? run_print(command, &asked, request, &why) : fail(&why);
     }
     close_subject(&asked);
     written_release(&why);
+    return code;
+}
+
+/** Takes the option at the front of `arguments` into the request, whose types have room; 0 for none it knows. */
+static int read_header_option(char **arguments, declared_elsewhere *types, header_request *request) {
+    const declared_elsewhere named = {arguments[1], arguments[2]};
+    if (strcmp(arguments[0], "--from") == 0) {
+        types[request->type_count++] = named;
+        return 1;
+    }
+    if (strcmp(arguments[0], "--status") != 0 || request->status.type != NULL) {
+        return 0;
+    }
+    request->status = named;
+    return 1;
+}
+
+/** `arguments` are those after `header`: options, then the declaration and its library, or a text. */
+static int run_header(char **arguments, size_t count) {
+    declared_elsewhere *types = weivel_standard_memory_allocate_zeroed(count + 1, sizeof *types);
+    header_request request = {types, 0, {NULL, NULL}};
+    size_t at = 0;
+    int code;
+    if (types == NULL) {
+        fprintf(stderr, "weivel-library: out of memory\n");
+        return LIBRARY_EXIT_FAILED;
+    }
+    while (at + 3 < count && read_header_option(arguments + at, types, &request)) {
+        at += 3;
+    }
+    code = at == count || count - at > 2 || strncmp(arguments[at], "--", 2) == 0
+               ? usage()
+               : run("header", arguments + at, count - at, &request);
+    weivel_standard_memory_release(types);
     return code;
 }
 
@@ -244,8 +283,7 @@ static int run_call(char **arguments, size_t count) {
 }
 
 static int is_command(const char *text) {
-    return strcmp(text, "check") == 0 || strcmp(text, "layout") == 0 || strcmp(text, "header") == 0 ||
-           strcmp(text, "text") == 0;
+    return strcmp(text, "check") == 0 || strcmp(text, "layout") == 0 || strcmp(text, "text") == 0;
 }
 
 int main(int argc, char **argv) {
@@ -260,10 +298,12 @@ int main(int argc, char **argv) {
         code = run_standards();
     } else if (count > 1 && strcmp(arguments[1], "call") == 0) {
         code = run_call(arguments + 2, count - 2);
+    } else if (count > 1 && strcmp(arguments[1], "header") == 0) {
+        code = run_header(arguments + 2, count - 2);
     } else if (count < 3 || count > 4 || !is_command(arguments[1])) {
         code = usage();
     } else {
-        code = run(arguments[1], arguments + 2, count - 2);
+        code = run(arguments[1], arguments + 2, count - 2, NULL);
     }
     describe_arguments_release(arguments, count);
     return code;

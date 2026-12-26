@@ -19,4 +19,10 @@
 const contract_line *contract_line_at(const contract_text *text, size_t contract,
                                       const weivel_standard_description *description, const char *path);
 
+/**
+ * How a sentence names the place `path` leads to by the words of its line, such as "the count of the member `items`"
+ * (freed); NULL when memory ran out.
+ */
+char *contract_place_told(const contract_line *line, const char *path);
+
 #endif

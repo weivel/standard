@@ -17,6 +17,21 @@ static int lay_out(const weivel_standard_contracts *contracts, written_text *tex
     return is_made;
 }
 
+static int make_header(const weivel_standard_contracts *contracts, written_text *text, written_text *why) {
+    static const header_request NOTHING_ELSEWHERE = {NULL, 0, {NULL, NULL}};
+    return library_header(contracts, &NOTHING_ELSEWHERE, text, why);
+}
+
+/** One struct that stands in the text left to another header, and the status with it. */
+static int make_header_beside_another(const weivel_standard_contracts *contracts, written_text *text,
+                                      written_text *why) {
+    size_t count = 0;
+    const weivel_standard_contract *all = weivel_standard_contracts_all(contracts, &count);
+    const declared_elsewhere left = {"other.h", all[0].description->definition};
+    const header_request request = {&left, 1, {"other.h", "other_status"}};
+    return library_header(contracts, &request, text, why);
+}
+
 static void says_when_memory_runs_out(maker make, const weivel_standard_contracts *contracts) {
     int64_t before = weivel_standard_memory_live_blocks();
     uint64_t nth;
@@ -49,7 +64,7 @@ static void says_when_the_standards_text_cannot_be_read(const weivel_standard_co
     weivel_standard_memory_fail_at(1);
     CHECK(weivel_standard_config_description() == NULL);
     weivel_standard_memory_fail_at(1);
-    CHECK(!library_header(contracts, &text, &why) && why.failed);
+    CHECK(!make_header(contracts, &text, &why) && why.failed);
     weivel_standard_memory_fail_at(0);
     CHECK(weivel_standard_config_description() != NULL && weivel_standard_events_description() != NULL);
     written_release(&text);
@@ -62,7 +77,8 @@ int main(void) {
     CHECK(weivel_standard_read_contracts(text, strlen(text), &contracts, NULL) == WEIVEL_STATUS_OK);
     free(text);
     says_when_the_standards_text_cannot_be_read(contracts);
-    says_when_memory_runs_out(library_header, contracts);
+    says_when_memory_runs_out(make_header, contracts);
+    says_when_memory_runs_out(make_header_beside_another, contracts);
     says_when_memory_runs_out(lay_out, contracts);
     weivel_standard_contracts_release(contracts);
     return check_summary("library_header_memory_test");

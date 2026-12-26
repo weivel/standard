@@ -56,6 +56,7 @@ set(WEIVEL_STANDARD_SOURCES
     src/contract_places.c
     src/contracts_read.c
     src/description.c
+    src/description_faults.c
     src/event_bus.c
     src/file_names.c
     src/hmac.c
@@ -182,7 +183,8 @@ foreach(carrying weivel_standard weivel_standard_testing weivel_standard_shared)
     standard_carries_its_contracts(${carrying})
 endforeach()
 
-if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+option(WEIVEL_STANDARD_TESTS "Build the tests when the standard is the top project, which takes a C++ compiler" ON)
+if(WEIVEL_STANDARD_TESTS AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     enable_testing()
     add_subdirectory(test)
 endif()
