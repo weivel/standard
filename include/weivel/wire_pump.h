@@ -132,8 +132,8 @@ typedef struct weivel_standard_wire_pump_functions {
     void (*stop)(weivel_standard_wire_pump *pump);
     /**
      * Stops the pump if it was not, frees it and destroys the engine: every provider withdrawn, every mirror
-     * forgotten, nothing in flight, every `connect` returned, and nothing of the host's still calling the engine. A
-     * no-op for NULL.
+     * forgotten, nothing in flight, every `connect` and `stop_connecting` returned, and nothing of the host's still
+     * calling the engine. A no-op for NULL.
      */
     void (*destroy)(weivel_standard_wire_pump *pump);
     /**
