@@ -14,4 +14,5 @@ What the wire's tests share: a contract reaching every kind of bytes the wire ca
 - [releasing.h](../../../../test/wire/releasing.h) - a contract whose answers keep their storage in a struct without a size, beside a definition, and beside a text no release frees
 - [samples.c](../../../../test/wire/samples.c) - a sample in every member kind, outlines, deep comparisons and handles crossing as their address
 - [samples.h](../../../../test/wire/samples.h) - the shared samples' declarations and the probe's operations by name
+- [spools.h](../../../../test/wire/spools.h) - a contract whose blocking operations take a handle alone, in a struct, in an array of structs and beside a definition
 <!-- end generated -->

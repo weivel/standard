@@ -23,6 +23,7 @@ static const char LOOP_REFUSAL[] = "the program's thread is waiting on the call 
 engine_outcome engine_read_withdrawn(engine_connection *connection, const uint8_t *payload, size_t length);
 
 static void run_release(engine_run *run);
+static void give_back_handles(engine_run *run);
 static void finish_run(engine_run *run);
 static void record_host_release(engine_run *run, size_t release, void *released);
 
@@ -50,6 +51,7 @@ void engine_run_free(engine_run *run) {
     if (run->serving) {
         serving_unlink(run);
     }
+    give_back_handles(run);
     for (at = 0; at < run->block_count; at++) {
         weivel_standard_memory_release(run->blocks[at]);
     }
@@ -383,6 +385,14 @@ static int keep_received(engine_run *run, const engine_crossing *crossing) {
     return 1;
 }
 
+/** The run takes over the handles its inputs named, decoded whole or not, and gives them back when it ends. */
+static void keep_handles(engine_run *run, engine_crossing *crossing) {
+    run->held_handles = crossing->handles;
+    run->held_handle_count = crossing->handle_count;
+    crossing->handles = NULL;
+    crossing->handle_count = 0;
+}
+
 /** Decodes the inputs on the feeder, so every id they carry is resolved in wire order (S2). */
 static weivel_status decode_inputs(engine_run *run, const uint8_t *payload, size_t length) {
     engine_crossing crossing;
@@ -394,6 +404,7 @@ static weivel_status decode_inputs(engine_run *run, const uint8_t *payload, size
     status = weivel_standard_wire_decode(run->shape->wire, run->operation, WEIVEL_STANDARD_WIRE_INPUTS, payload,
                                          length, run->arguments, &handles, &run->connection->engine->limits,
                                          run->storages, NULL);
+    keep_handles(run, &crossing);
     if (status != WEIVEL_STATUS_OK) {
         engine_end_holdings_of_call(run->connection, run->call, crossing.ids, crossing.count, 0);
     } else if (!keep_received(run, &crossing)) {
@@ -915,6 +926,22 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
 
 /* Releases into this side. */
 
+/**
+ * Takes what the other side released off the table for its release run, counting the run in under the one lock, so the
+ * provider is neither idle nor the connection finished in between. The caller holds the lock.
+ */
+static void take_for_release_locked(engine_connection *connection, engine_entry *entry) {
+    engine_entry_unlink(connection, entry);
+    connection->runs_in_flight++;
+    if (entry->provider != NULL) {
+        engine_provider_count(connection->engine, entry->provider, 1);
+    }
+}
+
+/**
+ * The entry a release frame names in `*ended`, or none there for a handle calls still hold, which the last of them
+ * releases.
+ */
 static engine_outcome unlink_release_target(engine_connection *connection, const engine_shape *shape,
                                             uint32_t operation, const uint8_t *rest, size_t length,
                                             engine_entry **ended) {
@@ -934,15 +961,19 @@ static engine_outcome unlink_release_target(engine_connection *connection, const
             weivel_standard_lock_release(connection->lock);
             return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
         }
-    } else if (entry == NULL || entry->thing != THING_HANDLE || described->parameter_count != 2 ||
+    } else if (entry == NULL || entry->thing != THING_HANDLE || entry->released || described->parameter_count != 2 ||
                described->parameters[1].kind != (uint32_t)WEIVEL_STANDARD_DESCRIBED_HANDLE ||
                strcmp(entry->handle_type, described->parameters[1].type) != 0) {
         weivel_standard_lock_release(connection->lock);
         return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
     }
-    engine_entry_unlink(connection, entry);
+    if (!held && entry->calls > 0) {
+        entry->released = 1;
+    } else {
+        take_for_release_locked(connection, entry);
+        *ended = entry;
+    }
     weivel_standard_lock_release(connection->lock);
-    *ended = entry;
     return WEIVEL_STANDARD_WIRE_ENGINE_DONE;
 }
 
@@ -951,9 +982,14 @@ static int operation_is_crossing_release(const engine_shape *shape, uint32_t ope
            shape->description->operations[operation].returns == (uint32_t)WEIVEL_STANDARD_DESCRIBED_NOTHING;
 }
 
+/** Runs the release of an entry taken for it, which is lost when no memory is left for its run. */
 static void submit_release_of(engine_connection *connection, engine_entry *entry) {
     engine_run *run = weivel_standard_memory_allocate_zeroed(1, sizeof *run);
     if (run == NULL) {
+        if (entry->provider != NULL) {
+            engine_provider_count(connection->engine, entry->provider, -1);
+        }
+        engine_run_returned(connection);
         weivel_standard_memory_release(entry->carried);
         weivel_standard_memory_release(entry);
         return;
@@ -969,18 +1005,41 @@ static void submit_release_of(engine_connection *connection, engine_entry *entry
     run->operation = entry->release;
     run->released = entry->pointer;
     run->ended = entry;
-    if (entry->provider != NULL) {
-        engine_provider_count(connection->engine, entry->provider, 1);
-    }
-    weivel_standard_lock_acquire(connection->lock);
-    connection->runs_in_flight++;
-    weivel_standard_lock_release(connection->lock);
     if (is_host_provider(entry->provider)) {
         run_release(run);
         finish_run(run);
         return;
     }
     submit_release(connection->engine, run);
+}
+
+/** Counts a call out of one handle it was handed; the last call out of a released handle has it released. */
+static void give_back_handle(engine_connection *connection, uint64_t id) {
+    engine_entry *entry;
+    int releases = 0;
+    weivel_standard_lock_acquire(connection->lock);
+    entry = engine_entry_find(connection, id);
+    if (entry != NULL) {
+        entry->calls--;
+        releases = entry->calls == 0 && entry->released;
+        if (releases) {
+            take_for_release_locked(connection, entry);
+        }
+    }
+    weivel_standard_lock_release(connection->lock);
+    if (releases) {
+        submit_release_of(connection, entry);
+    }
+}
+
+static void give_back_handles(engine_run *run) {
+    size_t at;
+    for (at = 0; at < run->held_handle_count; at++) {
+        give_back_handle(run->connection, run->held_handles[at]);
+    }
+    weivel_standard_memory_release(run->held_handles);
+    run->held_handles = NULL;
+    run->held_handle_count = 0;
 }
 
 engine_outcome engine_read_one_way(engine_connection *connection, const weivel_standard_wire_header *header,
@@ -1235,7 +1294,8 @@ static void run_release(engine_run *run) {
 
 /**
  * @implNote The run leaves `serving_runs` before any count is undone, under the lock a drop takes the cancels with, so
- * a drop never cancels into a provider or a lent definition the run no longer holds.
+ * a drop never cancels into a provider or a lent definition the run no longer holds. The releases its handles waited
+ * for are counted in before the run is counted out, so an ended connection waits for them too.
  */
 static void finish_run(engine_run *run) {
     engine_connection *connection = run->connection;
@@ -1243,6 +1303,7 @@ static void finish_run(engine_run *run) {
     if (run->serving) {
         serving_unlink(run);
     }
+    give_back_handles(run);
     if (run->entry != 0) {
         engine_entry *entry;
         weivel_standard_lock_acquire(connection->lock);
@@ -1369,7 +1430,7 @@ void engine_finish_runs_of(engine_connection *connection) {
         for (entry = connection->entries; entry != NULL && entry->thing == THING_DEFINITION; entry = entry->next) {
         }
         if (entry != NULL) {
-            engine_entry_unlink(connection, entry);
+            take_for_release_locked(connection, entry);
         }
         weivel_standard_lock_release(connection->lock);
         if (entry == NULL) {

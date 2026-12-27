@@ -1,0 +1,46 @@
+weivel-contracts 1
+contract wire.spools 1
+  provided-by-plugins
+definition spools 6
+operation spools open status
+  parameter context context input none - - -
+  parameter heard definition input none listener - -
+  parameter opened handle answer none spool - release_spool
+operation spools wind status
+  parameter context context input none - - -
+  parameter wound handle input none spool - release_spool
+  blocks
+operation spools wind_turn status
+  parameter context context input none - - -
+  parameter turn pointer input struct spool_turn - -
+  blocks
+operation spools wind_turns status
+  parameter context context input none - - -
+  parameter turns array input struct spool_turn turn_count -
+  parameter turn_count size input none - - -
+  blocks
+operation spools wind_telling status
+  parameter context context input none - - -
+  parameter wound handle input none spool - release_spool
+  parameter told definition input none listener - -
+  borrows
+  blocks
+operation spools release_spool nothing
+  parameter context context input none - - -
+  parameter opened handle input none spool - release_spool
+struct spools spool_turn unsized 0
+  member wound handle none spool - release_spool
+  member turns u64 none - - -
+struct spools spools sized 2
+  member size u32 none - - -
+  member context context none - - -
+definition listener 1
+operation listener hear status
+  parameter context context input none - - -
+  parameter value u64 input none - - -
+operation listener wake status
+  parameter context context input none - - -
+struct listener listener sized 2
+  member size u32 none - - -
+  member context context none - - -
+end 45

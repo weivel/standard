@@ -100,5 +100,6 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [wire_release_test.c](../../../test/wire_release_test.c) - every kind of answer a release can carry leaves no block behind, counted: a C caller's released once, twice, after the end or never, a call refused past what a stand-in keeps, a binding's calls, and what each kind of provider served
 - [wire_send_test.c](../../../test/wire_send_test.c) - Linux only: a frame sent only in part ends its connection before a waiting writer gets in, and a socket that cannot be kept from blocking makes none
 - [wire_stack_test.c](../../../test/wire_stack_test.c) - the deepest part the default limits allow, encoded and decoded on a 256 KiB stack, and the measurement behind the limit
+- [wire_served_handles_test.c](../../../test/wire_served_handles_test.c) - a handle released while calls with it run, wherever in them it stands: its provider's release comes once, after the last of them, also past a refused call, a withdrawal and a drop
 - [wire_staged_test.c](../../../test/wire_staged_test.c) - the staged form's bytes, HOST and HOST_NATIVE providers over an engine pair, a binding's own calls, a release naming its capability and connection, and a call back within a SERVE, staged or through C inside an entered SERVE, refused while the loop waits on its peer in C
 <!-- end generated -->

@@ -193,8 +193,10 @@ typedef struct engine_entry {
     /** A definition entry's count. */
     uint32_t count;
     engine_holding *holdings;
-    /** Calls into it in flight. */
+    /** Calls in flight: into a definition, or handed a handle. */
     uint32_t calls;
+    /** A handle: 1 once the other side released it, so no further call finds it and the last one releases it. */
+    uint32_t released;
     /** A held answer: its operation's release, and the decoded storage blocks it keeps; a handle: its release. */
     size_t release;
     void **storages;
@@ -318,7 +320,7 @@ typedef struct engine_crossing {
     uint64_t *ids;
     size_t count;
     size_t capacity;
-    /** The handle entries an answer made. */
+    /** The handle entries an answer made, or an inputs part named, one id per occurrence; those found are counted. */
     uint64_t *handles;
     size_t handle_count;
     size_t handle_capacity;
@@ -392,6 +394,9 @@ typedef struct engine_waiting {
     /** The definitions the inputs lent, by id, each occurrence once. */
     uint64_t *lent;
     size_t lent_count;
+    /** The handles of the other side the inputs named, by id. */
+    uint64_t *handles;
+    size_t handle_count;
     /** 1 for a binding's call, whose answer becomes an ANSWERED record. */
     uint32_t staged;
     void **storages;
@@ -583,6 +588,9 @@ typedef struct engine_run {
     /** The definitions the inputs carried, for 9.3's holdings. */
     uint64_t *received;
     size_t received_count;
+    /** The handle entries the inputs named, each occurrence counted in until the run ends. */
+    uint64_t *held_handles;
+    size_t held_handle_count;
     uint32_t nested;
     /** The local object the call went to: a provider's id or a definition entry's. */
     uint64_t target;

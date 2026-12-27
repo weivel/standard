@@ -245,6 +245,9 @@ typedef struct host_binding {
     uint32_t capabilities_served;
     guarded_flag gated_seen;
     guarded_flag gate;
+    /** 1 to leave each step unanswered, its call kept in `held_step`. */
+    int holds_steps;
+    uint64_t held_step;
 } host_binding;
 
 #define HOST_TOKEN 77u
@@ -368,6 +371,9 @@ static void act_as_host(pair_side *side, const uint8_t *record) {
             serve_scalars_staged(side, call, capability, record + SERVE_INPUTS);
         } else if (operation == PROBE_OPEN) {
             serve_open(side, binding, call);
+        } else if (operation == PROBE_STEP && binding->holds_steps) {
+            binding->held_step = call;
+            flag_set(&binding->gated_seen);
         } else if (operation == PROBE_STEP) {
             serve_step(side, binding, call, record + SERVE_INPUTS);
         } else if (operation == PROBE_REFLECT) {
@@ -800,6 +806,52 @@ static int await_flag(guarded_flag *flag) {
         sleep_milliseconds(1);
     }
     return 1;
+}
+
+typedef struct stepping {
+    const probe *mirror;
+    probe_cursor *cursor;
+    weivel_status status;
+} stepping;
+
+static void step_on_thread(void *argument) {
+    stepping *call = argument;
+    double position = 0;
+    call->status = call->mirror->step(call->mirror->context, call->cursor, NULL, 0, &position);
+}
+
+/** The binding holds a step unanswered: the RELEASE of its cursor is queued once it answered, never beside it. */
+static void check_a_host_is_told_of_a_release_after_its_call_with_the_handle(void) {
+    pair made;
+    host_binding binding;
+    stepping call;
+    started_thread thread;
+    staged_bytes answers;
+    memset(&binding, 0, sizeof binding);
+    memset(&call, 0, sizeof call);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    binding.holds_steps = 1;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    call.mirror = mirror_of(&made);
+    CHECK(call.mirror != NULL && call.mirror->open(call.mirror->context, "walk", &call.cursor, NULL) ==
+                                     WEIVEL_STATUS_OK && call.cursor != NULL);
+    CHECK(thread_start(&thread, step_on_thread, &call));
+    CHECK(await_flag(&binding.gated_seen));
+    call.mirror->release_cursor(call.mirror->context, call.cursor);
+    sleep_milliseconds(50);
+    CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE) == 0);
+    answers.length = 0;
+    put_f64(&answers, 1);
+    answer_staged(&made.exporter, binding.held_step, WEIVEL_STATUS_OK, &answers);
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE, 1));
+    CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO, 1));
+    thread_join(&thread);
+    CHECK(call.status == WEIVEL_STATUS_OK);
+    pair_free(&made);
+    CHECK(made.exporter.record_counts[WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE] == 1);
 }
 
 /** Calls `target`'s `operation` with one staged `u64`, answering the call's outcome. */
@@ -2083,6 +2135,7 @@ int main(void) {
     RUN(check_a_native_provider_answers_in_c_memory);
     RUN(check_a_host_provider_of_two_capabilities_names_each);
     RUN(check_a_release_names_the_capability_that_answered);
+    RUN(check_a_host_is_told_of_a_release_after_its_call_with_the_handle);
     RUN(check_a_binding_calls_a_mirror_and_invokes_c);
     RUN(check_a_host_reflection_leaves_no_block);
     RUN(check_a_staged_reflection_leaves_no_block);
