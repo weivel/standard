@@ -102,13 +102,14 @@ struct weivel_standard_wire_pump {
     weivel_standard_wire_engine *engine;
     weivel_standard_wire_engine_submit submit;
     void *submit_context;
-    /** Guards the connections, the listeners and `stopping`. */
+    /** Guards the connections, the listeners, `stopping` and `connects_stopped`. */
     weivel_standard_lock *lock;
     pump_connection *connections;
     /** Connections stop stopped, their records freed only at destroy, once nothing of the host's runs. */
     pump_connection *stopped;
     pump_listener *listeners;
     int stopping;
+    int connects_stopped;
 };
 
 /* Runs. */
@@ -635,8 +636,9 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     connection->chunk = weivel_standard_memory_allocate(READ_CHUNK);
     fill_opening(&opening, connection, role, secret, secret_length, nonce);
     weivel_standard_lock_acquire(pump->lock);
-    outcome = pump->stopping ? WEIVEL_STANDARD_WIRE_ENGINE_ENDED
-                             : pump->api->open(pump->engine, &opening, &connection->id);
+    outcome = pump->stopping || (role == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED && pump->connects_stopped)
+                  ? WEIVEL_STANDARD_WIRE_ENGINE_ENDED
+                  : pump->api->open(pump->engine, &opening, &connection->id);
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         opened = connection->id;
         started = start_connection_locked(pump, connection);
@@ -800,15 +802,29 @@ static weivel_standard_wire_engine_outcome pump_listen(weivel_standard_wire_pump
     return outcome;
 }
 
+static int stops_connecting(void *context) {
+    weivel_standard_wire_pump *pump = context;
+    int stops;
+    weivel_standard_lock_acquire(pump->lock);
+    stops = pump->stopping || pump->connects_stopped;
+    weivel_standard_lock_release(pump->lock);
+    return stops;
+}
+
 static weivel_standard_wire_engine_outcome pump_connect(weivel_standard_wire_pump *pump, const char *endpoint,
                                                         const uint8_t *secret, size_t secret_length,
                                                         uint64_t *connection, weivel_standard_refusal *refusal) {
     weivel_standard_wire_connection *transport = NULL;
+    wire_stream_stop stop = {stops_connecting, pump};
     weivel_standard_wire_outcome outcome;
     if (pump == NULL || endpoint == NULL || connection == NULL || !secret_is_usable(secret, secret_length)) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
-    outcome = weivel_standard_wire_connect_unproven(endpoint, 0, &transport, refusal);
+    outcome = weivel_standard_wire_connect_unproven(endpoint, 0, &stop, &transport, refusal);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE && stops_connecting(pump)) {
+        weivel_standard_refusal_release(refusal);
+        return WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+    }
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return engine_outcome_of(outcome);
     }
@@ -987,6 +1003,15 @@ static void stop_connections(weivel_standard_wire_pump *pump) {
     }
 }
 
+static void pump_stop_connecting(weivel_standard_wire_pump *pump) {
+    if (pump == NULL) {
+        return;
+    }
+    weivel_standard_lock_acquire(pump->lock);
+    pump->connects_stopped = 1;
+    weivel_standard_lock_release(pump->lock);
+}
+
 static void pump_stop(weivel_standard_wire_pump *pump) {
     if (pump == NULL) {
         return;
@@ -1025,6 +1050,7 @@ static const weivel_standard_wire_pump_functions FUNCTIONS = {
     pump_ended,
     pump_stop,
     pump_destroy,
+    pump_stop_connecting,
 };
 
 const weivel_standard_wire_pump_functions *weivel_standard_wire_pump_api(uint32_t version) {

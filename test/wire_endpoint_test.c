@@ -10,6 +10,7 @@
 #include "case_deadline.h"
 #include "check.h"
 #include "wire/endpoints.h"
+#include "wire/filled_listener.h"
 #include "wire_endpoint_internal.h"
 
 #include "weivel/wire.h"
@@ -860,6 +861,41 @@ static void keep_another_user_out(void) {
 
 #endif
 
+/** Busy is told apart from nobody listening, which is BROKEN, since only the first is worth waiting for. */
+static void a_listener_that_stays_busy_is_refused_and_a_dead_one_is_broken(void) {
+    char endpoint[600];
+    filled_listener filled;
+    weivel_standard_wire_connection *connection = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    fill_listener_at(endpoint, &filled);
+    CHECK(filled.count > 0 && filled.count < FILLING_MOST);
+    CHECK(filled.refused_as == WEIVEL_STANDARD_WIRE_REFUSED);
+    empty_listener(&filled);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+}
+
+#if !defined(_WIN32)
+/** The socket and the lock file a listener that died leaves behind. */
+static void a_socket_left_by_a_dead_listener_is_broken_at_once(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *connection = NULL;
+    unsigned long long began;
+    int status = 0;
+    pid_t child;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    child = fork();
+    if (child == 0) {
+        listen_at(endpoint);
+        _exit(0);
+    }
+    CHECK(child > 0 && waitpid(child, &status, 0) == child);
+    began = milliseconds_now();
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+    CHECK(milliseconds_now() - began < WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE);
+    weivel_standard_wire_listener_close(listen_at(endpoint));
+}
+#endif
+
 /**
  * Writes that find the other side gone leave what it sent before to be read. The accepted side writes, since a Windows
  * pipe takes writes until the listening side's drain is over.
@@ -916,6 +952,10 @@ int main(void) {
     RUN_CASE(a_frame_past_the_readers_limit_is_refused);
     RUN_CASE(malformed_calls_are_refused);
     RUN_CASE(something_already_at_the_endpoint_is_refused);
+    RUN_CASE(a_listener_that_stays_busy_is_refused_and_a_dead_one_is_broken);
+#if !defined(_WIN32)
+    RUN_CASE(a_socket_left_by_a_dead_listener_is_broken_at_once);
+#endif
     keep_another_user_out();
     endpoints_end();
     return check_summary("wire_endpoint_test");

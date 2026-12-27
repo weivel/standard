@@ -33,9 +33,22 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endp
 weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_listener *listener, wire_stream **stream,
                                                                 wire_stream_error *error);
 
-/** Connects within `milliseconds`, so a listener whose queue is full or whose pipe is busy ends in time. */
+/** Asked while a connect waits: 1 once it is to give up. */
+typedef struct wire_stream_stop {
+    int (*asked)(void *context);
+    void *context;
+} wire_stream_stop;
+
+/** The longest a waiting connect goes without asking its `stop`, in milliseconds. */
+#define WIRE_STREAM_CONNECT_STEP 50u
+
+/**
+ * Connects within `milliseconds`: REFUSED when a listener that is alive took no connection in that time, its queue full
+ * or its pipe busy, BROKEN when none listens, END_OF_STREAM once `stop`, NULL for none, asked it to give up.
+ */
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
-                                                                 wire_stream **stream, wire_stream_error *error);
+                                                                 const wire_stream_stop *stop, wire_stream **stream,
+                                                                 wire_stream_error *error);
 
 /**
  * Reads exactly `length` bytes, waiting at most `milliseconds` for each piece, or for ever. END_OF_STREAM when the

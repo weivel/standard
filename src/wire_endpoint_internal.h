@@ -2,6 +2,7 @@
 #define WEIVEL_STANDARD_WIRE_ENDPOINT_INTERNAL_H
 
 #include "weivel/wire_endpoint.h"
+#include "wire_stream.h"
 
 #include <stddef.h>
 
@@ -18,9 +19,11 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_speaking(const char *e
 
 /**
  * Connects to `endpoint` within `milliseconds` and checks the other side's user, running no handshake: the wire
- * engine runs it over the bytes weivel_standard_wire_receive and weivel_standard_wire_send move.
+ * engine runs it over the bytes weivel_standard_wire_receive and weivel_standard_wire_send move. END_OF_STREAM once
+ * `stop`, NULL for none, asked it to give up.
  */
 weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *endpoint, uint32_t milliseconds,
+                                                                   const wire_stream_stop *stop,
                                                                    weivel_standard_wire_connection **connection,
                                                                    weivel_standard_refusal *refusal);
 

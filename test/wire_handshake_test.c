@@ -225,7 +225,7 @@ static void connecting_to_a_full_backlog_ends_at_the_deadline(void) {
     listener = listen_at(endpoint);
     fill_backlog(endpoint, fillers);
     began = weivel_standard_wire_stream_now();
-    CHECK(weivel_standard_wire_connect(endpoint, &hurried, &connection, NULL) != WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(weivel_standard_wire_connect(endpoint, &hurried, &connection, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
     CHECK(weivel_standard_wire_stream_now() - began < 3000);
     close_fillers(fillers);
     weivel_standard_wire_listener_close(listener);

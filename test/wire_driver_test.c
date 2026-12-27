@@ -3815,6 +3815,21 @@ static void check_a_release_with_no_reading_thread_returns_and_logs(void) {
 }
 #endif
 
+static void check_a_driver_that_stopped_connecting_answers_ended(void) {
+    host importer;
+    char endpoint[512];
+    uint64_t connection = 0;
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+    weivel_standard_wire_driver_stop_connecting(NULL);
+    weivel_standard_wire_driver_stop_connecting(importer.driver);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    free_host(&importer);
+}
+
 int main(int argument_count, char **arguments) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -3833,6 +3848,7 @@ int main(int argument_count, char **arguments) {
     check_a_call_crosses_two_drivers_over_the_transport();
     check_an_export_ends_a_connection_it_accepted();
     check_a_wrong_secret_never_lists();
+    check_a_driver_that_stopped_connecting_answers_ended();
     check_connections_past_the_listeners_census_are_served();
     check_failed_handshakes_give_their_place_back();
     check_long_names_reach_the_host_whole();
