@@ -1,6 +1,7 @@
 #include "check.h"
 #include "test_threads.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -577,6 +578,7 @@ static void check_a_wrong_secret_is_refused(void) {
     CHECK(pair_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
     CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
     CHECK(made.importer.ended_why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE);
+    CHECK(strstr(made.importer.ended_detail, "could not prove the session's secret") != NULL);
     pair_free(&made);
 }
 
@@ -1069,9 +1071,9 @@ static weivel_standard_wire_engine_outcome hand_over(const weivel_standard_wire_
     return outcome;
 }
 
-/** Drains every record, answering how many of `kind` came out. */
-static uint32_t drain_counting(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
-                               uint32_t kind) {
+/** Drains every record, answering how many of `kind` came out and handing each of them to `take`, NULL for none. */
+static uint32_t drain_taking(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
+                             uint32_t kind, void (*take)(void *context, const uint8_t *record), void *context) {
     uint8_t out[16384];
     weivel_standard_wire_engine_area area;
     uint32_t count = 0;
@@ -1089,16 +1091,42 @@ static uint32_t drain_counting(const weivel_standard_wire_engine_functions *api,
             memcpy(&record_kind, out + at, 4);
             memcpy(&length, out + at + 4, 4);
             seen += record_kind == kind;
+            if (record_kind == kind && take != NULL) {
+                take(context, out + at);
+            }
             at += length;
         }
     }
     return seen;
 }
 
+static uint32_t drain_counting(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
+                               uint32_t kind) {
+    return drain_taking(api, engine, kind, NULL, NULL);
+}
+
 /* Another wire version. */
 
 /** The last version whose programs read OUTCOME_UNKNOWN as REFUSED, so none may be talked to. */
 #define LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME 4u
+
+/** The ENDED records of both sides of a refused handshake that name each version. */
+typedef struct named_versions {
+    uint32_t naming_both;
+} named_versions;
+
+static void count_naming_both(void *context, const uint8_t *record) {
+    named_versions *named = context;
+    char detail[256] = "";
+    char own[32];
+    char other[32];
+    uint32_t length = wire_get_u32(record + 20);
+    memcpy(detail, record + 24, length < sizeof detail ? length : sizeof detail - 1);
+    snprintf(own, sizeof own, "this program %u", (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
+    snprintf(other, sizeof other, "wire version %u", (unsigned)LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
+    named->naming_both += wire_get_u32(record + 16) == WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE &&
+                          strstr(detail, own) != NULL && strstr(detail, other) != NULL;
+}
 
 #define STEP_AT WEIVEL_STANDARD_WIRE_HEADER_SIZE
 #define STEP_CHALLENGE 1u
@@ -1114,6 +1142,7 @@ static void check_a_program_without_the_unknown_outcome_is_refused_at_the_first_
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     weivel_standard_wire_engine *engine = bare_engine(api, NULL);
+    named_versions named = {0};
     held_bytes *challenge = calloc(1, sizeof *challenge);
     held_bytes *answer = calloc(1, sizeof *answer);
     uint64_t connecting = open_bare(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x33, challenge);
@@ -1126,7 +1155,8 @@ static void check_a_program_without_the_unknown_outcome_is_refused_at_the_first_
     CHECK(number_at(answer, STEP_AT + 8) == WEIVEL_STANDARD_WIRE_VERSION);
     wire_put_u32(answer->bytes + STEP_AT + 8, LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
     CHECK(hand_over(api, engine, connecting, answer) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
-    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
+    CHECK(drain_taking(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, count_naming_both, &named) == 2);
+    CHECK(named.naming_both == 2);
     api->destroy(engine);
     free(challenge);
     free(answer);

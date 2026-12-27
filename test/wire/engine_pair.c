@@ -171,6 +171,16 @@ static void count_acted(pair_side *side, uint32_t kind) {
     weivel_standard_lock_release(side->lock);
 }
 
+/** The text at `from`, its length before its bytes, cut to what `to` holds. */
+static void copy_text(char *to, size_t capacity, const uint8_t *from) {
+    size_t length = wire_get_u32(from);
+    if (length >= capacity) {
+        length = capacity - 1;
+    }
+    memcpy(to, from + 4, length);
+    to[length] = 0;
+}
+
 static void act_on_record(pair_side *side, const uint8_t *record) {
     uint32_t kind = wire_get_u32(record);
     weivel_standard_lock_acquire(side->lock);
@@ -187,13 +197,9 @@ static void act_on_record(pair_side *side, const uint8_t *record) {
         side->idle_provider = wire_get_u64(record + 8);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) {
         side->ended_why = wire_get_u32(record + 16);
+        copy_text(side->ended_detail, sizeof side->ended_detail, record + 20);
     } else if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LOG) {
-        uint32_t length = wire_get_u32(record + 12);
-        if (length >= sizeof side->last_log) {
-            length = sizeof side->last_log - 1;
-        }
-        memcpy(side->last_log, record + 16, length);
-        side->last_log[length] = 0;
+        copy_text(side->last_log, sizeof side->last_log, record + 12);
     }
     weivel_standard_lock_release(side->lock);
     if (kind == WEIVEL_STANDARD_WIRE_ENGINE_RECORD_MIRROR) {

@@ -64,6 +64,7 @@ typedef struct pair_side {
     size_t withdrawn_count;
     uint64_t idle_provider;
     uint32_t ended_why;
+    char ended_detail[256];
     char last_log[256];
     int forgets;
     /** The pool: threads started per call, joined at the end; a ceiling of 0 means none. */
