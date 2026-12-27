@@ -271,7 +271,8 @@ mirror the host reports refused is forgotten at once: its stand-ins answer REFUS
 surface is version 14; while the engine is pre-release a reshape serves only the version it lands in, and version 11
 gave the staged `call` the SERVE it is made within, so no binding below version 11 is served; version 12 appends
 `enter_serve` and `leave_serve`, and version 13 lets `answer` take `WEIVEL_STATUS_OUTCOME_UNKNOWN` and `take` drop what
-waits; version 14 appends the pump's `stop_connecting`.
+waits; version 14 appends the pump's `stop_connecting`, the outcomes NO_ENDPOINT and NOT_TRUSTED, and
+the reason WHY_CLOSED, which tells the other side's end from this side's own.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in
@@ -462,14 +463,16 @@ session, and the endpoint's name should be random per session too; both are the 
 
 Accepting hands a connection out as soon as the kernel vouches for its user, and the handshake then runs on it, on any
 thread, within a deadline of five seconds unless the session names another. A program runs each handshake on a thread
-of its own, so a silent or slow peer never holds up the next one. A peer that leaves during its handshake, or runs past the deadline, is refused, never read as the end of
-the listener's own stream. A listener holds at most 8 connections whose handshake has not ended and 32 in all, and
+of its own, so a silent or slow peer never holds up the next one. A peer that runs past the deadline is REFUSED,
+one that leaves during its handshake is BROKEN and one that proves nothing is NOT_TRUSTED, none of them read as the end of the listener's own
+stream. A listener holds at most 8 connections whose handshake has not ended and 32 in all, and
 refuses the next. Connecting waits at most that deadline for the listener to take the connection, then runs its side
 of the handshake within a deadline of its own. A listener that is alive and stays busy to the deadline, its queue full or
-every instance of its pipe taken, is REFUSED on every system, and an endpoint nobody listens at is BROKEN at once: where
+every instance of its pipe taken, is REFUSED on every system, and an endpoint nobody listens at is NO_ENDPOINT at once: where
 macOS refuses both alike, the listener's lock tells them apart. A host that stops calls
 `weivel_standard_wire_driver_stop_connecting`, or the pump's `stop_connecting`: a connect that waits gives up within 50
-milliseconds, and every later one answers ENDED at once.
+milliseconds, and every later one answers ENDED at once. Another user at the endpoint is NOT_TRUSTED only when that user
+was read and differs; a listener that left before it could be read is a broken connection.
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be

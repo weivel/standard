@@ -77,8 +77,9 @@ typedef struct weivel_standard_wire_pump_functions {
     /**
      * Listens at `endpoint` and serves `export_id` on every connection accepted, each proving `secret`.
      *
-     * @return DONE; MALFORMED for a NULL argument or a secret not 32 to 256 bytes; REFUSED with `refusal` filled when
-     * the transport refused the listen; ENDED once the pump is stopping; OUT_OF_MEMORY.
+     * @return DONE; MALFORMED for a NULL argument or a secret not 32 to 256 bytes; NO_ENDPOINT when the endpoint is
+     * taken, no name the platform takes, or refused by the system, NOT_TRUSTED when it is another user's or one can
+     * reach it, each with `refusal` filled; ENDED once the pump is stopping; OUT_OF_MEMORY.
      */
     weivel_standard_wire_engine_outcome (*listen)(weivel_standard_wire_pump *pump, uint64_t export_id,
                                                   const char *endpoint, const uint8_t *secret, size_t secret_length,
@@ -86,8 +87,9 @@ typedef struct weivel_standard_wire_pump_functions {
     /**
      * Connects to `endpoint` as an import proving `secret`; the handshake and the list follow on the pump's threads.
      *
-     * @return DONE with `*connection`; MALFORMED; REFUSED with `refusal` filled when the transport refused, or ENDED
-     * once the pump is stopping or `stop_connecting` was called, `refusal` left empty; OUT_OF_MEMORY.
+     * @return DONE with `*connection`; MALFORMED; NO_ENDPOINT when nobody listens or the platform takes no such name,
+     * NOT_TRUSTED when another user listens, REFUSED when the listener took no connection in time, each with `refusal`
+     * filled; ENDED once `stop_connecting` was called, `refusal` left empty; OUT_OF_MEMORY.
      */
     weivel_standard_wire_engine_outcome (*connect)(weivel_standard_wire_pump *pump, const char *endpoint,
                                                    const uint8_t *secret, size_t secret_length, uint64_t *connection,
@@ -130,13 +132,16 @@ typedef struct weivel_standard_wire_pump_functions {
     void (*stop)(weivel_standard_wire_pump *pump);
     /**
      * Stops the pump if it was not, frees it and destroys the engine: every provider withdrawn, every mirror
-     * forgotten, nothing in flight, and nothing of the host's still calling the engine. A no-op for NULL.
+     * forgotten, nothing in flight, every `connect` returned, and nothing of the host's still calling the engine. A
+     * no-op for NULL.
      */
     void (*destroy)(weivel_standard_wire_pump *pump);
     /**
      * Has every `connect` answer ENDED from now on: one that waits for a busy endpoint within 50 milliseconds, one that
      * starts later at once. It returns without waiting for them and leaves the connections made as they are, so a host
-     * that stops calls it before it joins the threads its connects run on. A no-op for NULL. Engine version 14.
+     * that stops calls it before it joins the threads its connects run on. A connect that had opened just before still
+     * answers DONE, its connection the caller's to end. It takes a lock, so it is never called from a POSIX signal
+     * handler. A no-op for NULL. Engine version 14.
      */
     void (*stop_connecting)(weivel_standard_wire_pump *pump);
 } weivel_standard_wire_pump_functions;
