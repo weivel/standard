@@ -495,6 +495,7 @@ static void print_wire_layouts(void) {
     FIELD(weivel_standard_wire_pump_functions, ended);
     FIELD(weivel_standard_wire_pump_functions, stop);
     FIELD(weivel_standard_wire_pump_functions, destroy);
+    FIELD(weivel_standard_wire_pump_functions, stop_connecting);
     SIZE(weivel_standard_wire_pump_functions);
 }
 
