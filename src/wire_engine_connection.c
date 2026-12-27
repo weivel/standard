@@ -189,6 +189,7 @@ static void handshake_passed(engine_connection *connection) {
 }
 
 static engine_outcome refuse_handshake(engine_connection *connection, const char *detail) {
+    snprintf(connection->handshake_refusal, sizeof connection->handshake_refusal, "%s", detail);
     if (engine_may_log(connection)) {
         engine_log(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_WARNING, detail);
     }
@@ -601,7 +602,8 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
                                                                                  WEIVEL_STANDARD_WIRE_ENGINE_ENDED
                                   ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND
                                   : why_of_feed(connection, outcome),
-                              "the other side sent bytes this wire refuses");
+                              connection->handshake_refusal[0] != '\0' ? connection->handshake_refusal
+                                                                       : "the other side sent bytes this wire refuses");
         outcome = WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     } else {
         outcome = engine_is_paused(connection) ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
