@@ -589,22 +589,15 @@ static weivel_standard_wire_outcome refuse_socket(wire_stream_error *error, int 
     }
 }
 
-/** 1 when the other side is gone, asked before either side sent anything. */
-static int has_hung_up(int socket) {
-    struct pollfd watched;
-    watched.fd = socket;
-    watched.events = POLLIN;
-    watched.revents = 0;
-    return poll(&watched, 1, 0) > 0;
-}
-
-/** The listener's user must be this one: END_OF_STREAM when it hung up before the system said who it is. */
+/**
+ * The listener's user must be this one.
+ *
+ * @implNote Linux and macOS still tell the user of a side that hung up, so that is no reason to try again.
+ */
 static weivel_standard_wire_outcome check_listeners_user(int socket, wire_stream_error *error) {
     uid_t user;
     if (!read_peer_user(socket, &user)) {
-        int reason = errno;
-        return failed(error, has_hung_up(socket) ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN,
-                      "the listener's user cannot be read", reason);
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the listener's user cannot be read", errno);
     }
     return user == geteuid() ? WEIVEL_STANDARD_WIRE_DONE
                              : failed(error, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
@@ -635,33 +628,19 @@ static weivel_standard_wire_outcome open_connection(const char *endpoint, const 
     return WEIVEL_STANDARD_WIRE_DONE;
 }
 
-/**
- * Connects and checks the listener's user, again until `until` when the listener hangs up before that, as one that holds
- * all the connections it takes does: it is alive, so it is REFUSED at the deadline like a busy one.
- *
- * @implNote Linux remembers the user of a side that hung up, so only macOS comes round again.
- */
+/** One connection to a listener of this user's, within `until`. */
 static weivel_standard_wire_outcome open_trusted_connection(const char *endpoint, const struct sockaddr_un *address,
                                                             uint64_t until, const wire_stream_stop *stop, int *opened,
                                                             wire_stream_error *error) {
-    for (;;) {
-        weivel_standard_wire_outcome outcome = open_connection(endpoint, address, until, stop, opened, error);
-        if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
-            return outcome;
-        }
-        outcome = check_listeners_user(*opened, error);
-        if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
-            return outcome;
-        }
-        close(*opened);
-        if (outcome != WEIVEL_STANDARD_WIRE_END_OF_STREAM) {
-            return outcome;
-        }
-        if (weivel_standard_wire_stream_now() >= until) {
-            return refuse_socket(error, ETIMEDOUT);
-        }
-        pause_before_the_next_try();
+    weivel_standard_wire_outcome outcome = open_connection(endpoint, address, until, stop, opened, error);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        return outcome;
     }
+    outcome = check_listeners_user(*opened, error);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        close(*opened);
+    }
+    return outcome;
 }
 
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
