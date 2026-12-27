@@ -81,12 +81,14 @@ made for one plugin and handed to no other, and a library serving `weivel.scope`
 through the scope alone.
 
 An action run calls either an action the plugin's entry offers, by name, or a method of a service the plugin itself
-provides, as the plan names it (`action_service` and `action_method`, both set or both unset; one without the other
-ends the run). In serve mode the program calls `tick` at once and again at the time the provider answered, until a
-stop request. Once `start` has answered ok the program calls `stop` last, once, whatever happened, and exits with the
-code `stop` answered (0 to 255), or 1 when `stop` does not answer ok. A stop request takes effect once the call it
-arrived during has returned, never in the middle of one. Every plugin the plan named is attempted before a stop that
-arrived during activation takes effect, and each is told as activated, refused or failed with the reason.
+provides, as the plan names it (`action_service` and `action_method`, both set or both unset; one without the other ends
+the run). In serve mode the program calls `tick` at once and again at the time the provider answered, until a stop
+request. Once `start` has answered ok the program calls `stop` last, once, whatever happened, and exits with the code
+`stop` answered (0 to 255), or 1 when `stop` does not answer ok. A stop request takes effect once the call it arrived
+during has returned, never in the middle of one. Every plugin the plan named is attempted before a stop that arrived
+during activation takes effect, and each is told as activated, refused or failed with the reason. A program whose
+process is its own may end it a bounded time after the stop request, during an activation or an action too, and the
+calls still to come are then never made.
 
 ## Events: what one plugin tells others
 
