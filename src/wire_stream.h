@@ -42,11 +42,14 @@ typedef struct wire_stream_stop {
 /** The longest a waiting connect goes without asking its `stop`, in milliseconds. */
 #define WIRE_STREAM_CONNECT_STEP 50u
 
+/** How long a connect a listener hung up on, or that was turned away, waits before it tries again, in milliseconds. */
+#define WIRE_STREAM_HUNG_UP_PAUSE 10u
+
 /**
  * Connects within `milliseconds`: REFUSED when a listener that is alive took no connection in that time, its queue full
  * or its pipe busy, NO_ENDPOINT when none listens, NOT_TRUSTED when another user does, BROKEN when its user cannot be
- * read, END_OF_STREAM once `stop`, NULL for none, asked it to give up. A Windows listener that hangs up before its user
- * was read is tried again in that time.
+ * read, END_OF_STREAM once `stop`, NULL for none, asked it to give up. A listener that hangs up before its user was
+ * read is tried again in that time.
  */
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
                                                                  const wire_stream_stop *stop, wire_stream **stream,

@@ -675,23 +675,12 @@ static weivel_standard_wire_outcome await_welcome(weivel_standard_wire_connectio
                                                   const handshake_terms *terms, weivel_standard_refusal *refusal) {
     uint8_t version[4];
     handshake_step arrived = STEP_WELCOME;
-    weivel_standard_refusal ignored;
-    weivel_standard_wire_outcome outcome;
-    memset(&ignored, 0, sizeof ignored);
-    ignored.size = (uint32_t)sizeof ignored;
-    outcome = receive_step(connection, terms, STEP_WELCOME, version, sizeof version, &arrived, &ignored);
-    weivel_standard_refusal_release(&ignored);
-    if (outcome == WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY) {
-        return outcome;
+    weivel_standard_wire_outcome outcome =
+        receive_step(connection, terms, STEP_WELCOME, version, sizeof version, &arrived, refusal);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE && arrived != STEP_WELCOME) {
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the listener did not welcome this side's proof", 0);
     }
-    if (outcome == WEIVEL_STANDARD_WIRE_REFUSED) {
-        return refuse(refusal, outcome, "the other side did not finish its handshake in time", 0);
-    }
-    if (outcome != WEIVEL_STANDARD_WIRE_DONE || arrived != STEP_WELCOME) {
-        return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
-                      "the listener did not welcome this side's proof: the secrets differ", 0);
-    }
-    return WEIVEL_STANDARD_WIRE_DONE;
+    return outcome;
 }
 
 static weivel_standard_wire_outcome run_connector_side(weivel_standard_wire_connection *connection,

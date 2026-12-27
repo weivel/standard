@@ -523,6 +523,11 @@ static int a_listener_lives(const char *endpoint) {
     return lives;
 }
 
+static void pause_before_the_next_try(void) {
+    struct timespec pause = {0, WIRE_STREAM_HUNG_UP_PAUSE * 1000000L};
+    nanosleep(&pause, NULL);
+}
+
 /** Waits for a connect in progress, or a moment before the next try, asking for a stop at least every step. */
 static void wait_to_connect(int socket, int in_progress, uint64_t left) {
     if (in_progress) {
@@ -532,19 +537,17 @@ static void wait_to_connect(int socket, int in_progress, uint64_t left) {
         watched.revents = 0;
         poll(&watched, 1, (int)(left < WIRE_STREAM_CONNECT_STEP ? left : WIRE_STREAM_CONNECT_STEP));
     } else {
-        struct timespec pause = {0, 10 * 1000000L};
-        nanosleep(&pause, NULL);
+        pause_before_the_next_try();
     }
 }
 
 /**
- * Connects without blocking, so a listener whose queue is full holds the caller no longer than `milliseconds`: Linux
+ * Connects without blocking, so a listener whose queue is full holds the caller no longer than to `until`: Linux
  * answers EAGAIN for a full queue of a Unix socket and is retried, and a connect in progress is waited on. Answers 0,
  * ETIMEDOUT when the time ran out, ECANCELED once `stop` asked, or why nothing could be connected to.
  */
-static int connect_within(int socket, const struct sockaddr_un *address, uint32_t milliseconds,
+static int connect_within(int socket, const struct sockaddr_un *address, uint64_t until,
                           const wire_stream_stop *stop) {
-    uint64_t until = weivel_standard_wire_stream_now() + milliseconds;
     int flags = fcntl(socket, F_GETFL);
     int reason;
     fcntl(socket, F_SETFL, flags | O_NONBLOCK);
@@ -586,45 +589,95 @@ static weivel_standard_wire_outcome refuse_socket(wire_stream_error *error, int 
     }
 }
 
-weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
-                                                                 const wire_stream_stop *stop, wire_stream **stream,
-                                                                 wire_stream_error *error) {
-    struct sockaddr_un address;
-    int made;
-    int reason;
+/** 1 when the other side is gone, asked before either side sent anything. */
+static int has_hung_up(int socket) {
+    struct pollfd watched;
+    watched.fd = socket;
+    watched.events = POLLIN;
+    watched.revents = 0;
+    return poll(&watched, 1, 0) > 0;
+}
+
+/** The listener's user must be this one: END_OF_STREAM when it hung up before the system said who it is. */
+static weivel_standard_wire_outcome check_listeners_user(int socket, wire_stream_error *error) {
     uid_t user;
-    weivel_standard_wire_outcome outcome = address_of(endpoint, &address, error);
-    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
-        outcome = check_directory(endpoint, error);
+    if (!read_peer_user(socket, &user)) {
+        int reason = errno;
+        return failed(error, has_hung_up(socket) ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN,
+                      "the listener's user cannot be read", reason);
     }
-    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
-        outcome = check_socket(endpoint, error);
-    }
+    return user == geteuid() ? WEIVEL_STANDARD_WIRE_DONE
+                             : failed(error, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
+                                      "a process of another user listens at the endpoint", 0);
+}
+
+/** One connection to the listener, its user not read yet, within `until`. */
+static weivel_standard_wire_outcome open_connection(const char *endpoint, const struct sockaddr_un *address,
+                                                    uint64_t until, const wire_stream_stop *stop, int *opened,
+                                                    wire_stream_error *error) {
+    int reason;
+    weivel_standard_wire_outcome outcome = check_socket(endpoint, error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return outcome;
     }
-    made = open_socket();
-    if (made < 0) {
+    *opened = open_socket();
+    if (*opened < 0) {
         return failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "no socket could be made", errno);
     }
-    reason = connect_within(made, &address, milliseconds, stop);
+    reason = connect_within(*opened, address, until, stop);
     if (reason != 0) {
-        close(made);
+        close(*opened);
         return refuse_socket(error, reason);
     }
     if (wire_stream_pause_at != NULL) {
         wire_stream_pause_at(WIRE_STREAM_PAUSE_OPENED);
     }
-    if (!read_peer_user(made, &user)) {
-        reason = errno;
-        close(made);
-        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the listener's user cannot be read", reason);
+    return WEIVEL_STANDARD_WIRE_DONE;
+}
+
+/**
+ * Connects and checks the listener's user, again until `until` when the listener hangs up before that, as one that holds
+ * all the connections it takes does: it is alive, so it is REFUSED at the deadline like a busy one.
+ *
+ * @implNote Linux remembers the user of a side that hung up, so only macOS comes round again.
+ */
+static weivel_standard_wire_outcome open_trusted_connection(const char *endpoint, const struct sockaddr_un *address,
+                                                            uint64_t until, const wire_stream_stop *stop, int *opened,
+                                                            wire_stream_error *error) {
+    for (;;) {
+        weivel_standard_wire_outcome outcome = open_connection(endpoint, address, until, stop, opened, error);
+        if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+            return outcome;
+        }
+        outcome = check_listeners_user(*opened, error);
+        if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+            return outcome;
+        }
+        close(*opened);
+        if (outcome != WEIVEL_STANDARD_WIRE_END_OF_STREAM) {
+            return outcome;
+        }
+        if (weivel_standard_wire_stream_now() >= until) {
+            return refuse_socket(error, ETIMEDOUT);
+        }
+        pause_before_the_next_try();
     }
-    if (user != geteuid()) {
-        close(made);
-        return failed(error, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "a process of another user listens at the endpoint", 0);
+}
+
+weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
+                                                                 const wire_stream_stop *stop, wire_stream **stream,
+                                                                 wire_stream_error *error) {
+    struct sockaddr_un address;
+    int opened = -1;
+    weivel_standard_wire_outcome outcome = address_of(endpoint, &address, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = check_directory(endpoint, error);
     }
-    return make_stream(made, stream, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = open_trusted_connection(endpoint, &address, weivel_standard_wire_stream_now() + milliseconds, stop,
+                                          &opened, error);
+    }
+    return outcome == WEIVEL_STANDARD_WIRE_DONE ? make_stream(opened, stream, error) : outcome;
 }
 
 static int poll_timeout(uint32_t milliseconds) {
