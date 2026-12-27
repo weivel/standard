@@ -187,19 +187,19 @@ static void a_wrong_secret_or_version_is_refused_on_both_sides(void) {
     fresh_endpoint(endpoint, sizeof endpoint);
     start_echo(&server, endpoint, &thread);
     CHECK(weivel_standard_wire_connect(endpoint, &WRONG_SESSION, &connection, &refusal) ==
-          WEIVEL_STANDARD_WIRE_REFUSED);
+          WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     CHECK(connection == NULL && refusal.detail != NULL);
     weivel_standard_refusal_release(&refusal);
     stop_echo(&server, &thread);
-    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_REFUSED && server.connection == NULL);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_BROKEN && server.connection == NULL);
     fresh_endpoint(endpoint, sizeof endpoint);
     start_echo(&server, endpoint, &thread);
     CHECK(weivel_standard_wire_connect_speaking(endpoint, WEIVEL_STANDARD_WIRE_VERSION + 1, &SESSION,
-                                                &connection, &refusal) == WEIVEL_STANDARD_WIRE_REFUSED);
+                                                &connection, &refusal) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     CHECK(refusal.detail != NULL && strstr(refusal.detail, "version") != NULL);
     weivel_standard_refusal_release(&refusal);
     stop_echo(&server, &thread);
-    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(server.accepted == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     fresh_endpoint(endpoint, sizeof endpoint);
     start_echo(&server, endpoint, &thread);
     {
@@ -565,7 +565,7 @@ static void something_already_at_the_endpoint_is_refused(void) {
     weivel_standard_wire_listener *second = NULL;
     fresh_endpoint(endpoint, sizeof endpoint);
     first = listen_at(endpoint);
-    CHECK(weivel_standard_wire_listen(endpoint, &second, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_listen(endpoint, &second, NULL) == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
     CHECK(second == NULL);
     weivel_standard_wire_listener_close(first);
 }
@@ -580,7 +580,7 @@ static void only_a_local_pipe_name_is_an_endpoint(void) {
     CHECK(weivel_standard_wire_listen("C:\\weivel", &listener, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
     CHECK(weivel_standard_wire_listen("\\\\.\\pipe\\a\\b", &listener, NULL) == WEIVEL_STANDARD_WIRE_MALFORMED);
     CHECK(weivel_standard_wire_connect("\\\\.\\pipe\\weivel-nothing-listens-here", &SESSION,
-                                       &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+                                       &connection, NULL) == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
 }
 
 static PSID token_user(void) {
@@ -750,9 +750,9 @@ static void a_directory_others_reach_is_refused(void) {
     snprintf(directory, sizeof directory, "%s/open", endpoints_directory());
     CHECK(mkdir(directory, 0700) == 0 && chmod(directory, 0755) == 0);
     snprintf(endpoint, sizeof endpoint, "%s/e", directory);
-    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
-          WEIVEL_STANDARD_WIRE_REFUSED);
+          WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     CHECK(listener == NULL && connection == NULL);
     rmdir(directory);
 }
@@ -768,7 +768,7 @@ static void something_not_a_socket_is_refused(void) {
         fclose(file);
     }
     CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
-          WEIVEL_STANDARD_WIRE_REFUSED);
+          WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
     remove(endpoint);
 }
 
@@ -817,7 +817,7 @@ static void listen_as_another_user(int report) {
     accepted = weivel_standard_wire_accept(listener, &connection, NULL);
     weivel_standard_wire_listener_close(listener);
     rmdir(directory);
-    _exit(accepted == WEIVEL_STANDARD_WIRE_REFUSED ? 0 : 5);
+    _exit(accepted == WEIVEL_STANDARD_WIRE_NOT_TRUSTED ? 0 : 5);
 }
 
 /** Root reaches any directory, so only the listener's own check of who connected keeps root's connection out. */
@@ -841,7 +841,7 @@ static void a_listener_refuses_a_connection_from_another_user(void) {
     CHECK(read(ends[0], endpoint, sizeof endpoint) == (ssize_t)sizeof endpoint);
     close(ends[0]);
     CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) ==
-          WEIVEL_STANDARD_WIRE_REFUSED);
+          WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     memset(&address, 0, sizeof address);
     address.sun_family = AF_UNIX;
     memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
@@ -861,8 +861,8 @@ static void keep_another_user_out(void) {
 
 #endif
 
-/** Busy is told apart from nobody listening, which is BROKEN, since only the first is worth waiting for. */
-static void a_listener_that_stays_busy_is_refused_and_a_dead_one_is_broken(void) {
+/** Busy is told apart from nobody listening, which is NO_ENDPOINT, since only the first is worth waiting for. */
+static void a_listener_that_stays_busy_is_refused_and_a_dead_one_is_no_endpoint(void) {
     char endpoint[600];
     filled_listener filled;
     weivel_standard_wire_connection *connection = NULL;
@@ -871,12 +871,94 @@ static void a_listener_that_stays_busy_is_refused_and_a_dead_one_is_broken(void)
     CHECK(filled.count > 0 && filled.count < FILLING_MOST);
     CHECK(filled.refused_as == WEIVEL_STANDARD_WIRE_REFUSED);
     empty_listener(&filled);
-    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
+}
+
+typedef struct waiting_connect {
+    const char *endpoint;
+    weivel_standard_wire_connection *connection;
+    weivel_standard_wire_outcome outcome;
+} waiting_connect;
+
+static void connect_unproven(void *argument) {
+    waiting_connect *waiting = argument;
+    waiting->outcome = weivel_standard_wire_connect_unproven(waiting->endpoint, WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE,
+                                                             NULL, &waiting->connection, NULL);
+}
+
+/** A connect waiting at a busy endpoint is let in, and accepted, once the listener takes the ones before it. */
+static void a_busy_endpoint_that_is_freed_is_connected_to(void) {
+    char endpoint[600];
+    filled_listener filled;
+    waiting_connect waiting;
+    started_thread thread;
+    size_t left;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    fill_listener_at(endpoint, &filled);
+    memset(&waiting, 0, sizeof waiting);
+    waiting.endpoint = endpoint;
+    waiting.outcome = (weivel_standard_wire_outcome)-1;
+    CHECK(thread_start(&thread, connect_unproven, &waiting));
+    sleep_milliseconds(100);
+    for (left = filled.count + 1; left > 0; left--) {
+        weivel_standard_wire_connection *accepted = NULL;
+        CHECK(weivel_standard_wire_accept(filled.listener, &accepted, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+        weivel_standard_wire_connection_close(accepted);
+    }
+    thread_join(&thread);
+    CHECK(waiting.outcome == WEIVEL_STANDARD_WIRE_DONE && waiting.connection != NULL);
+    weivel_standard_wire_connection_close(waiting.connection);
+    empty_listener(&filled);
+}
+
+static void an_endpoint_that_is_another_users_or_open_to_one_is_not_trusted(void) {
+    untrusted_endpoint untrusted;
+    weivel_standard_wire_connection *connection = NULL;
+    CHECK(make_untrusted_endpoint(&untrusted));
+    CHECK(weivel_standard_wire_connect(untrusted.endpoint, &SESSION, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
+    remove_untrusted_endpoint(&untrusted);
+}
+
+static weivel_standard_wire_listener *LEAVING;
+
+/** Takes the connection and closes it and the listener; Windows ends it for the other side a moment later. */
+static void leave_in_the_window(int point) {
+    weivel_standard_wire_connection *accepted = NULL;
+    if (point == WIRE_STREAM_PAUSE_OPENED) {
+        CHECK(weivel_standard_wire_accept(LEAVING, &accepted, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+        weivel_standard_wire_connection_close(accepted);
+        weivel_standard_wire_listener_close(LEAVING);
+        LEAVING = NULL;
+        sleep_milliseconds(200);
+    }
+}
+
+/**
+ * A listener that leaves once a connect opened its endpoint, before its user was read, is no other user's: Windows
+ * and macOS say no more who it was, and Linux still does.
+ */
+static void a_listener_whose_user_cannot_be_read_is_broken_not_foreign(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_outcome outcome;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    LEAVING = listen_at(endpoint);
+    wire_stream_pause_at = leave_in_the_window;
+    outcome = weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &connection, NULL);
+    wire_stream_pause_at = NULL;
+    CHECK(LEAVING == NULL);
+#if defined(_WIN32)
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_BROKEN);
+#else
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_BROKEN || outcome == WEIVEL_STANDARD_WIRE_DONE);
+#endif
+    weivel_standard_wire_connection_close(connection);
 }
 
 #if !defined(_WIN32)
 /** The socket and the lock file a listener that died leaves behind. */
-static void a_socket_left_by_a_dead_listener_is_broken_at_once(void) {
+static void a_socket_left_by_a_dead_listener_is_no_endpoint_at_once(void) {
     char endpoint[600];
     weivel_standard_wire_connection *connection = NULL;
     unsigned long long began;
@@ -890,7 +972,7 @@ static void a_socket_left_by_a_dead_listener_is_broken_at_once(void) {
     }
     CHECK(child > 0 && waitpid(child, &status, 0) == child);
     began = milliseconds_now();
-    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
     CHECK(milliseconds_now() - began < WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE);
     weivel_standard_wire_listener_close(listen_at(endpoint));
 }
@@ -952,9 +1034,12 @@ int main(void) {
     RUN_CASE(a_frame_past_the_readers_limit_is_refused);
     RUN_CASE(malformed_calls_are_refused);
     RUN_CASE(something_already_at_the_endpoint_is_refused);
-    RUN_CASE(a_listener_that_stays_busy_is_refused_and_a_dead_one_is_broken);
+    RUN_CASE(a_listener_that_stays_busy_is_refused_and_a_dead_one_is_no_endpoint);
+    RUN_CASE(a_busy_endpoint_that_is_freed_is_connected_to);
+    RUN_CASE(an_endpoint_that_is_another_users_or_open_to_one_is_not_trusted);
+    RUN_CASE(a_listener_whose_user_cannot_be_read_is_broken_not_foreign);
 #if !defined(_WIN32)
-    RUN_CASE(a_socket_left_by_a_dead_listener_is_broken_at_once);
+    RUN_CASE(a_socket_left_by_a_dead_listener_is_no_endpoint_at_once);
 #endif
     keep_another_user_out();
     endpoints_end();

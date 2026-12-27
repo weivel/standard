@@ -66,16 +66,20 @@ typedef enum weivel_standard_wire_outcome {
     WEIVEL_STANDARD_WIRE_DONE = 0,
     /** The other side closed the connection, or it was interrupted: no frame follows. */
     WEIVEL_STANDARD_WIRE_END_OF_STREAM = 1,
-    /**
-     * The other side is not to be trusted or did not finish: another user, a wrong secret, another wire version or
-     * contract, a handshake that left or ran past its deadline, or a listener holding all the connections it takes.
-     */
+    /** Not in time or not now: a deadline passed, or the listener holds all the connections it takes. */
     WEIVEL_STANDARD_WIRE_REFUSED = 2,
-    /** The system failed the call; the refusal, when given, says how. */
+    /** The connection broke, or the system failed the call; the refusal, when given, says how. */
     WEIVEL_STANDARD_WIRE_BROKEN = 3,
     /** A malformed call, or a frame that is not one: shorter than a header, or past the frame limit. */
     WEIVEL_STANDARD_WIRE_MALFORMED = 4,
-    WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY = 5
+    WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY = 5,
+    /** Nobody listens at the endpoint, it is taken, or the system refused it. */
+    WEIVEL_STANDARD_WIRE_NO_ENDPOINT = 6,
+    /**
+     * The other side is not to be trusted: another user, or an endpoint one can reach, a wrong secret, another wire
+     * version or contract, or no handshake this wire knows.
+     */
+    WEIVEL_STANDARD_WIRE_NOT_TRUSTED = 7
 } weivel_standard_wire_outcome;
 
 /** The shortest secret a session takes: 32 bytes from the operating system's random source. */
@@ -126,10 +130,10 @@ typedef struct weivel_standard_wire_connection weivel_standard_wire_connection;
  * @param listener set to the listener on DONE. Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on every outcome but DONE, saying why.
  * @return DONE; MALFORMED for a NULL argument, a refusal below its first shape or still holding one, or an endpoint
- * the platform cannot name (too long, not a local pipe name); REFUSED for a directory that is not the user's alone,
- * a lock file a listener that is alive holds, or one that is not a file of the user's alone with one name, or anything
- * at the endpoint but a socket of this user's; BROKEN, also when the lock file kept being replaced while the listen
- * took it; OUT_OF_MEMORY.
+ * the platform cannot name (too long, not a local pipe name); NOT_TRUSTED for a directory that is not the user's alone,
+ * a lock file that is not a file of the user's alone with one name, or another user's file at the endpoint; NO_ENDPOINT
+ * when a listener that is alive holds the endpoint, anything but a socket is there, or the system refused it, also when
+ * the lock file kept being replaced while the listen took it; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_listen(
     const char *endpoint, weivel_standard_wire_listener **listener, weivel_standard_refusal *refusal);
@@ -140,8 +144,8 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_listen(
  *
  * @param connection set to the connection on DONE. Required.
  * @param refusal the caller's empty refusal, or NULL for none; filled on every outcome but DONE.
- * @return DONE; END_OF_STREAM only when the listener was interrupted; REFUSED for a process of another user, or when
- * the listener already holds WEIVEL_STANDARD_WIRE_PENDING_LIMIT connections awaiting their handshake or
+ * @return DONE; END_OF_STREAM only when the listener was interrupted; NOT_TRUSTED for a process of another user, or
+ * REFUSED when the listener already holds WEIVEL_STANDARD_WIRE_PENDING_LIMIT connections awaiting their handshake or
  * WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT in all, that connection closed, so the caller accepts again; MALFORMED;
  * BROKEN; OUT_OF_MEMORY.
  */
@@ -154,10 +158,10 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_accept(
  * outcome but DONE the connection's traffic is ended and the caller closes it.
  *
  * @param session Required, with a secret of the accepted length.
- * @return DONE; REFUSED for a wrong secret, another wire version or contract, a peer that left or did not finish
- * before the deadline; MALFORMED for a NULL argument, a session below its first shape or with a secret of another
- * length, a connection that connected rather than accepted, or one already through its handshake; BROKEN;
- * OUT_OF_MEMORY.
+ * @return DONE; NOT_TRUSTED for a wrong secret, another wire version or contract, or bytes that are no handshake;
+ * REFUSED for a peer that did not finish before the deadline; BROKEN for one that left; MALFORMED for a NULL
+ * argument, a session below its first shape or with a secret of another length, a connection that connected rather than
+ * accepted, or one already through its handshake; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_handshake(
     weivel_standard_wire_connection *connection, const weivel_standard_wire_session *session,
@@ -168,9 +172,10 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_handshake(
  * session's deadline, holding one reference for the caller. A listener that is alive and takes no connection within the
  * deadline is REFUSED, its queue full or its pipe busy, on every system.
  *
- * @return DONE; REFUSED for another user at the endpoint, a directory not the user's alone, a listener that could not
- * prove the secret, speaks another version or contract, refused this side's proof, or did not finish before the
- * deadline; BROKEN when nothing listens or the system fails; MALFORMED; OUT_OF_MEMORY.
+ * @return DONE; NO_ENDPOINT when nothing listens or the system refused the endpoint; NOT_TRUSTED for another user at
+ * the endpoint, a directory not the user's alone, or a listener that could not prove the secret, speaks another version
+ * or contract, or refused this side's proof; REFUSED for one that did not finish before the deadline; BROKEN for one that
+ * left, before its user could be read included; MALFORMED; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_connect(
     const char *endpoint, const weivel_standard_wire_session *session, weivel_standard_wire_connection **connection,

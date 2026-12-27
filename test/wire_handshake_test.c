@@ -94,11 +94,11 @@ static void contracts_that_differ_are_refused_by_name(void) {
     other.fingerprint = ANOTHER;
     fresh_endpoint(endpoint, sizeof endpoint);
     serve_once(&serving, endpoint, &thread);
-    CHECK(weivel_standard_wire_connect(endpoint, &other, &connection, &refusal) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_connect(endpoint, &other, &connection, &refusal) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     CHECK(refusal.detail != NULL && strstr(refusal.detail, "contracts") != NULL);
     weivel_standard_refusal_release(&refusal);
     finish_serving(&serving, &thread);
-    CHECK(serving.handshaken == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(serving.handshaken == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
 }
 
 /** The listener's proof step, its nonce and HMAC both made up. */
@@ -165,7 +165,7 @@ static void a_process_standing_in_for_the_listener_learns_nothing_and_is_refused
     CHECK(!holds_bytes(heard, heard_length, TEST_SECRET, 8));
     write_forged_proof(&accepted);
     thread_join(&thread);
-    CHECK(side.outcome == WEIVEL_STANDARD_WIRE_REFUSED && strstr(side.detail, "could not prove") != NULL);
+    CHECK(side.outcome == WEIVEL_STANDARD_WIRE_NOT_TRUSTED && strstr(side.detail, "could not prove") != NULL);
     CHECK(raw_read(&accepted, heard, sizeof heard, 200) == 0);
     raw_close(&accepted);
     close(squatter);
@@ -249,7 +249,7 @@ static void a_listen_beside_a_listener_with_a_full_backlog_ends_at_once(void) {
     began = weivel_standard_wire_stream_now();
     outcome = weivel_standard_wire_listen(endpoint, &second, NULL);
     CHECK(weivel_standard_wire_stream_now() - began < 3000);
-    CHECK(outcome == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
     if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
         weivel_standard_wire_listener_close(second);
     }
@@ -288,7 +288,7 @@ static void a_held_lock_with_no_socket_is_refused(void) {
     lock_path_of(endpoint, lock_path, sizeof lock_path);
     held = open(lock_path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);
     CHECK(held >= 0 && flock(held, LOCK_EX | LOCK_NB) == 0);
-    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
     CHECK(lstat(endpoint, &status) != 0);
     close(held);
     unlink(lock_path);
@@ -305,7 +305,7 @@ static void a_lock_file_that_is_a_link_is_refused(void) {
     lock_path_of(endpoint, lock_path, sizeof lock_path);
     snprintf(target, sizeof target, "%s.target", endpoint);
     CHECK(symlink(target, lock_path) == 0);
-    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     CHECK(lstat(target, &status) != 0);
     unlink(lock_path);
 }
@@ -325,7 +325,7 @@ static void a_lock_file_open_to_others_is_refused(void) {
     fresh_endpoint(endpoint, sizeof endpoint);
     lock_path_of(endpoint, lock_path, sizeof lock_path);
     make_file(lock_path, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
-    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     unlink(lock_path);
 }
 
@@ -340,7 +340,7 @@ static void a_lock_file_with_a_second_name_is_refused(void) {
     snprintf(other, sizeof other, "%s.other", endpoint);
     make_file(other, S_IRUSR | S_IWUSR);
     CHECK(link(other, lock_path) == 0);
-    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(weivel_standard_wire_listen(endpoint, &listener, NULL) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     unlink(lock_path);
     unlink(other);
 }
@@ -441,7 +441,7 @@ static void a_connector_without_the_secret_is_refused(void) {
           WEIVEL_STANDARD_WIRE_HEADER_SIZE + 4 + 64);
     CHECK(raw_write(&raw, forged, sizeof forged));
     thread_join(&thread);
-    CHECK(serving.handshaken == WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(serving.handshaken == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
     raw_close(&raw);
     weivel_standard_wire_connection_close(serving.connection);
     weivel_standard_wire_listener_close(serving.listener);
@@ -481,10 +481,10 @@ static void connect_and_close(void *argument) {
 }
 
 /**
- * A peer that connects and leaves is refused at its handshake, or never surfaces at all where the platform drops it
+ * A peer that connects and leaves is broken at its handshake, or never surfaces at all where the platform drops it
  * first, and is never read as the listener's own interrupt: the real client behind it still gets through.
  */
-static void a_peer_that_leaves_is_refused_not_an_end_of_stream(void) {
+static void a_peer_that_leaves_is_broken_not_an_end_of_stream(void) {
     char endpoint[600];
     weivel_standard_wire_listener *listener;
     raw_connection raw;
@@ -505,7 +505,7 @@ static void a_peer_that_leaves_is_refused_not_an_end_of_stream(void) {
         CHECK(outcome == WEIVEL_STANDARD_WIRE_DONE);
         if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
             outcome = weivel_standard_wire_handshake(connection, &SESSION, NULL);
-            CHECK(outcome == WEIVEL_STANDARD_WIRE_DONE || outcome == WEIVEL_STANDARD_WIRE_REFUSED);
+            CHECK(outcome == WEIVEL_STANDARD_WIRE_DONE || outcome == WEIVEL_STANDARD_WIRE_BROKEN);
             welcomed = outcome == WEIVEL_STANDARD_WIRE_DONE;
         }
         if (welcomed) {
@@ -687,7 +687,7 @@ int main(void) {
     keep_impostors_out();
     RUN_CASE(a_connector_without_the_secret_is_refused);
     RUN_CASE(a_silent_peer_is_refused_at_its_deadline_without_holding_up_the_next);
-    RUN_CASE(a_peer_that_leaves_is_refused_not_an_end_of_stream);
+    RUN_CASE(a_peer_that_leaves_is_broken_not_an_end_of_stream);
     RUN_CASE(the_listener_refuses_past_its_pending_limit);
     RUN_CASE(a_listener_that_never_answers_is_refused_at_the_deadline);
     RUN_CASE(an_interrupt_racing_a_close_touches_nothing_freed);
