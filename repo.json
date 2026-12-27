@@ -9,7 +9,7 @@
     {
       "name": "standard",
       "version": 18,
-      "oldest": 18
+      "oldest": 17
     }
   ],
   "dependencies": [
