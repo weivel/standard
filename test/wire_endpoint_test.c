@@ -936,9 +936,9 @@ static void leave_in_the_window(int point) {
 
 /**
  * A listener that leaves once a connect opened its endpoint, before its user was read, is no other user's: Windows
- * and macOS say no more who it was, and Linux still does.
+ * looks again and finds nobody, macOS says no more who it was, and Linux still does.
  */
-static void a_listener_whose_user_cannot_be_read_is_broken_not_foreign(void) {
+static void a_listener_that_leaves_before_its_user_is_read_is_not_foreign(void) {
     char endpoint[600];
     weivel_standard_wire_connection *connection = NULL;
     weivel_standard_wire_outcome outcome;
@@ -949,12 +949,111 @@ static void a_listener_whose_user_cannot_be_read_is_broken_not_foreign(void) {
     wire_stream_pause_at = NULL;
     CHECK(LEAVING == NULL);
 #if defined(_WIN32)
-    CHECK(outcome == WEIVEL_STANDARD_WIRE_BROKEN);
+    CHECK(outcome == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
 #else
     CHECK(outcome == WEIVEL_STANDARD_WIRE_BROKEN || outcome == WEIVEL_STANDARD_WIRE_DONE);
 #endif
     weivel_standard_wire_connection_close(connection);
 }
+
+#if defined(_WIN32)
+#define HUNG_UP_FOR_MILLISECONDS 400u
+/** How far the system's tick count may lag behind the clock a test reads. */
+#define CLOCK_STEP_MILLISECONDS 16u
+
+/** A listener that holds all the connections it takes, so it hangs up on each further one it accepts. */
+typedef struct full_listener {
+    weivel_standard_wire_listener *listener;
+    weivel_standard_wire_connection *dialled[WEIVEL_STANDARD_WIRE_PENDING_LIMIT];
+    weivel_standard_wire_connection *held[WEIVEL_STANDARD_WIRE_PENDING_LIMIT];
+    uint32_t hung_up;
+    /** After so many it lets one go and is full no longer; 0 for never. */
+    uint32_t frees_after;
+} full_listener;
+
+static full_listener FULL;
+
+/** Hangs up before the connecting side reads whose pipe it opened; Windows ends it for that side a moment later. */
+static void hang_up_in_the_window(int point) {
+    weivel_standard_wire_connection *accepted = NULL;
+    if (point != WIRE_STREAM_PAUSE_OPENED || (FULL.frees_after != 0 && FULL.hung_up == FULL.frees_after)) {
+        return;
+    }
+    CHECK(weivel_standard_wire_accept(FULL.listener, &accepted, NULL) == WEIVEL_STANDARD_WIRE_REFUSED);
+    FULL.hung_up++;
+    sleep_milliseconds(50);
+    if (FULL.hung_up == FULL.frees_after) {
+        weivel_standard_wire_connection_close(FULL.held[0]);
+        FULL.held[0] = NULL;
+    }
+}
+
+static void begin_full_listener(const char *endpoint, uint32_t frees_after) {
+    size_t at;
+    memset(&FULL, 0, sizeof FULL);
+    FULL.frees_after = frees_after;
+    FULL.listener = listen_at(endpoint);
+    for (at = 0; at < WEIVEL_STANDARD_WIRE_PENDING_LIMIT; at++) {
+        CHECK(weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &FULL.dialled[at], NULL) ==
+              WEIVEL_STANDARD_WIRE_DONE);
+        CHECK(weivel_standard_wire_accept(FULL.listener, &FULL.held[at], NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    }
+    wire_stream_pause_at = hang_up_in_the_window;
+}
+
+static void end_full_listener(void) {
+    size_t at;
+    wire_stream_pause_at = NULL;
+    for (at = 0; at < WEIVEL_STANDARD_WIRE_PENDING_LIMIT; at++) {
+        weivel_standard_wire_connection_close(FULL.dialled[at]);
+        weivel_standard_wire_connection_close(FULL.held[at]);
+    }
+    weivel_standard_wire_listener_close(FULL.listener);
+}
+
+/** Somebody listens, so it is no endpoint without a listener, however early the listener hangs up. */
+static void a_full_listener_that_hangs_up_at_once_is_refused_at_the_deadline(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *connection = NULL;
+    unsigned long long began;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    begin_full_listener(endpoint, 0);
+    began = milliseconds_now();
+    CHECK(weivel_standard_wire_connect_unproven(endpoint, HUNG_UP_FOR_MILLISECONDS, NULL, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_REFUSED);
+    CHECK(milliseconds_now() - began >= HUNG_UP_FOR_MILLISECONDS - CLOCK_STEP_MILLISECONDS);
+    CHECK(connection == NULL && FULL.hung_up > 1);
+    end_full_listener();
+}
+
+static void a_full_listener_that_hung_up_is_connected_to_once_it_is_freed(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *connection = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    begin_full_listener(endpoint, 2);
+    CHECK(weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &connection, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(connection != NULL && FULL.hung_up == 2);
+    weivel_standard_wire_connection_close(connection);
+    end_full_listener();
+}
+
+static int asked_after_two(void *context) {
+    (void)context;
+    return FULL.hung_up >= 2;
+}
+
+static void a_connect_that_is_hung_up_on_stops_when_asked(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *connection = NULL;
+    wire_stream_stop stop = {asked_after_two, NULL};
+    fresh_endpoint(endpoint, sizeof endpoint);
+    begin_full_listener(endpoint, 0);
+    CHECK(weivel_standard_wire_connect_unproven(endpoint, 0, &stop, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    CHECK(connection == NULL && FULL.hung_up == 2);
+    end_full_listener();
+}
+#endif
 
 #if !defined(_WIN32)
 /** The socket and the lock file a listener that died leaves behind. */
@@ -1037,7 +1136,12 @@ int main(void) {
     RUN_CASE(a_listener_that_stays_busy_is_refused_and_a_dead_one_is_no_endpoint);
     RUN_CASE(a_busy_endpoint_that_is_freed_is_connected_to);
     RUN_CASE(an_endpoint_that_is_another_users_or_open_to_one_is_not_trusted);
-    RUN_CASE(a_listener_whose_user_cannot_be_read_is_broken_not_foreign);
+    RUN_CASE(a_listener_that_leaves_before_its_user_is_read_is_not_foreign);
+#if defined(_WIN32)
+    RUN_CASE(a_full_listener_that_hangs_up_at_once_is_refused_at_the_deadline);
+    RUN_CASE(a_full_listener_that_hung_up_is_connected_to_once_it_is_freed);
+    RUN_CASE(a_connect_that_is_hung_up_on_stops_when_asked);
+#endif
 #if !defined(_WIN32)
     RUN_CASE(a_socket_left_by_a_dead_listener_is_no_endpoint_at_once);
 #endif
