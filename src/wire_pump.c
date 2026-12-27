@@ -51,6 +51,8 @@ typedef struct pump_connection {
     int closing;
     /** Set once the transport was interrupted, so a reading the engine holds paused ends rather than wait on. */
     int interrupted;
+    /** Set once a write found the other side gone: what it sent before is still read, and nothing is written. */
+    int peer_gone;
     /**
      * The connection's reading: held by one of its reading threads at a time, the others idle, never by a host's
      * thread; ended once a holder's read failed and it ended the connection.
@@ -310,6 +312,30 @@ static void interrupt_reading(pump_connection *connection, weivel_standard_wire_
     weivel_standard_lock_release(connection->lock);
 }
 
+/**
+ * Keeps the reading to what the other side sent before it stopped receiving, letting go of it when its holder is making
+ * FED runs; answers 0 when nothing of that is left, the reading then perhaps asleep in a receive.
+ *
+ * @implNote An interrupt while something is left would lose answers that arrived: macOS drops what a socket has not
+ * read at its shutdown.
+ */
+static int read_out(pump_connection *connection) {
+    weivel_standard_lock_acquire(connection->lock);
+    connection->peer_gone = 1;
+    hand_on_locked(connection);
+    weivel_standard_lock_release(connection->lock);
+    return weivel_standard_wire_has_arrived(connection->transport);
+}
+
+/** 0 once the other side is gone and all it sent was read, when a receive could wait for ever. */
+static int may_bring_more(pump_connection *connection) {
+    int gone;
+    weivel_standard_lock_acquire(connection->lock);
+    gone = connection->peer_gone;
+    weivel_standard_lock_release(connection->lock);
+    return !gone || weivel_standard_wire_has_arrived(connection->transport);
+}
+
 static int stops_reading_locked(const pump_connection *connection) {
     return connection->closing || connection->interrupted;
 }
@@ -436,7 +462,7 @@ static void read_while_held(pump_connection *connection) {
     reading.connection = connection;
     thread_reading = &reading;
     for (;;) {
-        int read = await_resume_if_paused(connection) && read_some(connection);
+        int read = await_resume_if_paused(connection) && may_bring_more(connection) && read_some(connection);
         if (reading.handed_on) {
             break;
         }
@@ -511,20 +537,31 @@ static int await_write(pump_connection *connection) {
     return open;
 }
 
+/**
+ * Writes what the engine holds for the transport, or lets it go once the other side is gone, so a pause those frames
+ * made still ends; answers 0 once the transport is to be interrupted.
+ */
+static int write_what_waits(pump_connection *connection, uint8_t *chunk) {
+    weivel_standard_wire_pump *pump = connection->pump;
+    weivel_standard_wire_engine_outcome taken;
+    size_t length = 0;
+    while ((taken = pump->api->take(pump->engine, connection->id, connection->peer_gone ? NULL : chunk, READ_CHUNK,
+                                    &length, NULL)) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        weivel_standard_wire_outcome sent = weivel_standard_wire_send(connection->transport, chunk, length);
+        if (sent != WEIVEL_STANDARD_WIRE_DONE &&
+            (sent != WEIVEL_STANDARD_WIRE_END_OF_STREAM || !read_out(connection))) {
+            return 0;
+        }
+    }
+    return taken != WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
+}
+
 static void write_connection(void *argument) {
     pump_connection *connection = argument;
     weivel_standard_wire_pump *pump = connection->pump;
     uint8_t *chunk = weivel_standard_memory_allocate(READ_CHUNK);
     while (chunk != NULL && await_write(connection)) {
-        size_t length = 0;
-        size_t needed = 0;
-        int sent = 1;
-        weivel_standard_wire_engine_outcome taken = WEIVEL_STANDARD_WIRE_ENGINE_NONE;
-        while (sent && (taken = pump->api->take(pump->engine, connection->id, chunk, READ_CHUNK, &length, &needed)) ==
-                           WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
-            sent = weivel_standard_wire_send(connection->transport, chunk, length) == WEIVEL_STANDARD_WIRE_DONE;
-        }
-        if (!sent || taken == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
+        if (!write_what_waits(connection, chunk)) {
             interrupt_reading(connection, connection->transport);
             break;
         }

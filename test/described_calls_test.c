@@ -408,6 +408,8 @@ static void finds_none_and_refuses_by_key(const described_mirror *mirror) {
     found = NULL;
     CHECK(mirror->find(mirror->context, "beta", &found, NULL) == WEIVEL_STATUS_NONE);
     CHECK(found == NULL);
+    CHECK(mirror->find(mirror->context, "lost", &found, &refusal) == WEIVEL_STATUS_OUTCOME_UNKNOWN);
+    CHECK(refusal.detail == NULL);
     CHECK(mirror->find(mirror->context, "refuse", &found, &refusal) == WEIVEL_STATUS_REFUSED);
     CHECK(found == NULL);
     check_refusal(&refusal);

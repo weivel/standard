@@ -49,9 +49,10 @@
  * field, record kind, staged kind or outcome appended, and with each record or call that changes shape. While the
  * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
  * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
- * `leave_serve`, so a version 11 binding is still served.
+ * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits, so a
+ * version 11 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 12u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 13u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -139,8 +140,15 @@ typedef struct weivel_standard_wire_engine_bounds {
     /** Bytes of answers with no release a mirror keeps; default 16 MiB. */
     uint64_t kept_answer_bytes;
     /**
-     * Every frame in a connection's outgoing queue, whoever made it: high water 160, bound 256. A served call's answer
-     * holds its place among the served calls until it is written, so a peer that never reads stops being served.
+     * Every frame in a connection's outgoing queue, whoever made it. The high water is by default twice the blocking
+     * and non-blocking calls per connection together (160), room for every call either side may have open; the bound is
+     * eight fifths of that or of a larger high water given (256). A host that gives them keeps the high water at no
+     * less than that, or two sides whose calls and answers wait for each other pause and wait for ever, and the bound
+     * above the high water, or the connection ends where it should pause. A served call's answer, a refusal within the
+     * connection's caps among them, holds its place among the connection's served calls until it is written, so a peer
+     * that never reads stops being served, and one keeping to those caps never fills the queue of feed-made frames with
+     * refusals. A frame giving back what the connection holds, a release or the answer to a withdrawal, is not counted:
+     * what the connection holds bounds it, and two sides that paused for what they owe each other would wait for ever.
      */
     uint32_t frames_high;
     uint32_t frames_bound;
@@ -394,7 +402,7 @@ typedef enum weivel_standard_wire_engine_why {
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE = 4,
     /** A queue passed its hard bound. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND = 5,
-    /** Memory ran out. */
+    /** Memory ran out for bytes the peer sent or for a frame it waits for, so no call waits for a lost answer. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6
 } weivel_standard_wire_engine_why;
 
@@ -462,7 +470,10 @@ typedef struct weivel_standard_wire_engine_functions {
                                                 weivel_standard_wire_engine_area *area, uint32_t *count,
                                                 uint32_t *pending);
     /**
-     * Copies what waits to be written into `to`; NONE when nothing does. The writer thread only.
+     * Copies what waits to be written into `to`; NONE when nothing does. A call any byte of which was copied counts as
+     * begun to leave: it is answered OUTCOME_UNKNOWN when its connection ends unanswered, any other REFUSED. For a
+     * transport the other side stopped reading, `to` NULL drops what waits as never sent and answers NONE. The writer
+     * thread only.
      *
      * @return DONE; NONE; ENDED once the connection began ending, however it began, on which the binding ends its
      * transport at once (a POSIX shutdown, or its equivalent), so the other side hears the end while this side still

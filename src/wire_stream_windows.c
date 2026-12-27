@@ -747,6 +747,11 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_strea
     }
 }
 
+int weivel_standard_wire_stream_has_arrived(wire_stream *stream) {
+    DWORD available = 0;
+    return !PeekNamedPipe(stream->pipe, NULL, 0, NULL, &available, NULL) || available > 0;
+}
+
 weivel_standard_wire_outcome weivel_standard_wire_stream_send(wire_stream *stream, const void *bytes, size_t length) {
     const unsigned char *at = bytes;
     size_t sent = 0;

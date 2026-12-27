@@ -5,7 +5,7 @@
  * @file
  * The form of a calls file, one item a line:
  *
- *     weivel-calls 1
+ *     weivel-calls 2
  *     # a comment
  *     <contract> <operation> <inputs> <status> <answers>
  *     $<name> <operation> <inputs> <status> <answers>
@@ -15,11 +15,13 @@
  *   or CRLF, and its parts are parted by one space or more.
  * - Inputs and answers are JSON objects. A name in one is a parameter's, inside a struct a member's. The answers may be
  *   left out.
- * - A status is `ok`, `none`, `malformed`, `refused` or `out-of-memory`, and `nothing` for an operation that returns
- *   nothing. Answers stand after `ok` alone, and a refusal after `refused` alone, since no other status fills one.
+ * - A status is `ok`, `none`, `malformed`, `refused`, `out-of-memory` or `outcome-unknown`, and `nothing` for an
+ *   operation that returns nothing. Answers stand after `ok` alone, and a refusal after `refused` alone, since no other
+ *   status fills one.
  *
  * How it grows: a line never changes what it means. The number in the first line rises when a new form of line, status
- * or value is added, and a program refuses a number above the one it knows. Form 1 stays readable.
+ * or value is added, and a program refuses a number above the one it knows. Form 1 stays readable, and form 2 added the
+ * status `outcome-unknown`, which a file of form 1 does not say.
  */
 
 #include "arena.h"
@@ -46,6 +48,7 @@ typedef struct call_line {
 
 /** The lines of a file in their order; its JSON is freed by call_lines_release, all else with the arena. */
 typedef struct call_lines {
+    unsigned form;
     call_line *first;
     call_line **last;
 } call_lines;
@@ -54,6 +57,9 @@ typedef struct call_lines {
 int call_lines_read(char *bytes, size_t length, arena *from, call_lines *lines, written_text *why);
 
 void call_lines_release(call_lines *lines);
+
+/** Reads the word a calls file of `form` writes for a status; NULL for one read, else what is wrong with it. */
+const char *call_status_read(const char *word, unsigned form, weivel_status *status);
 
 /** The word a calls file writes for a status. */
 const char *call_status_word(weivel_status status);

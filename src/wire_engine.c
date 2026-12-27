@@ -72,9 +72,27 @@ static uint32_t take_or(uint32_t value, uint32_t fallback) {
     return value == 0 ? fallback : value;
 }
 
+static uint32_t at_most_u32(uint64_t value) {
+    return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}
+
+/** Room for every call the connection may have open each way, so calls alone never pause two sides on each other. */
+static uint32_t frames_of_open_calls(const engine_bounds *bounds) {
+    return at_most_u32(2 * ((uint64_t)bounds->blocking_per_connection + bounds->nonblocking_per_connection));
+}
+
+static uint32_t frames_bound_past(uint32_t high) {
+    return at_most_u32((uint64_t)high * 8 / 5);
+}
+
+static uint32_t larger_of(uint32_t one, uint32_t other) {
+    return one > other ? one : other;
+}
+
 static engine_bounds read_bounds(const weivel_standard_wire_engine_bounds *given) {
     weivel_standard_wire_engine_bounds read;
     engine_bounds bounds;
+    uint32_t open_calls;
     memset(&read, 0, sizeof read);
     if (given != NULL && given->size >= sizeof(uint32_t)) {
         weivel_standard_sized_read(&read, sizeof read, given);
@@ -93,8 +111,9 @@ static engine_bounds read_bounds(const weivel_standard_wire_engine_bounds *given
     bounds.records_bound = take_or(read.records_bound, 1024);
     bounds.kept_stand_ins = take_or(read.kept_stand_ins, 16384);
     bounds.kept_answer_bytes = read.kept_answer_bytes == 0 ? 16u * 1024u * 1024u : read.kept_answer_bytes;
-    bounds.frames_high = take_or(read.frames_high, 160);
-    bounds.frames_bound = take_or(read.frames_bound, 256);
+    open_calls = frames_of_open_calls(&bounds);
+    bounds.frames_high = take_or(read.frames_high, open_calls);
+    bounds.frames_bound = take_or(read.frames_bound, frames_bound_past(larger_of(bounds.frames_high, open_calls)));
     bounds.program_descriptions = take_or(read.program_descriptions, 1024);
     return bounds;
 }
@@ -538,7 +557,7 @@ static int drained_below_low_water(engine *engine, engine_connection *connection
     weivel_standard_lock_acquire(engine->queue);
     if (connection->paused && connection->records <= engine->bounds.records_high / 2 &&
         connection->feed_frames <= engine->bounds.feed_frames_high / 2 &&
-        connection->queued_frames <= engine->bounds.frames_high / 2) {
+        engine_bounded_frames(connection) <= engine->bounds.frames_high / 2) {
         connection->paused = 0;
         resumed = 1;
     }
@@ -571,6 +590,18 @@ void engine_resume_if_drained(engine *engine, engine_connection *connection) {
     }
 }
 
+uint32_t engine_bounded_frames(const engine_connection *connection) {
+    return connection->queued_frames - connection->owed_frames;
+}
+
+int engine_is_paused(engine_connection *connection) {
+    int paused;
+    weivel_standard_lock_acquire(connection->engine->queue);
+    paused = connection->paused != 0;
+    weivel_standard_lock_release(connection->engine->queue);
+    return paused;
+}
+
 int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id) {
     engine *engine = ENGINE_OF(handle);
     engine_connection *connection = engine == NULL ? NULL : engine_find_connection(engine, id);
@@ -578,9 +609,7 @@ int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id) {
     if (connection == NULL) {
         return 0;
     }
-    weivel_standard_lock_acquire(engine->queue);
-    paused = connection->paused != 0;
-    weivel_standard_lock_release(engine->queue);
+    paused = engine_is_paused(connection);
     engine_connection_release(connection);
     return paused;
 }

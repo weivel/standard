@@ -331,7 +331,8 @@ static weivel_standard_wire_outcome write_whole(weivel_standard_wire_connection 
 
 /**
  * @implNote The interrupt comes before the lock is let go, or a writer waiting for it would start its frame inside this
- * one. An end of the stream needs none: every later send ends so too, and macOS would drop what arrived unread.
+ * one. An end of the stream needs none: every later send ends so too, and macOS and Windows would drop what arrived
+ * unread.
  */
 weivel_standard_wire_outcome weivel_standard_wire_write_frame(weivel_standard_wire_connection *connection,
                                                               const uint8_t *frame, size_t length) {
@@ -806,6 +807,10 @@ weivel_standard_wire_outcome weivel_standard_wire_receive_some(weivel_standard_w
         return WEIVEL_STANDARD_WIRE_MALFORMED;
     }
     return weivel_standard_wire_stream_receive_some(connection->stream, bytes, capacity, received);
+}
+
+int weivel_standard_wire_has_arrived(weivel_standard_wire_connection *connection) {
+    return weivel_standard_wire_stream_has_arrived(connection->stream);
 }
 
 size_t weivel_standard_wire_try_send(weivel_standard_wire_connection *connection, const void *bytes, size_t length) {

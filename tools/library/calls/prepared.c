@@ -10,6 +10,7 @@ typedef struct preparing {
     arena *from;
     written_text *why;
     caller_age age;
+    unsigned form;
 } preparing;
 
 static int refuse_line(preparing *state, const call_line *line, const char *what, const char *fix) {
@@ -91,7 +92,8 @@ static int fits_the_return(preparing *state, const prepared_call *call) {
     return returns_nothing == call->line->is_nothing ||
            refuse_line(state, call->line, returns_nothing ? "returns nothing" : "returns a status",
                        returns_nothing ? "write nothing after its inputs"
-                                       : "write ok, none, malformed, refused or out-of-memory after its inputs");
+                                       : "write ok, none, malformed, refused, out-of-memory or outcome-unknown "
+                                         "after its inputs");
 }
 
 /** The role a status fills, or 0 for one that fills nothing. */
@@ -130,7 +132,8 @@ static void end_names(const prepared_call *call) {
 
 static int prepare_call(preparing *state, prepared_call *call) {
     const call_line *line = call->line;
-    giving giving = {state->from, state->why, &state->file->names, line->number, state->age, 0, 0, NULL, NULL};
+    giving giving = {state->from, state->why, &state->file->names, line->number, state->age, 0, 0, NULL, NULL,
+                     state->form};
     int is_prepared;
     if (!find_table(state, &giving, call) || !find_operation(state, line, call->table, &call->operation) ||
         !fits_the_return(state, call)) {
@@ -184,7 +187,7 @@ static int prepare_line(preparing *state, const call_line *line, prepared_call *
 
 int prepare_calls(const prepared_source *source, const call_lines *lines, caller_age age, arena *from,
                   prepared_file *file, written_text *why) {
-    preparing state = {source, file, from, why, age};
+    preparing state = {source, file, from, why, age, lines->form};
     prepared_call **last = &file->calls;
     const call_line *line;
     if (!add_contracts(&state)) {

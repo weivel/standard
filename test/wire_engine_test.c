@@ -7,6 +7,7 @@
 
 #include "lock.h"
 #include "weivel/wire_engine.h"
+#include "wire_bytes.h"
 #include "wire_engine_internal.h"
 #include "wire/engine_pair.h"
 #include "wire/kinds.h"
@@ -765,7 +766,7 @@ static void check_a_drop_fails_the_call_waiting_on_it(void) {
         pair_cut(&made);
         CHECK(pair_await_records(&made.importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
         thread_join(&caller);
-        CHECK(call.status == WEIVEL_STATUS_REFUSED);
+        CHECK(call.status == WEIVEL_STATUS_OUTCOME_UNKNOWN);
         CHECK(pair_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED) == 0);
         flag_set(&blocked_released);
         CHECK(pair_await_records(&made.exporter, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1));
@@ -1092,6 +1093,43 @@ static uint32_t drain_counting(const weivel_standard_wire_engine_functions *api,
         }
     }
     return seen;
+}
+
+/* Another wire version. */
+
+/** The last version whose programs read OUTCOME_UNKNOWN as REFUSED, so none may be talked to. */
+#define LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME 4u
+
+#define STEP_AT WEIVEL_STANDARD_WIRE_HEADER_SIZE
+#define STEP_CHALLENGE 1u
+#define STEP_MISMATCH 5u
+#define MISMATCH_OF_VERSION 1u
+
+static uint32_t number_at(const held_bytes *held, size_t at) {
+    CHECK(held->length >= at + 4);
+    return wire_get_u32(held->bytes + at);
+}
+
+static void check_a_program_without_the_unknown_outcome_is_refused_at_the_first_frame(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *engine = bare_engine(api, NULL);
+    held_bytes *challenge = calloc(1, sizeof *challenge);
+    held_bytes *answer = calloc(1, sizeof *answer);
+    uint64_t connecting = open_bare(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x33, challenge);
+    uint64_t listening = open_bare(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, 0, 0x34, answer);
+    CHECK(number_at(challenge, STEP_AT) == STEP_CHALLENGE);
+    CHECK(number_at(challenge, STEP_AT + 4) == WEIVEL_STANDARD_WIRE_VERSION);
+    wire_put_u32(challenge->bytes + STEP_AT + 4, LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
+    CHECK(hand_over(api, engine, listening, challenge) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(number_at(answer, STEP_AT) == STEP_MISMATCH && number_at(answer, STEP_AT + 4) == MISMATCH_OF_VERSION);
+    CHECK(number_at(answer, STEP_AT + 8) == WEIVEL_STANDARD_WIRE_VERSION);
+    wire_put_u32(answer->bytes + STEP_AT + 8, LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
+    CHECK(hand_over(api, engine, connecting, answer) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
+    api->destroy(engine);
+    free(challenge);
+    free(answer);
 }
 
 static void check_records_past_their_high_water_pause_and_resume(void) {
@@ -1828,6 +1866,85 @@ static void put_scalars_call(held_bytes *into, uint64_t call) {
     weivel_standard_wire_contract_release(contract);
 }
 
+#define CALLS_OF_ONE_READ 80u
+
+/**
+ * A read brings every call a peer keeping to its caps may have in flight while the writer waits, and every one is
+ * refused, for want of a thread, as the provider was withdrawn or as other connections fill the export
+ * (`export_cap`, 0 for the default): each refusal waits to be written and the connection lives, since the peer sent
+ * nothing it should not have. Once all are written, the served counts are back at 0.
+ */
+static void refuse_every_call_of_one_read(int withdrawn, uint32_t export_cap) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine_bounds caps;
+    weivel_standard_wire_engine *exporter;
+    weivel_standard_wire_engine *importer = bare_engine(api, NULL);
+    held_bytes *to_importer = calloc(1, sizeof *to_importer);
+    held_bytes *to_exporter = calloc(1, sizeof *to_exporter);
+    const char *capabilities[1] = {"probe"};
+    weivel_standard_host_export planned;
+    weivel_standard_wire_engine_provider described;
+    probe provider = probe_provider();
+    uint64_t export_id = 0;
+    uint64_t provider_id = 0;
+    uint64_t exporting;
+    uint64_t importing;
+    uint64_t call;
+    uint8_t written[1024];
+    size_t length = 0;
+    size_t before;
+    engine_connection *connection;
+    memset(&caps, 0, sizeof caps);
+    caps.size = (uint32_t)sizeof caps;
+    caps.nonblocking_per_connection = CALLS_OF_ONE_READ;
+    caps.nonblocking_per_export = export_cap;
+    exporter = bare_engine(api, &caps);
+    api->contract(exporter, "probe", wire_probe_description(), NULL);
+    api->contract(importer, "probe", wire_probe_description(), NULL);
+    memset(&planned, 0, sizeof planned);
+    planned.capabilities = capabilities;
+    planned.capability_count = 1;
+    api->export_capabilities(exporter, &planned, &export_id);
+    memset(&described, 0, sizeof described);
+    described.size = (uint32_t)sizeof described;
+    described.capability = "probe";
+    described.import_name = "fixture";
+    described.identity = "fixture.identity";
+    described.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_ENGINE;
+    described.definition = &provider;
+    api->provide(exporter, export_id, &described, &provider_id);
+    open_bare_pair(api, exporter, importer, export_id, &exporting, &importing, to_importer, to_exporter);
+    connection = engine_find_connection(ENGINE_OF(exporter), exporting);
+    connection->try_write = refuse_bytes;
+    for (call = 1; call <= CALLS_OF_ONE_READ; call++) {
+        put_scalars_call(to_exporter, call);
+    }
+    if (withdrawn) {
+        CHECK(api->withdraw(exporter, provider_id) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+    before = outgoing_of(connection);
+    CHECK(hand_over(api, exporter, exporting, to_exporter) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(outgoing_of(connection) == before + CALLS_OF_ONE_READ);
+    CHECK(engine_state_of(connection) == STATE_OPEN);
+    while (api->take(exporter, exporting, written, sizeof written, &length, NULL) == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+    }
+    CHECK(connection->served_nonblocking == 0 && connection->export->served_nonblocking == 0);
+    engine_connection_release(connection);
+    api->end(importer, importing, 0, NULL);
+    api->end(exporter, exporting, 0, NULL);
+    api->destroy(importer);
+    api->destroy(exporter);
+    free(to_importer);
+    free(to_exporter);
+}
+
+static void check_refusals_within_the_caps_end_no_connection(void) {
+    refuse_every_call_of_one_read(0, 0);
+    refuse_every_call_of_one_read(1, 0);
+    refuse_every_call_of_one_read(0, 10);
+}
+
 static void check_answers_to_a_peer_that_never_reads_are_bounded(void) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
@@ -1993,7 +2110,7 @@ static void check_kept_answers_are_held_to_their_bytes(void) {
     if (mirror != NULL) {
         CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
         CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OK);
-        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_REFUSED);
+        CHECK(mirror->find(mirror->context, "key", keys, 2, NULL, 0, &found, NULL) == WEIVEL_STATUS_OUTCOME_UNKNOWN);
     }
     pair_free(&made);
 }
@@ -2445,6 +2562,7 @@ int main(void) {
     RUN(check_a_provider_withdrawn_before_the_first_list_is_sent_is_not_listed);
     RUN(check_withdrawn_providers_take_no_room_in_the_first_list);
     RUN(check_a_withdrawal_past_its_deadline_ends_the_holder);
+    RUN(check_a_program_without_the_unknown_outcome_is_refused_at_the_first_frame);
     RUN(check_records_past_their_high_water_pause_and_resume);
     RUN(check_a_signal_never_follows_the_ended_record);
     RUN(check_the_ended_record_waits_for_a_running_signal);
@@ -2456,6 +2574,7 @@ int main(void) {
     RUN(check_a_stand_in_emptied_during_a_call_is_retired_when_it_returns);
     RUN(check_a_release_ends_the_holding_of_the_side_that_numbered_its_call);
     RUN(check_a_release_inside_another_definitions_call_still_waits);
+    RUN(check_refusals_within_the_caps_end_no_connection);
     RUN(check_answers_to_a_peer_that_never_reads_are_bounded);
     RUN(check_list_updates_are_bounded_and_log_within_their_rate);
     RUN(check_kept_answers_are_held_to_their_bytes);

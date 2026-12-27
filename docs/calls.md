@@ -6,7 +6,7 @@ one shape in each other's place, and it asks no language of the author. The form
 `tools/library/calls/lines.h`; the code is the folder beside that header.
 
 ```
-weivel-calls 1
+weivel-calls 2
 # a comment
 example.words count {"text": "to call"} ok {"answer": {"words": 2, "longest": "call", "lengths": [2, 4]}}
 example.words count {"text": "  "} refused {"refusal": {"detail": "the text holds no word"}}
@@ -22,8 +22,8 @@ uncalled example.words reset "ends the program"
 
 - **Inputs** are a JSON object of every input parameter by its name in the text, `null` for NULL. Counts are filled from
   the length of what they count. An answer or a refusal named here with `null` is handed in as NULL.
-- **The status** is `ok`, `none`, `malformed`, `refused` or `out-of-memory`, and `nothing` for an operation that returns
-  nothing.
+- **The status** is `ok`, `none`, `malformed`, `refused`, `out-of-memory` or `outcome-unknown`, and `nothing` for an
+  operation that returns nothing.
 - **Answers** may stand after `ok`, and `{"refusal": {...}}` after `refused`. No other status fills anything. Only what
   the line names is compared, exactly, and a list by its length too.
 - **`uncalled <contract> <operation> "<why>"`** says that an operation is left out on purpose. A table that was answered
@@ -84,4 +84,5 @@ several calls at once. It sees no memory that is never freed; a tool that watche
 ## How the form grows
 
 A line never changes what it means. The number in the first line rises when a new form of line, status or value is
-added, a program refuses a number above the one it knows, and form 1 stays readable.
+added, a program refuses a number above the one it knows, and form 1 stays readable. Form 2 added the status
+`outcome-unknown`, which a file of form 1 does not say.

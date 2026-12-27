@@ -8,7 +8,7 @@
   "standards": [
     {
       "name": "standard",
-      "version": 17,
+      "version": 18,
       "oldest": 17
     }
   ],
@@ -18,7 +18,7 @@
       "at": [
         "github:1455223370"
       ],
-      "commit": "d2f6ec1317478ad351ba0f7a87db28819f1e75dd",
+      "commit": "9c872be0a01b720cc146ebdbb04440a926b97cf0",
       "path": "siblings/core"
     },
     {

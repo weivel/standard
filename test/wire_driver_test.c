@@ -3083,6 +3083,12 @@ static void pause_call_loop(void *argument) {
 
 #define PAUSE_CALLERS 24
 
+/** The callers never return, so neither they nor the hosts they call into could be let go before another case. */
+static void end_the_run_beside_stalled_callers(void) {
+    endpoints_end();
+    exit(check_summary("wire_driver_test"));
+}
+
 static int pause_flow(uint32_t frames_high, int seconds) {
     weivel_standard_wire_engine_bounds bounds;
     host exporter;
@@ -3121,15 +3127,12 @@ static int pause_flow(uint32_t frames_high, int seconds) {
     CHECK(weivel_standard_wire_driver_api()->stand_in(weivel_standard_wire_driver_engine(importer.driver),
                                                       read_seen(&importer, &importer.mirror),
                                                       (const void **)&mirror) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    if (mirror == NULL) {
-        return 2;
-    }
-    for (at = 0; at < PAUSE_CALLERS; at++) {
+    for (at = 0; mirror != NULL && at < PAUSE_CALLERS; at++) {
         callers[at].mirror = mirror;
         callers[at].index = at;
         CHECK(thread_start(&callers[at].thread, pause_call_loop, &callers[at]));
     }
-    while (time(NULL) - begun < seconds) {
+    while (mirror != NULL && time(NULL) - begun < seconds) {
         long long now_calls;
         sleep_milliseconds(200);
         weivel_standard_lock_acquire(progress_lock);
@@ -3145,10 +3148,10 @@ static int pause_flow(uint32_t frames_high, int seconds) {
     }
     CHECK(!stalled);
     if (stalled) {
-        return 1;
+        end_the_run_beside_stalled_callers();
     }
     flag_set(&racing_stop);
-    for (at = 0; at < PAUSE_CALLERS; at++) {
+    for (at = 0; mirror != NULL && at < PAUSE_CALLERS; at++) {
         thread_join(&callers[at].thread);
     }
     free_host(&importer);
@@ -3190,9 +3193,9 @@ static int park_flow(uint32_t ceiling, int same_connection) {
     char endpoint[512];
     const takes_definition *one;
     const takes_definition *two;
-    weivel_status status_one;
-    weivel_status status_two;
-    weivel_status status_three;
+    weivel_status status_one = WEIVEL_STATUS_REFUSED;
+    weivel_status status_two = WEIVEL_STATUS_REFUSED;
+    weivel_status status_three = WEIVEL_STATUS_REFUSED;
     make_takes_provider(&provider);
     memset(&heard, 0, sizeof heard);
     heard.definition.size = (uint32_t)sizeof heard.definition;
@@ -3207,11 +3210,13 @@ static int park_flow(uint32_t ceiling, int same_connection) {
                       "fixture.identity");
     one = connect_takes(&first, endpoint);
     two = same_connection ? one : connect_takes(&second, endpoint);
-    status_one = one->visit(one->context, 2, &heard.definition);
-    sleep_milliseconds(300);
-    status_two = two->visit(two->context, 2, &heard.definition);
-    sleep_milliseconds(300);
-    status_three = two->visit(two->context, 2, &heard.definition);
+    if (one != NULL && two != NULL) {
+        status_one = one->visit(one->context, 2, &heard.definition);
+        sleep_milliseconds(300);
+        status_two = two->visit(two->context, 2, &heard.definition);
+        sleep_milliseconds(300);
+        status_three = two->visit(two->context, 2, &heard.definition);
+    }
     free_host(&second);
     free_host(&first);
     free_host(&exporter);
@@ -3224,6 +3229,7 @@ static int park_flow(uint32_t ceiling, int same_connection) {
 
 
 typedef struct churn_caller {
+    /** NULL when the importer never got it, a failed check already: the caller then makes no call. */
     const takes_definition *takes;
     counting_listener *heard;
     started_thread thread;
@@ -3231,7 +3237,7 @@ typedef struct churn_caller {
 
 static void churn_loop(void *argument) {
     churn_caller *caller = argument;
-    while (!flag_read(&racing_stop)) {
+    while (caller->takes != NULL && !flag_read(&racing_stop)) {
         if (caller->takes->visit(caller->takes->context, 3, &caller->heard->definition) != WEIVEL_STATUS_OK) {
             break;
         }
@@ -3299,7 +3305,7 @@ typedef struct uaf_caller {
 
 static void uaf_loop(void *argument) {
     uaf_caller *caller = argument;
-    while (!flag_read(&racing_stop)) {
+    while (caller->mirror != NULL && !flag_read(&racing_stop)) {
         uint32_t inverted = 0;
         uint64_t doubled = 0;
         int64_t negated = 0;
@@ -3446,7 +3452,7 @@ static void check_calls_past_the_kept_runs_are_each_answered(void) {
 
 static void subscribe_in_turn(void *argument) {
     churn_caller *caller = argument;
-    while (!flag_read(&racing_stop)) {
+    while (caller->takes != NULL && !flag_read(&racing_stop)) {
         if (caller->takes->subscribe(caller->takes->context, 7, &caller->heard->definition) != WEIVEL_STATUS_OK) {
             sleep_milliseconds(1);
         }
@@ -3525,7 +3531,7 @@ static int live_threads(void) {
 static void visit_in_turn(void *argument) {
     churn_caller *caller = argument;
     int visit;
-    for (visit = 0; visit < NESTING_VISITS; visit++) {
+    for (visit = 0; caller->takes != NULL && visit < NESTING_VISITS; visit++) {
         CHECK(caller->takes->visit(caller->takes->context, 2, &caller->heard->definition) == WEIVEL_STATUS_OK);
     }
 }
@@ -3555,7 +3561,8 @@ static void check_idle_reading_threads_return(void) {
     provide_described(&exporter, &provider, wire_takes_definition_description(), endpoint, "takes", "fixture",
                       "fixture.identity");
     callers[0].takes = connect_takes(&importer, endpoint);
-    CHECK(callers[0].takes->visit(callers[0].takes->context, 1, &heard.definition) == WEIVEL_STATUS_OK);
+    CHECK(callers[0].takes != NULL &&
+          callers[0].takes->visit(callers[0].takes->context, 1, &heard.definition) == WEIVEL_STATUS_OK);
     sleep_milliseconds(200);
     before = live_threads();
     for (at = 0; at < NESTING_CALLERS; at++) {

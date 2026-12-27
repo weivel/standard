@@ -29,7 +29,9 @@ none is renumbered or reused.
 
 A call answers one of the core's statuses: ok, none, malformed (a NULL required pointer, a struct below its first
 shape, or one still holding an answer), refused (the input was understood and declined, with the refusal filled) and
-out of memory. A refusal the caller hands in that is still holding a refusal is malformed and left as it was, so a
+out of memory. A call into another program can answer one more, outcome unknown ([wire.md](wire.md)).
+
+A refusal the caller hands in that is still holding a refusal is malformed and left as it was, so a
 refusal is never overwritten and never leaked.
 
 ## Whoever answers, frees

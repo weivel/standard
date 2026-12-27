@@ -650,6 +650,10 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_receive_some(wire_strea
     }
 }
 
+int weivel_standard_wire_stream_has_arrived(wire_stream *stream) {
+    return wait_readable(stream->socket, 0);
+}
+
 size_t weivel_standard_wire_stream_try_send(wire_stream *stream, const void *bytes, size_t length) {
 #if defined(MSG_NOSIGNAL)
     int flags = MSG_NOSIGNAL | MSG_DONTWAIT;

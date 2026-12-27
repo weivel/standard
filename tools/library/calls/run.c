@@ -452,7 +452,7 @@ calls_outcome library_call(const carried_library *carried, const char *path, cal
                            const apart_streams *streams, written_text *why) {
     prepared_source source = {carried->contracts, carried_table, (void *)carried};
     prepared_file file = {NULL, NULL, NULL};
-    call_lines lines = {NULL, NULL};
+    call_lines lines = {0, NULL, NULL};
     arena from = {NULL, 0};
     calls_outcome outcome = CALLS_UNREADABLE;
     if (read_file(path, &from, &lines, why) && prepare_calls(&source, &lines, age, &from, &file, why)) {

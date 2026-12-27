@@ -373,12 +373,14 @@ typedef struct engine_waiting {
     struct engine_waiting *next;
     uint64_t call;
     uint64_t cause;
+    /** Its frame's number: whether that had begun to leave says what the call is told when its connection ends. */
+    uint64_t frame;
     weivel_standard_wire_engine *engine_handle;
     weivel_standard_lock *lock;
     uint32_t done;
     uint32_t status;
     uint32_t blocking;
-    /** 1 when the connection ended before the answer came. */
+    /** 1 when the connection ended before any of the call left. */
     uint32_t broken;
     /** 1 when the other side refused without a refusal this side could read, which it then fills itself. */
     uint32_t refusal_missing;
@@ -392,7 +394,6 @@ typedef struct engine_waiting {
     size_t lent_count;
     /** 1 for a binding's call, whose answer becomes an ANSWERED record. */
     uint32_t staged;
-    uint64_t record_call;
     void **storages;
     /** A binding's call: the run holding the arguments its inputs were decoded into and its answers are read from. */
     struct engine_run *container;
@@ -409,22 +410,43 @@ typedef struct engine_served {
     size_t received_count;
 } engine_served;
 
+/** Whose doing a queued frame is, which says what bounds how many of them wait. */
+typedef enum engine_frame_origin {
+    /** A call, an answer or a list: bounded with every other frame. */
+    FRAME_OF_CALLER = 0,
+    /** Asked for by what the feeder read: bounded closest. */
+    FRAME_OF_FEED = 1,
+    /**
+     * Gives back one thing the connection holds, so it neither pauses reading nor ends the connection. At most one
+     * waits for each thing held when the transport stopped taking bytes, for each a served call waiting to be answered
+     * was lent, and for each provider ever listed, since whatever would hold more waits behind it.
+     */
+    FRAME_OWED = 2
+} engine_frame_origin;
+
 /** A frame waiting to be written. */
 typedef struct engine_frame {
     struct engine_frame *next;
     uint8_t *bytes;
     size_t length;
     size_t written;
-    uint32_t feed_made;
+    /** Its place among all the connection ever queued, from 1. */
+    uint64_t number;
+    engine_frame_origin origin;
     /** An answer to a served call, which counts the call out once written: one of engine_served_kind. */
     uint32_t served;
 } engine_frame;
 
-/** What an answer frame's call counted against while it was served. */
+/**
+ * What an answer frame's call counted against until it is written: the connection's served calls and the export's, or
+ * the connection's alone for a call refused before it was served.
+ */
 typedef enum engine_served_kind {
     SERVED_NONE = 0,
     SERVED_NONBLOCKING = 1,
-    SERVED_BLOCKING = 2
+    SERVED_BLOCKING = 2,
+    REFUSED_NONBLOCKING = 3,
+    REFUSED_BLOCKING = 4
 } engine_served_kind;
 
 typedef enum connection_state {
@@ -461,11 +483,15 @@ struct engine_connection {
     /** Outgoing frames, written by combining. */
     engine_frame *outgoing;
     engine_frame *outgoing_tail;
+    /** The number of the last frame queued, and of the last one a byte of which may have left. */
+    uint64_t frames_numbered;
+    uint64_t frames_begun;
     uint32_t writing;
     uint32_t handed_to_writer;
     uint32_t feed_frames;
     /** Every frame queued, whoever made it. */
     uint32_t queued_frames;
+    uint32_t owed_frames;
     /** Guarded by the record queue's lock, as `paused` is too. */
     uint32_t records;
     uint32_t paused;
@@ -571,6 +597,8 @@ typedef struct engine_run {
     /** A call served HOST: the references its SERVE record handed, undone when the binding refuses it unread. */
     uint64_t *handed;
     size_t handed_count;
+    /** A binding's invoke or call: the record answering it with a status alone when no memory is left for another. */
+    struct engine_record *spare;
     /** A served call: its link on its connection's `serving_runs`, 1 while linked, and 1 once a drop cancelled it. */
     struct engine_run *serving_next;
     uint32_t serving;
@@ -783,6 +811,9 @@ void engine_run_returned(engine_connection *connection);
  * and no order of PAUSE and RESUME can strand it; 0 for a connection no longer known.
  */
 int engine_reading_paused(weivel_standard_wire_engine *handle, uint64_t id);
+int engine_is_paused(engine_connection *connection);
+/** The queued frames that count to the bounds: every one but those owed. The caller holds the connection's lock. */
+uint32_t engine_bounded_frames(const engine_connection *connection);
 /** A cancel a drop queued finished, run or let go; the last one reports CANCELS_RAN. Before its run is counted out. */
 void engine_cancel_finished(engine_connection *connection);
 
@@ -833,17 +864,30 @@ void engine_stand_ins_free_pooled(engine *engine, const engine_shape *shape);
 int engine_stand_in_owns(engine *engine, const void *definition, engine_stand_in **found);
 
 /* wire_engine_write.c */
-void engine_write_frame(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made);
-int engine_queue_frame_locked(engine_connection *connection, uint8_t *bytes, size_t length, uint32_t feed_made);
-int engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
-void engine_write_queued(engine_connection *connection);
+typedef enum engine_queueing {
+    /** Queued behind a thread that writes, or dropped as the connection ended. */
+    FRAME_LEFT_TO_WRITER = 0,
+    /** Queued, and the calling thread is the one to write it. */
+    FRAME_TO_WRITE = 1,
+    /** Memory ran out: the frame is gone. */
+    FRAME_LOST = 2
+} engine_queueing;
+
+/** Finishes a frame and queues it under the lock the caller holds, who hands the answer to engine_queued after it. */
+engine_queueing engine_send_locked(engine_connection *connection, weivel_standard_wire_buffer *frame,
+                                   engine_frame_origin origin);
+/**
+ * Acts on what queueing a frame answered, the connection's lock no longer held: writes it, or ends the connection when
+ * the frame was lost, since the other side would wait for it for ever.
+ */
+void engine_queued(engine_connection *connection, engine_queueing queueing);
 int engine_frame_begin(weivel_standard_wire_buffer *buffer, uint32_t kind, uint64_t call, uint32_t operation,
                        uint32_t status);
 int engine_frame_finish(engine *engine, weivel_standard_wire_buffer *buffer);
-void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t feed_made);
+void engine_send(engine_connection *connection, weivel_standard_wire_buffer *frame, engine_frame_origin origin);
 /** Sends a served call's answer, which counts the call out of the served caps once it is written. */
 void engine_send_answer(engine_connection *connection, weivel_standard_wire_buffer *frame, uint32_t served);
-void engine_count_served_out(engine_connection *connection, int blocking);
+void engine_count_served_out(engine_connection *connection, uint32_t served);
 void engine_put_u32(weivel_standard_wire_buffer *buffer, uint32_t value);
 void engine_put_u64(weivel_standard_wire_buffer *buffer, uint64_t value);
 void engine_put_text(weivel_standard_wire_buffer *buffer, const char *text);
@@ -880,8 +924,6 @@ engine_stand_in *engine_stand_in_find(engine_connection *connection, uint64_t id
 void engine_entry_unlink(engine_connection *connection, engine_entry *entry);
 void engine_entry_free(engine_entry *entry);
 void engine_entry_call_returned(engine_connection *connection, engine_entry *entry);
-void engine_refuse_call(engine_connection *connection, engine_shape *shape, size_t operation, uint64_t call,
-                        const char *detail, uint32_t status, uint32_t feed_made);
 void engine_release_entry(engine_connection *connection, engine_entry *entry);
 engine_outcome engine_read_release(engine_connection *connection, const uint8_t *payload, size_t length);
 void engine_end_holdings_of_call(engine_connection *connection, uint64_t call, const uint64_t *ids, size_t count,
@@ -988,6 +1030,11 @@ engine_outcome engine_host_invoke(engine *engine, weivel_standard_wire_engine_ar
                                   const weivel_standard_description *description, uint32_t operation, uint64_t *call);
 /** A run of `shape`'s `operation` with a variable per parameter and an empty place for each answer. */
 engine_run *engine_run_prepare(engine *engine, engine_shape *shape, size_t operation);
+/** Where an ANSWERED record holds its status, after its kind, its length and its call. */
+#define ENGINE_ANSWERED_STATUS_AT 16u
+
+/** As engine_run_prepare, for a call engine_record_answered answers, which then always can. */
+engine_run *engine_run_prepare_recorded(engine *engine, engine_shape *shape, size_t operation);
 /** The staged bytes the area's `in` holds, into `*length`; 0 when `in_length` passes `in_capacity`. */
 int engine_area_in_length(const weivel_standard_wire_engine_area *area, size_t *length);
 
@@ -1005,7 +1052,7 @@ engine_outcome engine_stage_inputs(engine *engine, engine_run *run, const weivel
  * `connection` received (NULL for none), after one reference
  * per held answer the operation may answer (`held`, NULL for none held), and answers the status the record carries.
  */
-uint32_t engine_record_answered(engine *engine, engine_connection *connection, uint64_t call, engine_shape *shape,
+uint32_t engine_record_answered(engine *engine, engine_connection *connection, engine_run *made, engine_shape *shape,
                                 size_t operation, void *const *arguments, const uint64_t *held, uint32_t status);
 /** The answers of `operation` that cross with a held id, as the ANSWERED record carries one reference for each. */
 size_t engine_held_answer_count(const engine_shape *shape, size_t operation);

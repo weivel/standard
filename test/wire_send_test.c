@@ -1,6 +1,7 @@
 /**
  * @file
- * What a connection does when the system fails it, with send and fcntl linked over by --wrap so a test can fail them.
+ * What a connection does when the system fails it, with send, shutdown and fcntl linked over by
+ * --wrap so a test can fail or delay them.
  */
 
 #define _GNU_SOURCE
@@ -25,6 +26,7 @@
 #define CASE_DEADLINE 30000u
 #define RUN_CASE(body) run_case(#body, body, CASE_DEADLINE)
 #define PAYLOAD 1000u
+#define LET_THE_SECOND_WAIT 100u
 
 typedef enum send_failure {
     SENDS_WORK = 0,
@@ -32,14 +34,31 @@ typedef enum send_failure {
     NEXT_FAILS = 2
 } send_failure;
 
+/** A second writer, started while the first one's send fails, so it waits for that one to let go. */
+typedef struct second_writer {
+    weivel_standard_wire_connection *connection;
+    const uint8_t *frame;
+    size_t length;
+    weivel_standard_wire_outcome outcome;
+    started_thread thread;
+} second_writer;
+
 static send_failure FAILING;
+static second_writer *SECOND;
 static int REFUSES_NONBLOCKING;
 
 ssize_t __real_send(int descriptor, const void *bytes, size_t length, int flags);
 ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags);
+int __real_shutdown(int descriptor, int how);
+int __wrap_shutdown(int descriptor, int how);
 int __real_fcntl(int descriptor, int command, ...);
 int __wrap_fcntl(int descriptor, int command, ...);
 int __wrap_fcntl64(int descriptor, int command, ...);
+
+static void write_second(void *argument) {
+    second_writer *second = argument;
+    second->outcome = weivel_standard_wire_write_frame(second->connection, second->frame, second->length);
+}
 
 ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags) {
     if (FAILING == NEXT_SENDS_HALF) {
@@ -48,10 +67,22 @@ ssize_t __wrap_send(int descriptor, const void *bytes, size_t length, int flags)
     }
     if (FAILING == NEXT_FAILS) {
         FAILING = SENDS_WORK;
+        if (SECOND != NULL) {
+            CHECK(thread_start(&SECOND->thread, write_second, SECOND));
+            sleep_milliseconds(LET_THE_SECOND_WAIT);
+        }
         errno = ENOBUFS;
         return -1;
     }
     return __real_send(descriptor, bytes, length, flags);
+}
+
+/** Late, so a writer let in before the interrupt would have written by then. */
+int __wrap_shutdown(int descriptor, int how) {
+    if (SECOND != NULL) {
+        sleep_milliseconds(LET_THE_SECOND_WAIT);
+    }
+    return __real_shutdown(descriptor, how);
 }
 
 static int is_connected(int descriptor) {
@@ -156,6 +187,29 @@ static void a_frame_sent_in_part_ends_the_connection(void) {
     leave(&side, connection);
 }
 
+static void a_writer_waiting_behind_a_failed_send_writes_nothing(void) {
+    accepting_side side;
+    second_writer second;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_buffer read = empty_buffer();
+    uint8_t frame[WEIVEL_STANDARD_WIRE_HEADER_SIZE + PAYLOAD];
+    size_t length = build_frame(frame);
+    CHECK(connect_to(&side, &connection) == WEIVEL_STANDARD_WIRE_DONE);
+    memset(&second, 0, sizeof second);
+    second.connection = connection;
+    second.frame = frame;
+    second.length = length;
+    SECOND = &second;
+    FAILING = NEXT_SENDS_HALF;
+    CHECK(weivel_standard_wire_write_frame(connection, frame, length) == WEIVEL_STANDARD_WIRE_BROKEN);
+    thread_join(&second.thread);
+    SECOND = NULL;
+    CHECK(second.outcome == WEIVEL_STANDARD_WIRE_END_OF_STREAM);
+    CHECK(weivel_standard_wire_read_frame(side.connection, NULL, &read) == WEIVEL_STANDARD_WIRE_BROKEN);
+    weivel_standard_wire_buffer_release(&read);
+    leave(&side, connection);
+}
+
 static void a_socket_that_may_block_makes_no_connection(void) {
     accepting_side side;
     weivel_standard_wire_connection *connection = NULL;
@@ -173,6 +227,7 @@ int main(void) {
         return 2;
     }
     RUN_CASE(a_frame_sent_in_part_ends_the_connection);
+    RUN_CASE(a_writer_waiting_behind_a_failed_send_writes_nothing);
     RUN_CASE(a_socket_that_may_block_makes_no_connection);
     endpoints_end();
     return check_summary("wire_send_test");

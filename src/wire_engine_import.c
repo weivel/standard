@@ -570,7 +570,7 @@ static int withdraws(engine_connection *connection, list_reader *reader, uint32_
         weivel_standard_wire_buffer frame;
         engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_WITHDRAWN, 0, 0, WEIVEL_STATUS_OK);
         engine_put_u32(&frame, answered[at]);
-        engine_send(connection, &frame, 1);
+        engine_send(connection, &frame, FRAME_OWED);
     }
     for (at = 0; at < group_count; at++) {
         engine_record_u64(engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN, connection, groups[at]);
@@ -653,7 +653,7 @@ static void send_one_way_release(engine_connection *connection, uint32_t kind, u
         engine_put_u64(&frame, target);
     }
     engine_put_u64(&frame, id);
-    engine_send(connection, &frame, 0);
+    engine_send(connection, &frame, FRAME_OWED);
 }
 
 void engine_send_release_of(engine_connection *connection, const engine_stand_in *stand_in, size_t operation,
@@ -792,7 +792,7 @@ static void forget_entry(engine *engine, engine_mirror *entry) {
             weivel_standard_wire_buffer frame;
             engine_frame_begin(&frame, WEIVEL_STANDARD_WIRE_WITHDRAWN, 0, 0, WEIVEL_STATUS_OK);
             engine_put_u32(&frame, mirror->index);
-            engine_send(connection, &frame, 0);
+            engine_send(connection, &frame, FRAME_OWED);
         }
     }
     engine_connection_release(connection);
