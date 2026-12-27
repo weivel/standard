@@ -455,13 +455,17 @@ listener's own stream. A listener holds at most 8 connections whose handshake ha
 the next. Connecting waits at most that deadline for the listener to take the connection, then runs its side of the
 handshake within a deadline of its own. A listener that is alive and stays busy to the deadline, its queue full or every
 instance of its pipe taken, is REFUSED on every system, and an endpoint nobody listens at is NO_ENDPOINT at once: where
-macOS refuses both alike, the listener's lock tells them apart. A host that stops calls
-`weivel_standard_wire_driver_stop_connecting`, or the pump's `stop_connecting`: a connect that waits gives up within 50
-milliseconds, and every later one answers ENDED at once. Another user at the endpoint is NOT_TRUSTED only when that user
-was read and differs. A listener that holds all the connections it takes hangs up on the next, on Windows at times
-before its user could be read: the connect then opens the pipe again every 10 milliseconds, and is REFUSED at the
-deadline as at a busy pipe, or NO_ENDPOINT once the listener is gone. On macOS such a listener is still a broken
-connection.
+macOS refuses both alike, the listener's lock tells them apart, and where Windows calls both busy, since a connection a
+closed listener had accepted is still open, the pipe's instances do, a listener keeping all 32 for as long as it lives.
+A host that stops calls `weivel_standard_wire_driver_stop_connecting`, or the pump's `stop_connecting`: a connect that
+waits gives up within 50 milliseconds, and every later one answers ENDED at once. Another user at the endpoint is
+NOT_TRUSTED, to a listen as to a connect. Windows lets a pipe's user be read only through a connection, so a listen that
+finds its endpoint taken makes one that leaves at once, and a pipe with every instance taken is NO_ENDPOINT, whoever's
+it is; one that does not even let this user read whose it is counts as another's, since a listener of this user's always
+does. A listener that holds all the connections it takes hangs up on the next, on Windows and macOS at times before its
+user could be read: the connect then tries again every 10 milliseconds, and is REFUSED at the deadline as at a busy
+pipe, or NO_ENDPOINT once the listener is gone. Where its user was read first, the connect succeeds and the connection
+ends a moment later as closed by the other side, so a connect that answered DONE says nothing yet about a provider.
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be

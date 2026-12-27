@@ -131,9 +131,11 @@ typedef struct weivel_standard_wire_connection weivel_standard_wire_connection;
  * @param refusal the caller's empty refusal, or NULL for none; filled on every outcome but DONE, saying why.
  * @return DONE; MALFORMED for a NULL argument, a refusal below its first shape or still holding one, or an endpoint
  * the platform cannot name (too long, not a local pipe name); NOT_TRUSTED for a directory that is not the user's alone,
- * a lock file that is not a file of the user's alone with one name, or another user's file at the endpoint; NO_ENDPOINT
+ * a lock file that is not a file of the user's alone with one name, or another user's file or pipe at the endpoint, a
+ * pipe that does not even let this user read whose it is included; NO_ENDPOINT
  * when a listener that is alive holds the endpoint, anything but a socket is there, or the system refused it, also when
- * the lock file kept being replaced while the listen took it; OUT_OF_MEMORY.
+ * the lock file kept being replaced while the listen took it, or a Windows pipe there has every instance taken, which
+ * hides whose it is; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_listen(
     const char *endpoint, weivel_standard_wire_listener **listener, weivel_standard_refusal *refusal);
@@ -170,13 +172,15 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_handshake(
 /**
  * Connects to `endpoint`, checks the other side's user and runs the connecting side of the handshake within the
  * session's deadline, holding one reference for the caller. A listener that is alive and takes no connection within the
- * deadline is REFUSED, its queue full or its pipe busy, on every system. So is a Windows listener that hangs up each time
- * before its user could be read, which is tried again until then.
+ * deadline is REFUSED, its queue full or its pipe busy, on every system. So is one that hangs up each time before its
+ * user could be read, which is tried again until then.
  *
- * @return DONE; NO_ENDPOINT when nothing listens or the system refused the endpoint; NOT_TRUSTED for another user at
- * the endpoint, a directory not the user's alone, or a listener that could not prove the secret, speaks another version
- * or contract, or refused this side's proof; REFUSED for one that did not finish before the deadline; BROKEN for one that
- * left once its user was read, on macOS before that too; MALFORMED; OUT_OF_MEMORY.
+ * @return DONE; NO_ENDPOINT when nothing listens, though a connection a closed listener accepted may still be open, or
+ * the system refused the endpoint; NOT_TRUSTED for another user at the endpoint, a pipe that does not even let this user
+ * read whose it is, a directory not the user's alone, or a listener that could not prove the secret, speaks another
+ * version or contract, or answered this side's proof with anything but its welcome; REFUSED for one that did not finish
+ * before the deadline; BROKEN for one that left during the handshake, also in place of its welcome; MALFORMED;
+ * OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_connect(
     const char *endpoint, const weivel_standard_wire_session *session, weivel_standard_wire_connection **connection,

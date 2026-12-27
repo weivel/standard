@@ -1591,19 +1591,9 @@ typedef struct racing_connect {
 } racing_connect;
 
 /**
- * A listener that holds all it takes hangs up again, which macOS answers NO_ENDPOINT when its user was not read yet; no
- * other system may, since it is alive.
+ * Connects until it is answered ENDED, ending every connection it was handed. The listener lives, so it is never
+ * NO_ENDPOINT, though it hangs up on some before their connect read its user.
  */
-static int is_unread_listener(weivel_standard_wire_engine_outcome outcome) {
-#if defined(__APPLE__)
-    return outcome == WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT;
-#else
-    (void)outcome;
-    return 0;
-#endif
-}
-
-/** Connects until it is answered ENDED, ending every connection it was handed. */
 static void connect_until_ended(void *argument) {
     racing_connect *racing = argument;
     while (racing->ended == 0 && racing->other == 0) {
@@ -1617,7 +1607,7 @@ static void connect_until_ended(void *argument) {
         } else if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
             racing->ended++;
             CHECK(connection == 0);
-        } else if (!is_unread_listener(outcome)) {
+        } else {
             racing->other = (uint32_t)outcome;
         }
     }

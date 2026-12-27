@@ -508,6 +508,52 @@ static void many_writers_never_interleave_their_frames(void) {
     weivel_standard_wire_buffer_release(&frame);
 }
 
+/** Stands between a connect and a listener, and leaves in place of passing on what would be answered by the welcome. */
+typedef struct leaving_relay {
+    weivel_standard_wire_listener *front;
+    const char *behind;
+} leaving_relay;
+
+static int pass_on(weivel_standard_wire_connection *from, weivel_standard_wire_connection *to) {
+    uint8_t bytes[1024];
+    size_t received = 0;
+    return weivel_standard_wire_receive_some(from, bytes, sizeof bytes, &received) == WEIVEL_STANDARD_WIRE_DONE &&
+           (to == NULL || weivel_standard_wire_send(to, bytes, received) == WEIVEL_STANDARD_WIRE_DONE);
+}
+
+static void relay_until_the_welcome(void *argument) {
+    leaving_relay *relay = argument;
+    weivel_standard_wire_connection *front = NULL;
+    weivel_standard_wire_connection *behind = NULL;
+    CHECK(weivel_standard_wire_accept(relay->front, &front, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(weivel_standard_wire_connect_unproven(relay->behind, 0, NULL, &behind, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(pass_on(front, behind) && pass_on(behind, front) && pass_on(front, NULL));
+    weivel_standard_wire_connection_close(front);
+    weivel_standard_wire_connection_close(behind);
+}
+
+/** It proved the secret before it left, so nothing speaks against trusting it. */
+static void a_listener_that_leaves_before_its_welcome_is_broken(void) {
+    char endpoint[600];
+    char behind[600];
+    echo_server server;
+    leaving_relay relay;
+    started_thread serving;
+    started_thread relaying;
+    weivel_standard_wire_connection *connection = NULL;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    fresh_endpoint(behind, sizeof behind);
+    start_echo(&server, behind, &serving);
+    relay.front = listen_at(endpoint);
+    relay.behind = behind;
+    CHECK(thread_start(&relaying, relay_until_the_welcome, &relay));
+    CHECK(weivel_standard_wire_connect(endpoint, &SESSION, &connection, NULL) == WEIVEL_STANDARD_WIRE_BROKEN);
+    CHECK(connection == NULL);
+    thread_join(&relaying);
+    weivel_standard_wire_listener_close(relay.front);
+    stop_echo(&server, &serving);
+}
+
 static void a_frame_past_the_readers_limit_is_refused(void) {
     char endpoint[600];
     echo_server server;
@@ -598,6 +644,19 @@ static PSID token_user(void) {
     return ((TOKEN_USER *)buffer)->User.Sid;
 }
 
+/** An elevated process makes its pipes the administrators' unless told otherwise. */
+static int give_to_this_user(HANDLE pipe) {
+    HANDLE changing = ReOpenFile(pipe, WRITE_OWNER, FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
+    PSID user = token_user();
+    int given = changing != INVALID_HANDLE_VALUE && user != NULL &&
+                SetSecurityInfo(changing, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, user, NULL, NULL, NULL) ==
+                    ERROR_SUCCESS;
+    if (changing != INVALID_HANDLE_VALUE) {
+        CloseHandle(changing);
+    }
+    return given;
+}
+
 static void the_pipe_grants_its_user_alone(void) {
     char endpoint[600];
     wchar_t wide[600];
@@ -660,6 +719,52 @@ static void no_process_stands_an_instance_beside_the_listeners(void) {
         CloseHandle(rewriter);
     }
     weivel_standard_wire_listener_close(listener);
+}
+
+/** Everyone may open it, and it is owned by a service's user on every Windows. */
+static const char FOREIGN_PIPE[] = "\\\\.\\pipe\\eventlog";
+
+static void another_users_pipe_is_not_trusted_and_ones_own_is_taken(void) {
+    char endpoint[600];
+    wchar_t wide[600];
+    HANDLE own;
+    weivel_standard_wire_listener *listener = NULL;
+    weivel_standard_wire_connection *connection = NULL;
+    CHECK(weivel_standard_wire_listen(FOREIGN_PIPE, &listener, NULL) == WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
+    CHECK(weivel_standard_wire_connect_unproven(FOREIGN_PIPE, 0, NULL, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_NOT_TRUSTED);
+    fresh_endpoint(endpoint, sizeof endpoint);
+    MultiByteToWideChar(CP_UTF8, 0, endpoint, -1, wide, 600);
+    own = CreateNamedPipeW(wide, PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_WAIT, 2, 4096, 4096, 0, NULL);
+    CHECK(own != INVALID_HANDLE_VALUE);
+    if (give_to_this_user(own)) {
+        CHECK(weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &connection, NULL) ==
+              WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
+    } else {
+        CHECK(!"the pipe could not be made this user's");
+    }
+    CloseHandle(own);
+}
+
+/** What a closed listener leaves is an instance nobody listens at, which Windows calls busy as it does a full pipe. */
+static void a_closed_listener_whose_connection_is_open_is_no_endpoint_at_once(void) {
+    char endpoint[600];
+    weivel_standard_wire_connection *dialled = NULL;
+    weivel_standard_wire_connection *accepted = NULL;
+    weivel_standard_wire_connection *connection = NULL;
+    weivel_standard_wire_listener *listener;
+    unsigned long long began;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    listener = listen_at(endpoint);
+    CHECK(weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &dialled, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    CHECK(weivel_standard_wire_accept(listener, &accepted, NULL) == WEIVEL_STANDARD_WIRE_DONE);
+    weivel_standard_wire_listener_close(listener);
+    began = milliseconds_now();
+    CHECK(weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
+    CHECK(milliseconds_now() - began < HEARD_MILLISECONDS);
+    weivel_standard_wire_connection_close(accepted);
+    weivel_standard_wire_connection_close(dialled);
 }
 
 #define SQUAT_TRIALS 100
@@ -725,6 +830,8 @@ static void keep_another_user_out(void) {
     RUN_CASE(a_listener_never_stands_beside_a_foreign_instance);
     RUN_CASE(only_a_local_pipe_name_is_an_endpoint);
     RUN_CASE(the_pipe_grants_its_user_alone);
+    RUN_CASE(another_users_pipe_is_not_trusted_and_ones_own_is_taken);
+    RUN_CASE(a_closed_listener_whose_connection_is_open_is_no_endpoint_at_once);
     RUN_CASE(no_process_stands_an_instance_beside_the_listeners);
 }
 
@@ -847,8 +954,8 @@ static void a_listener_refuses_a_connection_from_another_user(void) {
     memcpy(address.sun_path, endpoint, strlen(endpoint) + 1);
     raw = socket(AF_UNIX, SOCK_STREAM, 0);
     CHECK(raw >= 0 && connect(raw, (const struct sockaddr *)&address, sizeof address) == 0);
-    close(raw);
     CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(raw);
 }
 
 static void keep_another_user_out(void) {
@@ -920,6 +1027,13 @@ static void an_endpoint_that_is_another_users_or_open_to_one_is_not_trusted(void
     remove_untrusted_endpoint(&untrusted);
 }
 
+/** Whether the system no longer says who listened once that side hung up; darwin_sockets.c shows macOS on Linux. */
+#if defined(_WIN32) || defined(__APPLE__) || defined(WIRE_TEST_DARWIN_SOCKETS)
+#define LEAVING_HIDES_THE_USER 1
+#else
+#define LEAVING_HIDES_THE_USER 0
+#endif
+
 static weivel_standard_wire_listener *LEAVING;
 
 /** Takes the connection and closes it and the listener; Windows ends it for the other side a moment later. */
@@ -935,8 +1049,8 @@ static void leave_in_the_window(int point) {
 }
 
 /**
- * A listener that leaves once a connect opened its endpoint, before its user was read, is no other user's: Windows
- * looks again and finds nobody, macOS says no more who it was, and Linux still does.
+ * A listener that leaves once a connect opened its endpoint, before its user was read, is no other user's: Linux still
+ * says who it was, and elsewhere the connect looks again and finds nobody.
  */
 static void a_listener_that_leaves_before_its_user_is_read_is_not_foreign(void) {
     char endpoint[600];
@@ -948,15 +1062,11 @@ static void a_listener_that_leaves_before_its_user_is_read_is_not_foreign(void) 
     outcome = weivel_standard_wire_connect_unproven(endpoint, 0, NULL, &connection, NULL);
     wire_stream_pause_at = NULL;
     CHECK(LEAVING == NULL);
-#if defined(_WIN32)
-    CHECK(outcome == WEIVEL_STANDARD_WIRE_NO_ENDPOINT);
-#else
-    CHECK(outcome == WEIVEL_STANDARD_WIRE_BROKEN || outcome == WEIVEL_STANDARD_WIRE_DONE);
-#endif
+    CHECK(outcome == (LEAVING_HIDES_THE_USER ? WEIVEL_STANDARD_WIRE_NO_ENDPOINT : WEIVEL_STANDARD_WIRE_DONE));
     weivel_standard_wire_connection_close(connection);
 }
 
-#if defined(_WIN32)
+#if LEAVING_HIDES_THE_USER
 #define HUNG_UP_FOR_MILLISECONDS 400u
 /** How far the system's tick count may lag behind the clock a test reads. */
 #define CLOCK_STEP_MILLISECONDS 16u
@@ -973,7 +1083,7 @@ typedef struct full_listener {
 
 static full_listener FULL;
 
-/** Hangs up before the connecting side reads whose pipe it opened; Windows ends it for that side a moment later. */
+/** Hangs up before the connecting side reads whose endpoint it is; Windows ends it for that side a moment later. */
 static void hang_up_in_the_window(int point) {
     weivel_standard_wire_connection *accepted = NULL;
     if (point != WIRE_STREAM_PAUSE_OPENED || (FULL.frees_after != 0 && FULL.hung_up == FULL.frees_after)) {
@@ -1130,6 +1240,7 @@ int main(void) {
     RUN_CASE(an_interrupt_ends_a_send_that_waits_for_room);
     RUN_CASE(an_answer_is_still_read_after_writes_found_the_other_side_gone);
     RUN_CASE(many_writers_never_interleave_their_frames);
+    RUN_CASE(a_listener_that_leaves_before_its_welcome_is_broken);
     RUN_CASE(a_frame_past_the_readers_limit_is_refused);
     RUN_CASE(malformed_calls_are_refused);
     RUN_CASE(something_already_at_the_endpoint_is_refused);
@@ -1137,7 +1248,7 @@ int main(void) {
     RUN_CASE(a_busy_endpoint_that_is_freed_is_connected_to);
     RUN_CASE(an_endpoint_that_is_another_users_or_open_to_one_is_not_trusted);
     RUN_CASE(a_listener_that_leaves_before_its_user_is_read_is_not_foreign);
-#if defined(_WIN32)
+#if LEAVING_HIDES_THE_USER
     RUN_CASE(a_full_listener_that_hangs_up_at_once_is_refused_at_the_deadline);
     RUN_CASE(a_full_listener_that_hung_up_is_connected_to_once_it_is_freed);
     RUN_CASE(a_connect_that_is_hung_up_on_stops_when_asked);
