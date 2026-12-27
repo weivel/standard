@@ -29,6 +29,20 @@ weivel_standard_wire_session session_of(const uint8_t *secret, size_t secret_len
 /** Listens, failing the run when it cannot. */
 weivel_standard_wire_listener *listen_at(const char *endpoint);
 
+/** An endpoint a connect must not trust: a pipe that lets nobody in, or a path in a directory others can reach. */
+typedef struct untrusted_endpoint {
+    char endpoint[600];
+#if defined(_WIN32)
+    void *pipe;
+#else
+    char directory[560];
+#endif
+} untrusted_endpoint;
+
+/** 0 when it cannot be made. */
+int make_untrusted_endpoint(untrusted_endpoint *made);
+void remove_untrusted_endpoint(untrusted_endpoint *made);
+
 weivel_standard_wire_buffer empty_buffer(void);
 
 /** A connection made with the platform's own calls, checking nothing and sending nothing; 0 when it fails. */

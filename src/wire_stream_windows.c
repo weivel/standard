@@ -201,10 +201,11 @@ static void close_instance(pipe_instance *instance) {
 static weivel_standard_wire_outcome only_these_instances(wire_stream_listener *pool, wire_stream_error *error) {
     DWORD instances = 0;
     if (!GetNamedPipeHandleStateW(pool->instances[0].pipe, NULL, &instances, NULL, NULL, NULL, 0)) {
-        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe's instances could not be counted", GetLastError());
+        return failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "the pipe's instances could not be counted",
+                      GetLastError());
     }
     if (instances != INSTANCE_COUNT) {
-        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED,
+        return failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT,
                       "another process made an instance of the pipe while the listener was making its own", 0);
     }
     return WEIVEL_STANDARD_WIRE_DONE;
@@ -221,13 +222,14 @@ static weivel_standard_wire_outcome make_instances(wire_stream_listener *pool, c
             DWORD reason = GetLastError();
             pool->instances[at].pipe = NULL;
             return at == 0 && (reason == ERROR_ACCESS_DENIED || reason == ERROR_PIPE_BUSY)
-                       ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "something is already at the endpoint", reason)
-                       : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe could not be made", reason);
+                       ? failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "something is already at the endpoint", reason)
+                       : failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "the pipe could not be made", reason);
         }
     }
     if (SetSecurityInfo(pool->instances[0].pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
                         (PACL)access->kept, NULL) != ERROR_SUCCESS) {
-        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe's security could not be narrowed", GetLastError());
+        return failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "the pipe's security could not be narrowed",
+                      GetLastError());
     }
     return only_these_instances(pool, error);
 }
@@ -256,7 +258,8 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endp
     outcome = pipe_name_of(endpoint, &name, error);
     if (outcome == WEIVEL_STANDARD_WIRE_DONE &&
         (pool->stop_event == NULL || pool->freed_event == NULL || !describe_access(&access))) {
-        outcome = failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the pipe's security could not be made", GetLastError());
+        outcome = failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "the pipe's security could not be made",
+                         GetLastError());
     }
     if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
         outcome = make_instances(pool, name, &access, error);
@@ -546,21 +549,29 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_list
     }
 }
 
-/** The pipe at the other end must be owned by this user, as only a listener of this user's makes it. */
-static int pipe_is_this_users(HANDLE pipe) {
+/**
+ * The pipe at the other end must be owned by this user, as only a listener of this user's makes it: NOT_TRUSTED for an
+ * owner that differs, BROKEN for one that cannot be read, as of a pipe whose listener has left.
+ */
+static weivel_standard_wire_outcome check_owner(HANDLE pipe, wire_stream_error *error) {
     PSID owner = NULL;
     PSECURITY_DESCRIPTOR descriptor = NULL;
     PSID user = current_user();
-    int same = 0;
-    if (user != NULL && GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL,
-                                        &descriptor) == ERROR_SUCCESS) {
-        same = owner != NULL && EqualSid(owner, user);
+    weivel_standard_wire_outcome outcome = WEIVEL_STANDARD_WIRE_DONE;
+    DWORD reason = user == NULL ? GetLastError()
+                                : GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL,
+                                                  NULL, NULL, &descriptor);
+    if (user == NULL || reason != ERROR_SUCCESS || owner == NULL) {
+        outcome = failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the listener's user cannot be read", reason);
+    } else if (!EqualSid(owner, user)) {
+        outcome = failed(error, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the pipe at the endpoint is not owned by this user",
+                         0);
     }
     if (descriptor != NULL) {
         LocalFree(descriptor);
     }
     weivel_standard_memory_release(user);
-    return same;
+    return outcome;
 }
 
 /** The pipe opened, or INVALID_HANDLE_VALUE with `*reason`: ERROR_CANCELLED once `stop` asked. */
@@ -594,9 +605,9 @@ static weivel_standard_wire_outcome refuse_pipe(wire_stream_error *error, DWORD 
     case ERROR_PIPE_BUSY:
         return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the listener took no connection in time", 0);
     case ERROR_ACCESS_DENIED:
-        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the pipe at the endpoint is not this user's", reason);
+        return failed(error, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the pipe at the endpoint is not this user's", reason);
     default:
-        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
+        return failed(error, WEIVEL_STANDARD_WIRE_NO_ENDPOINT, "nothing listens at the endpoint", reason);
     }
 }
 
@@ -615,11 +626,13 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
     if (opened == INVALID_HANDLE_VALUE) {
         return refuse_pipe(error, reason);
     }
-    if (!pipe_is_this_users(opened)) {
-        CloseHandle(opened);
-        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the pipe at the endpoint is not owned by this user", 0);
+    if (wire_stream_pause_at != NULL) {
+        wire_stream_pause_at(WIRE_STREAM_PAUSE_OPENED);
     }
-    outcome = make_stream(opened, NULL, 0, stream, error);
+    outcome = check_owner(opened, error);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+        outcome = make_stream(opened, NULL, 0, stream, error);
+    }
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         CloseHandle(opened);
     }
