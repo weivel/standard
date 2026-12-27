@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "wire/engine_couple.h"
+#include "wire_bytes.h"
 
 #include <string.h>
 
@@ -138,6 +139,22 @@ static void check_a_providers_own_status_crosses(void) {
     couple_free(made);
 }
 
+#define OPERATION_AT 16u
+
+static void check_an_answer_naming_another_operation_is_unknown(void) {
+    couple *made = couple_make(NULL, NULL);
+    side *exporter = &made->exporter;
+    uint64_t call = 0;
+    couple_hold(exporter);
+    CHECK(couple_call_scalars(made, &call) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    CHECK(made->provider_calls == 1 && exporter->held_length >= WEIVEL_STANDARD_WIRE_HEADER_SIZE);
+    CHECK(wire_get_u32(exporter->held + 4) == WEIVEL_STANDARD_WIRE_ANSWER);
+    wire_put_u32(exporter->held + OPERATION_AT, wire_get_u32(exporter->held + OPERATION_AT) + 1);
+    couple_pass_held(exporter);
+    CHECK(couple_status_of(made, call) == WEIVEL_STATUS_OUTCOME_UNKNOWN);
+    couple_free(made);
+}
+
 /* The connection lives on, and the call was carried out. */
 
 static uint32_t cursors_released;
@@ -214,6 +231,7 @@ int main(void) {
     check_a_call_the_writer_drops_is_refused();
     check_a_c_caller_is_told_with_and_without_a_refusal();
     check_a_providers_own_status_crosses();
+    check_an_answer_naming_another_operation_is_unknown();
     check_an_answer_that_cannot_be_sent_is_unknown();
     check_an_answer_past_what_may_be_handed_across_is_unknown();
     check_an_answer_past_what_a_mirror_keeps_is_unknown();
