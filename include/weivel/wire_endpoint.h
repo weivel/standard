@@ -165,7 +165,8 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_handshake(
 
 /**
  * Connects to `endpoint`, checks the other side's user and runs the connecting side of the handshake within the
- * session's deadline, holding one reference for the caller.
+ * session's deadline, holding one reference for the caller. A listener that is alive and takes no connection within the
+ * deadline is REFUSED, its queue full or its pipe busy, on every system.
  *
  * @return DONE; REFUSED for another user at the endpoint, a directory not the user's alone, a listener that could not
  * prove the secret, speaks another version or contract, refused this side's proof, or did not finish before the

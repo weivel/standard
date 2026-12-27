@@ -212,11 +212,20 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
  * Connects to `endpoint` as an import proving `secret`; the handshake and the list follow on the driver's threads,
  * and each entry listed reaches `mirror`.
  *
- * @return DONE with `*connection`; MALFORMED; REFUSED with `refusal` filled when the transport refused; OUT_OF_MEMORY.
+ * @return DONE with `*connection`; MALFORMED; REFUSED with `refusal` filled when the transport refused; ENDED once
+ * weivel_standard_wire_driver_stop_connecting was called or the driver is stopping; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_connect(
     weivel_standard_wire_driver *driver, const char *endpoint, const uint8_t *secret, size_t secret_length,
     uint64_t *connection, weivel_standard_refusal *refusal);
+
+/**
+ * Has every weivel_standard_wire_driver_connect answer ENDED from now on: one that waits for a busy endpoint within 50
+ * milliseconds, one that starts later at once. It returns without waiting for them and leaves the connections made as
+ * they are, so a host that stops calls it before it joins the threads its connects run on, and destroys the driver
+ * after that. A no-op for NULL.
+ */
+WEIVEL_STANDARD_API void weivel_standard_wire_driver_stop_connecting(weivel_standard_wire_driver *driver);
 
 /**
  * Ends a connection, an import's or one an export accepted: its transport is closed and the engine ends it in spec

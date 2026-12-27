@@ -87,7 +87,7 @@ typedef struct weivel_standard_wire_pump_functions {
      * Connects to `endpoint` as an import proving `secret`; the handshake and the list follow on the pump's threads.
      *
      * @return DONE with `*connection`; MALFORMED; REFUSED with `refusal` filled when the transport refused, or ENDED
-     * once the pump is stopping; OUT_OF_MEMORY.
+     * once the pump is stopping or `stop_connecting` was called, `refusal` left empty; OUT_OF_MEMORY.
      */
     weivel_standard_wire_engine_outcome (*connect)(weivel_standard_wire_pump *pump, const char *endpoint,
                                                    const uint8_t *secret, size_t secret_length, uint64_t *connection,
@@ -133,6 +133,12 @@ typedef struct weivel_standard_wire_pump_functions {
      * forgotten, nothing in flight, and nothing of the host's still calling the engine. A no-op for NULL.
      */
     void (*destroy)(weivel_standard_wire_pump *pump);
+    /**
+     * Has every `connect` answer ENDED from now on: one that waits for a busy endpoint within 50 milliseconds, one that
+     * starts later at once. It returns without waiting for them and leaves the connections made as they are, so a host
+     * that stops calls it before it joins the threads its connects run on. A no-op for NULL. Engine version 14.
+     */
+    void (*stop_connecting)(weivel_standard_wire_pump *pump);
 } weivel_standard_wire_pump_functions;
 
 /** The pump's calls for a binding built against engine `version`: NULL for a version above the library's or below 11. */

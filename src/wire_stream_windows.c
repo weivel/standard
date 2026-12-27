@@ -11,7 +11,6 @@
 #include <bcrypt.h>
 
 #define PIPE_BUFFER_SIZE (64 * 1024)
-#define BUSY_WAIT_MILLISECONDS 500
 #define LONGEST_ENDPOINT 256
 #define INSTANCE_COUNT WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT
 
@@ -564,25 +563,46 @@ static int pipe_is_this_users(HANDLE pipe) {
     return same;
 }
 
-static HANDLE open_pipe(const wchar_t *name, uint32_t milliseconds, DWORD *reason) {
+/** The pipe opened, or INVALID_HANDLE_VALUE with `*reason`: ERROR_CANCELLED once `stop` asked. */
+static HANDLE open_pipe(const wchar_t *name, uint32_t milliseconds, const wire_stream_stop *stop, DWORD *reason) {
     ULONGLONG until = GetTickCount64() + milliseconds;
     for (;;) {
-        HANDLE opened = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        HANDLE opened;
+        ULONGLONG now;
+        if (stop != NULL && stop->asked(stop->context)) {
+            *reason = ERROR_CANCELLED;
+            return INVALID_HANDLE_VALUE;
+        }
+        opened = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                             FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
         if (opened != INVALID_HANDLE_VALUE) {
             return opened;
         }
         *reason = GetLastError();
-        if (*reason != ERROR_PIPE_BUSY || GetTickCount64() >= until) {
+        now = GetTickCount64();
+        if (*reason != ERROR_PIPE_BUSY || now >= until) {
             return INVALID_HANDLE_VALUE;
         }
-        WaitNamedPipeW(name, (DWORD)(until - GetTickCount64() < BUSY_WAIT_MILLISECONDS ? until - GetTickCount64()
-                                                                                       : BUSY_WAIT_MILLISECONDS));
+        WaitNamedPipeW(name, (DWORD)(until - now < WIRE_STREAM_CONNECT_STEP ? until - now : WIRE_STREAM_CONNECT_STEP));
+    }
+}
+
+static weivel_standard_wire_outcome refuse_pipe(wire_stream_error *error, DWORD reason) {
+    switch (reason) {
+    case ERROR_CANCELLED:
+        return failed(error, WEIVEL_STANDARD_WIRE_END_OF_STREAM, "the connecting was stopped", 0);
+    case ERROR_PIPE_BUSY:
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the listener took no connection in time", 0);
+    case ERROR_ACCESS_DENIED:
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the pipe at the endpoint is not this user's", reason);
+    default:
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
     }
 }
 
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
-                                                                 wire_stream **stream, wire_stream_error *error) {
+                                                                 const wire_stream_stop *stop, wire_stream **stream,
+                                                                 wire_stream_error *error) {
     wchar_t *name;
     HANDLE opened;
     DWORD reason = 0;
@@ -590,12 +610,10 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return outcome;
     }
-    opened = open_pipe(name, milliseconds, &reason);
+    opened = open_pipe(name, milliseconds, stop, &reason);
     weivel_standard_memory_release(name);
     if (opened == INVALID_HANDLE_VALUE) {
-        return reason == ERROR_ACCESS_DENIED
-                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the pipe at the endpoint is not this user's", reason)
-                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
+        return refuse_pipe(error, reason);
     }
     if (!pipe_is_this_users(opened)) {
         CloseHandle(opened);
