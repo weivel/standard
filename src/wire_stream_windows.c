@@ -14,6 +14,9 @@
 #define LONGEST_ENDPOINT 256
 #define INSTANCE_COUNT WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT
 
+/** How long a connect a listener hung up on waits before it opens the pipe again, in milliseconds. */
+#define HUNG_UP_PAUSE 10u
+
 /** Read and write, but not FILE_CREATE_PIPE_INSTANCE, which FILE_GENERIC_WRITE carries as FILE_APPEND_DATA. */
 #define CONNECTING_RIGHTS ((FILE_GENERIC_READ | FILE_GENERIC_WRITE) & ~(DWORD)FILE_CREATE_PIPE_INSTANCE)
 
@@ -549,9 +552,15 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_list
     }
 }
 
+static int is_closed_pipe(DWORD reason) {
+    return reason == ERROR_BROKEN_PIPE || reason == ERROR_PIPE_NOT_CONNECTED || reason == ERROR_NO_DATA ||
+           reason == ERROR_OPERATION_ABORTED;
+}
+
 /**
  * The pipe at the other end must be owned by this user, as only a listener of this user's makes it: NOT_TRUSTED for an
- * owner that differs, BROKEN for one that cannot be read, as of a pipe whose listener has left.
+ * owner that differs, END_OF_STREAM for a pipe its listener closed before the owner was read, BROKEN for an owner that
+ * cannot be read otherwise.
  */
 static weivel_standard_wire_outcome check_owner(HANDLE pipe, wire_stream_error *error) {
     PSID owner = NULL;
@@ -562,7 +571,9 @@ static weivel_standard_wire_outcome check_owner(HANDLE pipe, wire_stream_error *
                                 : GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL,
                                                   NULL, NULL, &descriptor);
     if (user == NULL || reason != ERROR_SUCCESS || owner == NULL) {
-        outcome = failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "the listener's user cannot be read", reason);
+        outcome = failed(error,
+                         is_closed_pipe(reason) ? WEIVEL_STANDARD_WIRE_END_OF_STREAM : WEIVEL_STANDARD_WIRE_BROKEN,
+                         "the listener's user cannot be read", reason);
     } else if (!EqualSid(owner, user)) {
         outcome = failed(error, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the pipe at the endpoint is not owned by this user",
                          0);
@@ -575,8 +586,7 @@ static weivel_standard_wire_outcome check_owner(HANDLE pipe, wire_stream_error *
 }
 
 /** The pipe opened, or INVALID_HANDLE_VALUE with `*reason`: ERROR_CANCELLED once `stop` asked. */
-static HANDLE open_pipe(const wchar_t *name, uint32_t milliseconds, const wire_stream_stop *stop, DWORD *reason) {
-    ULONGLONG until = GetTickCount64() + milliseconds;
+static HANDLE open_pipe(const wchar_t *name, ULONGLONG until, const wire_stream_stop *stop, DWORD *reason) {
     for (;;) {
         HANDLE opened;
         ULONGLONG now;
@@ -611,37 +621,56 @@ static weivel_standard_wire_outcome refuse_pipe(wire_stream_error *error, DWORD 
     }
 }
 
+/**
+ * Opens the pipe and checks its owner, again until `until` when the listener hangs up before the owner is read, as one
+ * that holds all the connections it takes does: it is alive, so it is REFUSED at the deadline like a busy one.
+ */
+static weivel_standard_wire_outcome open_owned_pipe(const wchar_t *name, ULONGLONG until, const wire_stream_stop *stop,
+                                                    HANDLE *opened, wire_stream_error *error) {
+    for (;;) {
+        DWORD reason = 0;
+        weivel_standard_wire_outcome outcome;
+        *opened = open_pipe(name, until, stop, &reason);
+        if (*opened == INVALID_HANDLE_VALUE) {
+            return refuse_pipe(error, reason);
+        }
+        if (wire_stream_pause_at != NULL) {
+            wire_stream_pause_at(WIRE_STREAM_PAUSE_OPENED);
+        }
+        outcome = check_owner(*opened, error);
+        if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
+            return outcome;
+        }
+        CloseHandle(*opened);
+        if (outcome != WEIVEL_STANDARD_WIRE_END_OF_STREAM) {
+            return outcome;
+        }
+        if (GetTickCount64() >= until) {
+            return refuse_pipe(error, ERROR_PIPE_BUSY);
+        }
+        Sleep(HUNG_UP_PAUSE);
+    }
+}
+
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
                                                                  const wire_stream_stop *stop, wire_stream **stream,
                                                                  wire_stream_error *error) {
     wchar_t *name;
     HANDLE opened;
-    DWORD reason = 0;
     weivel_standard_wire_outcome outcome = pipe_name_of(endpoint, &name, error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return outcome;
     }
-    opened = open_pipe(name, milliseconds, stop, &reason);
+    outcome = open_owned_pipe(name, GetTickCount64() + milliseconds, stop, &opened, error);
     weivel_standard_memory_release(name);
-    if (opened == INVALID_HANDLE_VALUE) {
-        return refuse_pipe(error, reason);
+    if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
+        return outcome;
     }
-    if (wire_stream_pause_at != NULL) {
-        wire_stream_pause_at(WIRE_STREAM_PAUSE_OPENED);
-    }
-    outcome = check_owner(opened, error);
-    if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
-        outcome = make_stream(opened, NULL, 0, stream, error);
-    }
+    outcome = make_stream(opened, NULL, 0, stream, error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         CloseHandle(opened);
     }
     return outcome;
-}
-
-static int is_closed_pipe(DWORD reason) {
-    return reason == ERROR_BROKEN_PIPE || reason == ERROR_PIPE_NOT_CONNECTED || reason == ERROR_NO_DATA ||
-           reason == ERROR_OPERATION_ABORTED;
 }
 
 /**

@@ -170,12 +170,13 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_handshake(
 /**
  * Connects to `endpoint`, checks the other side's user and runs the connecting side of the handshake within the
  * session's deadline, holding one reference for the caller. A listener that is alive and takes no connection within the
- * deadline is REFUSED, its queue full or its pipe busy, on every system.
+ * deadline is REFUSED, its queue full or its pipe busy, on every system. So is a Windows listener that hangs up each time
+ * before its user could be read, which is tried again until then.
  *
  * @return DONE; NO_ENDPOINT when nothing listens or the system refused the endpoint; NOT_TRUSTED for another user at
  * the endpoint, a directory not the user's alone, or a listener that could not prove the secret, speaks another version
  * or contract, or refused this side's proof; REFUSED for one that did not finish before the deadline; BROKEN for one that
- * left, before its user could be read included; MALFORMED; OUT_OF_MEMORY.
+ * left once its user was read, on macOS before that too; MALFORMED; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_connect(
     const char *endpoint, const weivel_standard_wire_session *session, weivel_standard_wire_connection **connection,
