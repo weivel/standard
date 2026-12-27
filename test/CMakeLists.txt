@@ -298,9 +298,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             test_threads.c wire/endpoints.c case_deadline.c wire/darwin_sockets.c)
         target_include_directories(wire_${transport}_darwin_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
         target_link_options(wire_${transport}_darwin_test PRIVATE
-            -Wl,--wrap=recv -Wl,--wrap=send -Wl,--wrap=connect -Wl,--wrap=getsockopt -Wl,--wrap=fcntl
+            -Wl,--wrap=recv -Wl,--wrap=send -Wl,--wrap=connect -Wl,--wrap=fcntl
             -Wl,--wrap=fcntl64)
-        target_compile_definitions(wire_${transport}_darwin_test PRIVATE WIRE_TEST_DARWIN_SOCKETS)
         set_tests_properties(wire_${transport}_darwin_test PROPERTIES TIMEOUT 120)
     endforeach()
     target_sources(wire_endpoint_darwin_test PRIVATE wire/filled_listener.c)
