@@ -115,9 +115,19 @@ rise from 1), the index of the operation in the contract's description, and stat
 is the `u32` index of the list entry called, then the inputs part. A release of a handle is kind ONE_WAY, call id 0 and
 status OK, neither read, the release's index, and the same payload, its inputs part holding the one handle. A handle
 crosses as an id from a table the export keeps per connection, never 0; a release of an id the export does not hold is
-ignored. A release of an answer the other side holds is a ONE_WAY whose operation is the answer's release and whose
-payload is the entry index, then the `u64` id the answer crossed with, and nothing after; its operation must be the
-release recorded for that id, or the connection ends.
+ignored. **The export holds a release back while calls with its handle run**: every call read before the release that
+names the handle, alone or in a struct or an array, keeps the handle until it returned, and the last of them to return
+has the provider's release run, once. From the release on the id is unknown, so a call read after it is MALFORMED and
+never reaches the provider. **The import holds nothing back**: it sends the release at once, while its own calls with
+the handle may still be under way, since only the export knows which of them it read. A release never ends a call
+with the handle, which is what `cancels` is for, and does not wait for one either, unless the call that answered the
+handle lent a definition: then it returns once that definition is released, so after the last call with the handle too,
+or at once from within a call that was handed it. Within one process no engine stands between, and not releasing a
+handle its own call still uses is the caller's business.
+
+A release of an answer the other side holds is a ONE_WAY whose operation is the answer's release and whose payload is
+the entry index, then the `u64` id the answer crossed with, and nothing after; its operation must be the release
+recorded for that id, or the connection ends.
 
 **A call into a definition.** Kind DEFINITION_CALL, a call id as a CALL's, the index of the operation in the
 definition's description, and status OK: a call of a definition the receiver handed across, lent or answered. Its

@@ -347,7 +347,7 @@ static int begin_call_frame(const engine_stand_in *stand_in, weivel_standard_wir
 }
 
 static engine_waiting *make_waiting(engine_stand_in *stand_in, size_t operation, void **arguments, uint64_t call,
-                                    uint64_t cause, const engine_crossing *crossing) {
+                                    uint64_t cause, engine_crossing *crossing) {
     engine_waiting *waiting = weivel_standard_memory_allocate_zeroed(1, sizeof *waiting);
     if (waiting == NULL) {
         return NULL;
@@ -366,6 +366,10 @@ static engine_waiting *make_waiting(engine_stand_in *stand_in, size_t operation,
         memcpy(waiting->lent, crossing->ids, crossing->count * sizeof *waiting->lent);
     }
     waiting->lent_count = crossing->count;
+    waiting->handles = crossing->handles;
+    waiting->handle_count = crossing->handle_count;
+    crossing->handles = NULL;
+    crossing->handle_count = 0;
     waiting->call = call;
     waiting->cause = cause;
     waiting->shape = stand_in->shape;
@@ -378,6 +382,7 @@ static engine_waiting *make_waiting(engine_stand_in *stand_in, size_t operation,
 static void free_waiting(engine_waiting *waiting) {
     weivel_standard_lock_destroy(waiting->lock);
     weivel_standard_memory_release(waiting->lent);
+    weivel_standard_memory_release(waiting->handles);
     weivel_standard_memory_release(waiting);
 }
 
@@ -565,10 +570,37 @@ static int lent_still_reaches(engine_connection *connection, const engine_receiv
     return 0;
 }
 
+static int names_handle(const engine_waiting *waiting, uint64_t id) {
+    size_t at;
+    for (at = 0; at < waiting->handle_count; at++) {
+        if (waiting->handles[at] == id) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** 1 when this thread runs within a call of this side that was handed the handle, whose return the release awaits. */
+static int is_within_call_handed(engine_connection *connection, const engine_received_handle *received) {
+    uint64_t cause = engine_thread_cause();
+    const engine_waiting *waiting;
+    int within = 0;
+    if (cause == 0) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    for (waiting = connection->waiting; waiting != NULL && !within; waiting = waiting->next) {
+        within = waiting->cause == cause && names_handle(waiting, received->id);
+    }
+    weivel_standard_lock_release(connection->lock);
+    return within;
+}
+
 /**
  * Waits until the other side released every definition the handle's call lent and no call into them is in flight, so
  * once a release returns nothing made on behalf of the handle reaches the caller (`events.h`'s promise); from inside a
- * call into one of them it returns at once, since waiting there would wait on itself.
+ * call into one of them, or one made by a call that was handed the handle, it returns at once, since waiting there
+ * would wait on itself.
  */
 static void await_lent_released(engine_connection *connection, const engine_received_handle *received) {
     size_t at;
@@ -580,6 +612,9 @@ static void await_lent_released(engine_connection *connection, const engine_rece
         if (engine_thread_runs_into(connection, received->lent[at])) {
             return;
         }
+    }
+    if (is_within_call_handed(connection, received)) {
+        return;
     }
     weivel_standard_lock_acquire(connection->lock);
     waits = connection->state != STATE_ENDED && lent_still_reaches(connection, received);

@@ -556,6 +556,9 @@ static weivel_status identify(void *context, const char *type, void *handle, uin
         }
         if (received == NULL || strcmp(received->type, type) != 0) {
             status = WEIVEL_STATUS_REFUSED;
+        } else if (!append_id(&crossing->handles, &crossing->handle_count, &crossing->handle_capacity,
+                              received->id)) {
+            status = WEIVEL_STATUS_OUT_OF_MEMORY;
         } else {
             *id = received->id;
         }
@@ -585,18 +588,30 @@ static weivel_status identify(void *context, const char *type, void *handle, uin
     return status;
 }
 
+/**
+ * The handle a call names, counted in for it, so its release waits until the call returned; one released already is as
+ * unknown as one never answered. The caller holds the lock.
+ */
+static weivel_status hand_to_call(engine_crossing *crossing, const char *type, uint64_t id, void **handle) {
+    engine_entry *entry = engine_entry_find(crossing->connection, id);
+    if (entry == NULL || entry->thing != THING_HANDLE || entry->released || strcmp(entry->handle_type, type) != 0) {
+        return WEIVEL_STATUS_REFUSED;
+    }
+    if (!append_id(&crossing->handles, &crossing->handle_count, &crossing->handle_capacity, id)) {
+        return WEIVEL_STATUS_OUT_OF_MEMORY;
+    }
+    entry->calls++;
+    *handle = entry->pointer;
+    return WEIVEL_STATUS_OK;
+}
+
 static weivel_status find(void *context, const char *type, uint64_t id, void **handle) {
     engine_crossing *crossing = context;
     engine_connection *connection = crossing->connection;
     weivel_status status = WEIVEL_STATUS_OK;
     weivel_standard_lock_acquire(connection->lock);
     if (crossing->part == (uint32_t)WEIVEL_STANDARD_WIRE_INPUTS) {
-        engine_entry *entry = engine_entry_find(connection, id);
-        if (entry == NULL || entry->thing != THING_HANDLE || strcmp(entry->handle_type, type) != 0) {
-            status = WEIVEL_STATUS_REFUSED;
-        } else {
-            *handle = entry->pointer;
-        }
+        status = hand_to_call(crossing, type, id, handle);
     } else {
         engine_received_handle *received = weivel_standard_memory_allocate_zeroed(1, sizeof *received);
         if (received == NULL) {

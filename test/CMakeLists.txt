@@ -194,6 +194,12 @@ standard_test(wire_engine_test wire_engine_test weivel_standard weivel_standard_
 target_sources(wire_engine_test PRIVATE test_threads.c wire/engine_pair.c)
 target_include_directories(wire_engine_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(wire_engine_test PRIVATE weivel_standard_libffi)
+standard_test(wire_served_handles_test wire_served_handles_test weivel_standard weivel_standard_wire_probe)
+target_sources(wire_served_handles_test PRIVATE test_threads.c wire/engine_pair.c case_deadline.c)
+target_include_directories(wire_served_handles_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(wire_served_handles_test PRIVATE weivel_standard_libffi)
+text_descriptions(wire_served_handles_test contracts/spools.contracts INCLUDE wire/spools.h
+    wire.spools spools_description)
 standard_test(calls_test calls_test weivel_standard weivel_standard_wire_probe)
 standard_test(calls_shared_test calls_test weivel_standard_shared weivel_standard_wire_probe)
 standard_test(calls_memory_test calls_memory_test weivel_standard_testing weivel_standard_wire_probe)
@@ -328,6 +334,7 @@ text_offsets(contracts/services.contracts ${headers}/services.h ${headers}/scope
 text_offsets(contracts/forms.contracts ${headers}/services.h describe/every_form.h describe/nested_remote.h
     describe/nested.h describe/cancels.h)
 text_offsets(contracts/described.contracts ${headers}/services.h described/described.h)
+text_offsets(contracts/spools.contracts ${headers}/services.h wire/kinds.h wire/spools.h)
 text_offsets(contracts/wire.contracts ${headers}/services.h wire/probe.h wire/kinds.h wire/releasing.h)
 
 # What weivel-describe writes as text, held against the same texts.
