@@ -7,6 +7,7 @@
 
 #include "lock.h"
 #include "weivel/wire_engine.h"
+#include "wire_bytes.h"
 #include "wire_engine_internal.h"
 #include "wire/engine_pair.h"
 #include "wire/kinds.h"
@@ -1092,6 +1093,43 @@ static uint32_t drain_counting(const weivel_standard_wire_engine_functions *api,
         }
     }
     return seen;
+}
+
+/* Another wire version. */
+
+/** The last version whose programs read OUTCOME_UNKNOWN as REFUSED, so none may be talked to. */
+#define LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME 4u
+
+#define STEP_AT WEIVEL_STANDARD_WIRE_HEADER_SIZE
+#define STEP_CHALLENGE 1u
+#define STEP_MISMATCH 5u
+#define MISMATCH_OF_VERSION 1u
+
+static uint32_t number_at(const held_bytes *held, size_t at) {
+    CHECK(held->length >= at + 4);
+    return wire_get_u32(held->bytes + at);
+}
+
+static void check_a_program_without_the_unknown_outcome_is_refused_at_the_first_frame(void) {
+    const weivel_standard_wire_engine_functions *api =
+        weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
+    weivel_standard_wire_engine *engine = bare_engine(api, NULL);
+    held_bytes *challenge = calloc(1, sizeof *challenge);
+    held_bytes *answer = calloc(1, sizeof *answer);
+    uint64_t connecting = open_bare(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x33, challenge);
+    uint64_t listening = open_bare(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, 0, 0x34, answer);
+    CHECK(number_at(challenge, STEP_AT) == STEP_CHALLENGE);
+    CHECK(number_at(challenge, STEP_AT + 4) == WEIVEL_STANDARD_WIRE_VERSION);
+    wire_put_u32(challenge->bytes + STEP_AT + 4, LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
+    CHECK(hand_over(api, engine, listening, challenge) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(number_at(answer, STEP_AT) == STEP_MISMATCH && number_at(answer, STEP_AT + 4) == MISMATCH_OF_VERSION);
+    CHECK(number_at(answer, STEP_AT + 8) == WEIVEL_STANDARD_WIRE_VERSION);
+    wire_put_u32(answer->bytes + STEP_AT + 8, LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
+    CHECK(hand_over(api, engine, connecting, answer) == WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(drain_counting(api, engine, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_CONNECTED) == 0);
+    api->destroy(engine);
+    free(challenge);
+    free(answer);
 }
 
 static void check_records_past_their_high_water_pause_and_resume(void) {
@@ -2524,6 +2562,7 @@ int main(void) {
     RUN(check_a_provider_withdrawn_before_the_first_list_is_sent_is_not_listed);
     RUN(check_withdrawn_providers_take_no_room_in_the_first_list);
     RUN(check_a_withdrawal_past_its_deadline_ends_the_holder);
+    RUN(check_a_program_without_the_unknown_outcome_is_refused_at_the_first_frame);
     RUN(check_records_past_their_high_water_pause_and_resume);
     RUN(check_a_signal_never_follows_the_ended_record);
     RUN(check_the_ended_record_waits_for_a_running_signal);

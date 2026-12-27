@@ -69,8 +69,11 @@
 #include "weivel/standard.h"
 #include "weivel/standard_api.h"
 
-/** The wire's version. Two processes speaking different versions refuse each other at the first frame. */
-#define WEIVEL_STANDARD_WIRE_VERSION 4u
+/**
+ * The wire's version. Two processes speaking different versions refuse each other at the first frame. Version 5 answers
+ * WEIVEL_STATUS_OUTCOME_UNKNOWN, which a program of version 4 would tell its caller as refused.
+ */
+#define WEIVEL_STANDARD_WIRE_VERSION 5u
 
 /** The bytes of a frame before its payload: length, kind, call id, operation index and status. */
 #define WEIVEL_STANDARD_WIRE_HEADER_SIZE 24u

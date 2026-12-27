@@ -49,9 +49,10 @@
  * field, record kind, staged kind or outcome appended, and with each record or call that changes shape. While the
  * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
  * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
- * `leave_serve`, so a version 11 binding is still served.
+ * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits, so a
+ * version 11 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 12u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 13u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
