@@ -44,8 +44,9 @@ typedef struct wire_stream_stop {
 
 /**
  * Connects within `milliseconds`: REFUSED when a listener that is alive took no connection in that time, its queue full
- * or its pipe busy, NO_ENDPOINT when none listens, NOT_TRUSTED when another user does, BROKEN when it left before its
- * user could be read, END_OF_STREAM once `stop`, NULL for none, asked it to give up.
+ * or its pipe busy, NO_ENDPOINT when none listens, NOT_TRUSTED when another user does, BROKEN when its user cannot be
+ * read, END_OF_STREAM once `stop`, NULL for none, asked it to give up. A Windows listener that hangs up before its user
+ * was read is tried again in that time.
  */
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
                                                                  const wire_stream_stop *stop, wire_stream **stream,

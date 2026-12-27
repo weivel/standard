@@ -448,17 +448,20 @@ session, and the endpoint's name should be random per session too; both are the 
 [services.md](services.md#host-what-a-program-runs)), as weivel names no file, pipe or socket of its own.
 
 Accepting hands a connection out as soon as the kernel vouches for its user, and the handshake then runs on it, on any
-thread, within a deadline of five seconds unless the session names another. A program runs each handshake on a thread
-of its own, so a silent or slow peer never holds up the next one. A peer that runs past the deadline is REFUSED,
-one that leaves during its handshake is BROKEN and one that proves nothing is NOT_TRUSTED, none of them read as the end of the listener's own
-stream. A listener holds at most 8 connections whose handshake has not ended and 32 in all, and
-refuses the next. Connecting waits at most that deadline for the listener to take the connection, then runs its side
-of the handshake within a deadline of its own. A listener that is alive and stays busy to the deadline, its queue full or
-every instance of its pipe taken, is REFUSED on every system, and an endpoint nobody listens at is NO_ENDPOINT at once: where
+thread, within a deadline of five seconds unless the session names another. A program runs each handshake on a thread of
+its own, so a silent or slow peer never holds up the next one. A peer that runs past the deadline is REFUSED, one that
+leaves during its handshake is BROKEN and one that proves nothing is NOT_TRUSTED, none of them read as the end of the
+listener's own stream. A listener holds at most 8 connections whose handshake has not ended and 32 in all, and refuses
+the next. Connecting waits at most that deadline for the listener to take the connection, then runs its side of the
+handshake within a deadline of its own. A listener that is alive and stays busy to the deadline, its queue full or every
+instance of its pipe taken, is REFUSED on every system, and an endpoint nobody listens at is NO_ENDPOINT at once: where
 macOS refuses both alike, the listener's lock tells them apart. A host that stops calls
 `weivel_standard_wire_driver_stop_connecting`, or the pump's `stop_connecting`: a connect that waits gives up within 50
 milliseconds, and every later one answers ENDED at once. Another user at the endpoint is NOT_TRUSTED only when that user
-was read and differs; a listener that left before it could be read is a broken connection.
+was read and differs. A listener that holds all the connections it takes hangs up on the next, on Windows at times
+before its user could be read: the connect then opens the pipe again every 10 milliseconds, and is REFUSED at the
+deadline as at a busy pipe, or NO_ENDPOINT once the listener is gone. On macOS such a listener is still a broken
+connection.
 
 One connection carries many calls at once, told apart by their call ids, so it is read by one thread and written by any
 number: each frame is written whole under the connection's lock. A read or an accept blocked on a connection can be
