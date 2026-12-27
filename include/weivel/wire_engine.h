@@ -426,7 +426,10 @@ typedef struct weivel_standard_wire_engine_functions {
      */
     weivel_standard_wire_engine_outcome (*create)(const weivel_standard_wire_engine_options *options,
                                                   weivel_standard_wire_engine **engine);
-    /** Frees the engine and its stand-ins' closures: every connection ended, every provider idle, nothing in flight. */
+    /**
+     * Frees the engine and its stand-ins' closures: every connection ended, every provider idle, nothing in flight.
+     * A run never made or answered is dropped, what it held is not released, and no callback is called.
+     */
     weivel_standard_wire_engine_outcome (*destroy)(weivel_standard_wire_engine *engine);
     /** Takes the time, ending what ran past its deadline; `pending` the records queued after. */
     weivel_standard_wire_engine_outcome (*advance)(weivel_standard_wire_engine *engine, int64_t now,

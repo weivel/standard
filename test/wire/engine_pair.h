@@ -70,6 +70,12 @@ typedef struct pair_side {
     started_thread threads[PAIR_MOST_THREADS];
     size_t thread_count;
     size_t ceiling;
+    /** 1 to take each run and never make it, as a pool stopped with work left does; how many it took so. */
+    int drops_runs;
+    uint32_t dropped_runs;
+    /** 1 once `pair_free` destroys the engine, and how often it called `wake` or `submit` from then on. */
+    int destroying;
+    uint32_t calls_while_destroying;
     /** Called on the drain thread for every record after the side acted on it, holding no lock; NULL for none. */
     void (*on_record)(struct pair_side *side, const uint8_t *record);
     void *user;
@@ -99,6 +105,10 @@ int pair_open(pair *made, const uint8_t *exporter_secret, const uint8_t *importe
 int pair_await_records(pair_side *side, uint32_t kind, uint32_t count);
 
 uint32_t pair_records(pair_side *side, uint32_t kind);
+/** Waits up to ten seconds until the side's pool dropped `count` runs. */
+int pair_await_dropped(pair_side *side, uint32_t count);
+/** Waits up to ten seconds until the side holds back the release of `count` handles its calls still use. */
+int pair_await_held_back(pair_side *side, size_t count);
 
 /** Closes both pipes, so each side's transport reads as closed, and returns at once. */
 void pair_cut(pair *made);

@@ -285,12 +285,12 @@ static engine_outcome engine_destroy(weivel_standard_wire_engine *handle) {
     while (engine->runs != NULL) {
         engine_run *run = engine->runs;
         engine->runs = run->next;
-        engine_run_free(run);
+        engine_run_discard(run);
     }
     while (engine->deferred_releases != NULL) {
         engine_run *run = engine->deferred_releases;
         engine->deferred_releases = run->next;
-        engine_run_free(run);
+        engine_run_discard(run);
     }
     free_registry(engine);
     engine_stand_ins_free(engine);

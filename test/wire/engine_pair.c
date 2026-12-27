@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "wire_bytes.h"
+#include "wire_engine_internal.h"
 
 const uint8_t PAIR_SECRET[32] = {7, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
                                  16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
@@ -93,9 +94,19 @@ static void run_on_pool(void *argument) {
 
 static int submit(void *context, uint64_t run, uint32_t blocking) {
     pair_side *side = context;
-    pool_call *call = malloc(sizeof *call);
+    pool_call *call;
     int started = 0;
+    int drops;
     (void)blocking;
+    side->calls_while_destroying += (uint32_t)side->destroying;
+    weivel_standard_lock_acquire(side->lock);
+    drops = side->drops_runs;
+    side->dropped_runs += (uint32_t)drops;
+    weivel_standard_lock_release(side->lock);
+    if (drops) {
+        return 1;
+    }
+    call = malloc(sizeof *call);
     if (call == NULL) {
         return 0;
     }
@@ -117,6 +128,7 @@ static int submit(void *context, uint64_t run, uint32_t blocking) {
 
 static void wake(void *context) {
     pair_side *side = context;
+    side->calls_while_destroying += (uint32_t)side->destroying;
     weivel_standard_lock_acquire(side->lock);
     side->woken = 1;
     weivel_standard_lock_wake_waiters(side->lock);
@@ -383,6 +395,52 @@ static void stop_side(pair_side *side) {
     thread_join(&side->drain);
 }
 
+static uint32_t dropped_runs(pair_side *side) {
+    uint32_t count;
+    weivel_standard_lock_acquire(side->lock);
+    count = side->dropped_runs;
+    weivel_standard_lock_release(side->lock);
+    return count;
+}
+
+int pair_await_dropped(pair_side *side, uint32_t count) {
+    time_t deadline = time(NULL) + 10;
+    while (dropped_runs(side) < count) {
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
+}
+
+static size_t releases_held_back(pair_side *side) {
+    engine_connection *connection = engine_find_connection(ENGINE_OF(side->engine), side->connection);
+    const engine_entry *entry;
+    size_t count = 0;
+    if (connection == NULL) {
+        return 0;
+    }
+    weivel_standard_lock_acquire(connection->lock);
+    for (entry = connection->entries; entry != NULL; entry = entry->next) {
+        count += entry->released;
+    }
+    weivel_standard_lock_release(connection->lock);
+    engine_connection_release(connection);
+    return count;
+}
+
+int pair_await_held_back(pair_side *side, size_t count) {
+    time_t deadline = time(NULL) + 10;
+    while (releases_held_back(side) < count) {
+        if (time(NULL) > deadline) {
+            return 0;
+        }
+        sleep_milliseconds(1);
+    }
+    return 1;
+}
+
 void pair_cut(pair *made) {
     pipe_close(&made->to_importer);
     pipe_close(&made->to_exporter);
@@ -399,6 +457,8 @@ void pair_free(pair *made) {
     pipe_close(&made->to_exporter);
     stop_side(&made->exporter);
     stop_side(&made->importer);
+    made->exporter.destroying = 1;
+    made->importer.destroying = 1;
     made->exporter.api->destroy(made->exporter.engine);
     made->importer.api->destroy(made->importer.engine);
     weivel_standard_lock_destroy(made->exporter.lock);

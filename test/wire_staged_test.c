@@ -854,6 +854,35 @@ static void check_a_host_is_told_of_a_release_after_its_call_with_the_handle(voi
     CHECK(made.exporter.record_counts[WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE] == 1);
 }
 
+/** A binding that closes leaves its step unanswered: nobody is told of the release the step held back. */
+static void check_an_engine_destroyed_under_a_call_makes_no_release_it_held_back(void) {
+    pair made;
+    host_binding binding;
+    stepping call;
+    started_thread thread;
+    memset(&binding, 0, sizeof binding);
+    memset(&call, 0, sizeof call);
+    binding.serving = WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST;
+    binding.holds_steps = 1;
+    CHECK(pair_make(&made, NULL));
+    made.exporter.user = &binding;
+    made.exporter.on_record = act_as_host;
+    CHECK(stand_served(&made, WEIVEL_STANDARD_WIRE_ENGINE_SERVED_BY_HOST, NULL));
+    call.mirror = mirror_of(&made);
+    CHECK(call.mirror != NULL && call.mirror->open(call.mirror->context, "walk", &call.cursor, NULL) ==
+                                     WEIVEL_STATUS_OK && call.cursor != NULL);
+    CHECK(thread_start(&thread, step_on_thread, &call));
+    CHECK(await_flag(&binding.gated_seen));
+    call.mirror->release_cursor(call.mirror->context, call.cursor);
+    CHECK(pair_await_held_back(&made.exporter, 1));
+    pair_cut(&made);
+    thread_join(&thread);
+    CHECK(call.status == WEIVEL_STATUS_OUTCOME_UNKNOWN);
+    pair_free(&made);
+    CHECK(made.exporter.record_counts[WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE] == 0);
+    CHECK(made.exporter.calls_while_destroying == 0);
+}
+
 /** Calls `target`'s `operation` with one staged `u64`, answering the call's outcome. */
 static uint32_t call_with_u64(pair_side *side, uint64_t target, uint32_t operation, uint64_t value, uint64_t *call) {
     staged_bytes inputs;
@@ -2136,6 +2165,7 @@ int main(void) {
     RUN(check_a_host_provider_of_two_capabilities_names_each);
     RUN(check_a_release_names_the_capability_that_answered);
     RUN(check_a_host_is_told_of_a_release_after_its_call_with_the_handle);
+    RUN(check_an_engine_destroyed_under_a_call_makes_no_release_it_held_back);
     RUN(check_a_binding_calls_a_mirror_and_invokes_c);
     RUN(check_a_host_reflection_leaves_no_block);
     RUN(check_a_staged_reflection_leaves_no_block);
