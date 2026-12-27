@@ -728,7 +728,7 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_speaking(const char *e
     if (!read_terms(session, version, &terms)) {
         return refuse_session(refusal);
     }
-    outcome = weivel_standard_wire_stream_connect(endpoint, terms.wait, &stream, &error);
+    outcome = weivel_standard_wire_stream_connect(endpoint, terms.wait, NULL, &stream, &error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return refuse_stream(refusal, outcome == WIRE_STREAM_TIMED_OUT ? WEIVEL_STANDARD_WIRE_REFUSED : outcome,
                              &error);
@@ -757,6 +757,7 @@ weivel_standard_wire_outcome weivel_standard_wire_connect(const char *endpoint,
 }
 
 weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *endpoint, uint32_t milliseconds,
+                                                                   const wire_stream_stop *stop,
                                                                    weivel_standard_wire_connection **connection,
                                                                    weivel_standard_refusal *refusal) {
     wire_stream_error error = {NULL, 0};
@@ -770,7 +771,8 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *e
     }
     *connection = NULL;
     outcome = weivel_standard_wire_stream_connect(
-        endpoint, milliseconds == 0 ? WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE : milliseconds, &stream, &error);
+        endpoint, milliseconds == 0 ? WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE : milliseconds, stop,
+        &stream, &error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return refuse_stream(refusal, outcome == WIRE_STREAM_TIMED_OUT ? WEIVEL_STANDARD_WIRE_REFUSED : outcome,
                              &error);

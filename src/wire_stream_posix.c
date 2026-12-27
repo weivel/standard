@@ -477,48 +477,101 @@ static weivel_standard_wire_outcome check_socket(const char *endpoint, wire_stre
 }
 
 /**
- * Connects without blocking, so a listener whose queue is full holds the caller no longer than `milliseconds`: Linux
- * answers EAGAIN for a full queue of a Unix socket and is retried, and a connect in progress is waited on.
+ * 1 when a listener that is alive holds the endpoint's lock.
+ *
+ * @implNote macOS refuses a connect to a full queue as it does one to a dead socket, so only the lock tells them apart.
+ * F_GETLK sees flock's locks there and takes none itself, where a probing flock could turn a listener away that is just
+ * starting. Linux's F_GETLK sees no flock, and there a refused connect means a dead socket.
  */
-static int connect_within(int socket, const struct sockaddr_un *address, uint32_t milliseconds, int *reason) {
+static int a_listener_lives(const char *endpoint) {
+    char lock_path[sizeof((struct sockaddr_un *)0)->sun_path + sizeof LOCK_SUFFIX];
+    size_t length = strlen(endpoint);
+    struct flock held;
+    int lock;
+    int lives;
+    memcpy(lock_path, endpoint, length);
+    memcpy(lock_path + length, LOCK_SUFFIX, sizeof LOCK_SUFFIX);
+    lock = open(lock_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (lock < 0) {
+        return 0;
+    }
+    memset(&held, 0, sizeof held);
+    held.l_type = F_WRLCK;
+    held.l_whence = SEEK_SET;
+    lives = fcntl(lock, F_GETLK, &held) == 0 && held.l_type != F_UNLCK;
+    close(lock);
+    return lives;
+}
+
+/** Waits for a connect in progress, or a moment before the next try, asking for a stop at least every step. */
+static void wait_to_connect(int socket, int in_progress, uint64_t left) {
+    if (in_progress) {
+        struct pollfd watched;
+        watched.fd = socket;
+        watched.events = POLLOUT;
+        watched.revents = 0;
+        poll(&watched, 1, (int)(left < WIRE_STREAM_CONNECT_STEP ? left : WIRE_STREAM_CONNECT_STEP));
+    } else {
+        struct timespec pause = {0, 10 * 1000000L};
+        nanosleep(&pause, NULL);
+    }
+}
+
+/**
+ * Connects without blocking, so a listener whose queue is full holds the caller no longer than `milliseconds`: Linux
+ * answers EAGAIN for a full queue of a Unix socket and is retried, and a connect in progress is waited on. Answers 0,
+ * ETIMEDOUT when the time ran out, ECANCELED once `stop` asked, or why nothing could be connected to.
+ */
+static int connect_within(int socket, const struct sockaddr_un *address, uint32_t milliseconds,
+                          const wire_stream_stop *stop) {
     uint64_t until = weivel_standard_wire_stream_now() + milliseconds;
     int flags = fcntl(socket, F_GETFL);
-    int connected = 0;
+    int reason;
     fcntl(socket, F_SETFL, flags | O_NONBLOCK);
     for (;;) {
         uint64_t now = weivel_standard_wire_stream_now();
-        if (connect(socket, (const struct sockaddr *)address, sizeof *address) == 0 || errno == EISCONN) {
-            connected = 1;
+        int in_progress;
+        if (stop != NULL && stop->asked(stop->context)) {
+            reason = ECANCELED;
             break;
         }
-        *reason = errno;
-        if (now >= until || (*reason != EAGAIN && *reason != EINPROGRESS && *reason != EALREADY &&
-                             *reason != EINTR)) {
+        reason = connect(socket, (const struct sockaddr *)address, sizeof *address) == 0 ? 0 : errno;
+        if (reason == 0 || reason == EISCONN) {
+            reason = 0;
             break;
         }
-        if (*reason == EINPROGRESS || *reason == EALREADY) {
-            struct pollfd watched;
-            watched.fd = socket;
-            watched.events = POLLOUT;
-            watched.revents = 0;
-            poll(&watched, 1, (int)(until - now));
-        } else {
-            struct timespec pause = {0, 10 * 1000000L};
-            nanosleep(&pause, NULL);
+        in_progress = reason == EINPROGRESS || reason == EALREADY;
+        if (!in_progress && reason != EAGAIN && reason != EINTR &&
+            !(reason == ECONNREFUSED && a_listener_lives(address->sun_path))) {
+            break;
         }
+        if (now >= until) {
+            reason = ETIMEDOUT;
+            break;
+        }
+        wait_to_connect(socket, in_progress, until - now);
     }
     fcntl(socket, F_SETFL, flags);
-    if (!connected && (*reason == EAGAIN || *reason == EINPROGRESS || *reason == EALREADY || *reason == EINTR)) {
-        *reason = ETIMEDOUT;
+    return reason;
+}
+
+static weivel_standard_wire_outcome refuse_socket(wire_stream_error *error, int reason) {
+    switch (reason) {
+    case ECANCELED:
+        return failed(error, WEIVEL_STANDARD_WIRE_END_OF_STREAM, "the connecting was stopped", 0);
+    case ETIMEDOUT:
+        return failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the listener took no connection in time", 0);
+    default:
+        return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
     }
-    return connected;
 }
 
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
-                                                                 wire_stream **stream, wire_stream_error *error) {
+                                                                 const wire_stream_stop *stop, wire_stream **stream,
+                                                                 wire_stream_error *error) {
     struct sockaddr_un address;
     int made;
-    int reason = 0;
+    int reason;
     weivel_standard_wire_outcome outcome = address_of(endpoint, &address, error);
     if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
         outcome = check_directory(endpoint, error);
@@ -533,11 +586,10 @@ weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *end
     if (made < 0) {
         return failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "no socket could be made", errno);
     }
-    if (!connect_within(made, &address, milliseconds, &reason)) {
+    reason = connect_within(made, &address, milliseconds, stop);
+    if (reason != 0) {
         close(made);
-        return reason == ETIMEDOUT
-                   ? failed(error, WEIVEL_STANDARD_WIRE_REFUSED, "the listener took no connection in time", 0)
-                   : failed(error, WEIVEL_STANDARD_WIRE_BROKEN, "nothing listens at the endpoint", reason);
+        return refuse_socket(error, reason);
     }
     if (!peer_is_this_user(made)) {
         close(made);

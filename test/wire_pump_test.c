@@ -6,6 +6,7 @@
 #include "lock.h"
 #include "thread.h"
 #include "wire/endpoints.h"
+#include "wire/filled_listener.h"
 #include "wire/probe.h"
 #include "wire_bytes.h"
 #include "weivel/wire_pump.h"
@@ -675,6 +676,7 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     CHECK(pumping->create(NULL, &pump) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
     CHECK(pumping->engine(NULL) == NULL);
     pumping->stop(NULL);
+    pumping->stop_connecting(NULL);
     pumping->destroy(NULL);
 }
 
@@ -1418,6 +1420,87 @@ static void check_a_stopped_pump_refuses_a_listen(void) {
     free_pump_host(&host);
 }
 
+#define STOP_ROUNDS 10
+#define LET_THE_CONNECT_WAIT 20u
+#define MOST_AFTER_A_STOP 100u
+
+typedef struct waiting_connect {
+    pump_host *host;
+    const char *endpoint;
+    weivel_standard_wire_engine_outcome outcome;
+    weivel_standard_refusal refusal;
+} waiting_connect;
+
+static void connect_to_busy(void *argument) {
+    waiting_connect *waiting = argument;
+    uint64_t connection = 0;
+    waiting->outcome = waiting->host->pumping->connect(waiting->host->pump, waiting->endpoint, TEST_SECRET, 32,
+                                                       &connection, &waiting->refusal);
+}
+
+/** How long a connect that waits at `endpoint` goes on once its pump stops connecting, in milliseconds. */
+static unsigned long long wait_after_a_stop(const char *endpoint) {
+    pump_host host;
+    waiting_connect waiting;
+    weivel_standard_thread *connecting;
+    unsigned long long stopped;
+    CHECK(make_pump_host(&host, 0, NULL));
+    memset(&waiting, 0, sizeof waiting);
+    waiting.host = &host;
+    waiting.endpoint = endpoint;
+    waiting.refusal.size = (uint32_t)sizeof waiting.refusal;
+    connecting = weivel_standard_thread_start(connect_to_busy, &waiting, 0);
+    CHECK(connecting != NULL);
+    sleep_milliseconds(LET_THE_CONNECT_WAIT);
+    stopped = milliseconds_now();
+    host.pumping->stop_connecting(host.pump);
+    weivel_standard_thread_join(connecting);
+    stopped = milliseconds_now() - stopped;
+    CHECK(waiting.outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED && waiting.refusal.storage == NULL);
+    free_pump_host(&host);
+    return stopped;
+}
+
+/** The fastest round is judged, as a computer under load may hold any of them back. */
+static void check_a_connect_that_waits_ends_soon_after_a_stop(void) {
+    char endpoint[512];
+    filled_listener filled;
+    unsigned long long fastest = WATCH_MILLISECONDS;
+    int round;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    fill_listener_at(endpoint, &filled);
+    for (round = 0; round < STOP_ROUNDS; round++) {
+        unsigned long long took = wait_after_a_stop(endpoint);
+        fastest = took < fastest ? took : fastest;
+    }
+    CHECK(fastest <= MOST_AFTER_A_STOP);
+    empty_listener(&filled);
+}
+
+static void check_a_pump_that_stopped_connecting_keeps_what_it_has(void) {
+    pump_host exporter;
+    pump_host importer;
+    probe provider = a_provider();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t provider_id;
+    uint64_t connection = 0;
+    uint64_t late = 0;
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provider_id = provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &connection);
+    CHECK(drain_until(&importer, &importer.entry));
+    importer.pumping->stop_connecting(importer.pump);
+    CHECK(importer.pumping->connect(importer.pump, endpoint, TEST_SECRET, 32, &late, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(late == 0 && call_scalars_staged(&importer, 1));
+    withdraw(&exporter, provider_id, &importer, 1);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+}
+
 int main(void) {
     CHECK(endpoints_begin());
     RUN_CASE(check_the_table_refuses_what_it_cannot_serve);
@@ -1437,6 +1520,8 @@ int main(void) {
     RUN_CASE(check_two_full_transports_drain_once_one_host_does);
     RUN_CASE(check_a_stop_with_calls_in_flight);
     RUN_CASE(check_a_stopped_pump_refuses_a_listen);
+    RUN_CASE(check_a_connect_that_waits_ends_soon_after_a_stop);
+    RUN_CASE(check_a_pump_that_stopped_connecting_keeps_what_it_has);
     endpoints_end();
     return check_summary("wire_pump_test");
 }

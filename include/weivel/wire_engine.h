@@ -49,10 +49,10 @@
  * field, record kind, staged kind or outcome appended, and with each record or call that changes shape. While the
  * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
  * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
- * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits, so a
- * version 11 binding is still served.
+ * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits. Version
+ * 14 appends the pump's `stop_connecting`. A version 11 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 13u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 14u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -346,7 +346,7 @@ typedef enum weivel_standard_wire_engine_record_kind {
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN = 6,
     /** `u64` token, `u64` reference, `u64` generation. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO = 7,
-    /** `u64` connection, `u32` why, the detail. */
+    /** `u64` connection, `u32` why, the detail, a refused handshake's own with both versions when they differ. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED = 8,
     /** `u64` provider. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE = 9,

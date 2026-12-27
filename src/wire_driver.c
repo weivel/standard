@@ -1356,6 +1356,12 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_connect(weivel_s
     return driver->pumping->connect(driver->pump, endpoint, secret, secret_length, connection, refusal);
 }
 
+void weivel_standard_wire_driver_stop_connecting(weivel_standard_wire_driver *driver) {
+    if (driver != NULL) {
+        driver->pumping->stop_connecting(driver->pump);
+    }
+}
+
 weivel_standard_wire_engine_outcome weivel_standard_wire_driver_end(weivel_standard_wire_driver *driver,
                                                                     uint64_t id) {
     if (driver == NULL) {
