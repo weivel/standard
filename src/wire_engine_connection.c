@@ -756,7 +756,9 @@ engine_outcome engine_end_call(weivel_standard_wire_engine *handle, uint64_t id,
         return engine_no_connection(engine, id);
     }
     outcome = engine_end_connection(engine, connection, why == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST : why,
-                                    "the host ended the connection or its transport closed");
+                                    why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED
+                                        ? "the other side closed the connection, or it broke"
+                                        : "this side ended the connection");
     engine_connection_release(connection);
     if (pending != NULL) {
         *pending = engine_pending(engine);

@@ -50,7 +50,8 @@
  * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
  * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
  * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits. Version
- * 14 appends the pump's `stop_connecting`. A version 11 binding is still served.
+ * 14 appends the pump's `stop_connecting`, the outcomes NO_ENDPOINT and NOT_TRUSTED and the reason WHY_CLOSED. A
+ * version 11 binding is still served.
  */
 #define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 14u
 
@@ -86,7 +87,11 @@ typedef enum weivel_standard_wire_engine_outcome {
     /** Nothing changed. */
     WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY = 6,
     /** feed only: done, and the connection's queues are past their high-water mark; stop reading until RESUME. */
-    WEIVEL_STANDARD_WIRE_ENGINE_PAUSE = 7
+    WEIVEL_STANDARD_WIRE_ENGINE_PAUSE = 7,
+    /** The pump's `listen` and `connect` only: the endpoint could not be listened at or connected to. */
+    WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT = 8,
+    /** The pump's `listen` and `connect` only: the endpoint is another user's, or another user can reach it. */
+    WEIVEL_STANDARD_WIRE_ENGINE_NOT_TRUSTED = 9
 } weivel_standard_wire_engine_outcome;
 
 typedef struct weivel_standard_wire_engine weivel_standard_wire_engine;
@@ -392,18 +397,20 @@ typedef enum weivel_standard_wire_engine_mirror_outcome {
 
 /** Why a connection ended, an ENDED record's `why`. */
 typedef enum weivel_standard_wire_engine_why {
-    /** The host ended it, or its transport closed. */
+    /** This side ended it: its host, or the driver or pump that stops. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST = 1,
-    /** The handshake refused the peer or ran past its deadline. */
+    /** The handshake refused the peer. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE = 2,
     /** The peer sent bytes the wire refuses. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_PROTOCOL = 3,
-    /** A deadline passed: the list's, or a withdrawn provider's. */
+    /** A deadline passed: the handshake's, the list's, or a withdrawn provider's. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_DEADLINE = 4,
     /** A queue passed its hard bound. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND = 5,
     /** Memory ran out for bytes the peer sent or for a frame it waits for, so no call waits for a lost answer. */
-    WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6,
+    /** The other side closed the transport, or it broke. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED = 7
 } weivel_standard_wire_engine_why;
 
 /** A LOG record's level. */
