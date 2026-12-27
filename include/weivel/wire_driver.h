@@ -252,7 +252,8 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
 
 /**
  * Stops listening, ends every connection, waits for every thread and destroys the engine. Every provider must have
- * been withdrawn and every mirror forgotten first, and every weivel_standard_wire_driver_connect must have returned; no
+ * been withdrawn and every mirror forgotten first, and every weivel_standard_wire_driver_connect and
+ * weivel_standard_wire_driver_stop_connecting must have returned; no
  * call may be in flight, and no `serve` may still be running or unanswered. The releases the ending of the connections
  * causes still reach the host, in order, before it returns. A no-op for NULL.
  */
