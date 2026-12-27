@@ -1592,7 +1592,7 @@ typedef struct racing_connect {
 
 /**
  * Connects until it is answered ENDED, ending every connection it was handed. The listener lives, so it is never
- * NO_ENDPOINT, though it hangs up on some before their connect read its user.
+ * NO_ENDPOINT, though on Windows it hangs up on some before their connect read its user.
  */
 static void connect_until_ended(void *argument) {
     racing_connect *racing = argument;

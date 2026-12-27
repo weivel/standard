@@ -1,7 +1,7 @@
 What the wire's tests share: a contract reaching every kind of bytes the wire carries, contracts carrying definitions handed in, answered, held in an answer and described beside a description, samples and deep comparisons. The contracts are described by `weivel-describe` at build time into a shared test library, `weivel_standard_wire_probe`, which exports nothing but their descriptions and their text, declared in `library.json`, so the conformance kit and a language implementing its own codec load the very contracts the standard's tests encode against; nothing implements them, and nothing links the library into the standard. The wire's byte vectors live in the conformance kit, under `vectors/standard/wire/`, and the standard's drift job sits them (see [the wire doc](../../../wire.md)).
 
 <!-- generated: source-children -->
-- [darwin_sockets.c](../../../../test/wire/darwin_sockets.c) - Linux only: `recv`, `send`, `connect`, `getsockopt` and `fcntl` wrapped to behave as macOS's do, so a lost wakeup, a send that sleeps, a refused full backlog, a side that hung up and whose user is not told or a lock both kinds of call see shows on Linux
+- [darwin_sockets.c](../../../../test/wire/darwin_sockets.c) - Linux only: `recv`, `send`, `connect` and `fcntl` wrapped to behave as macOS's do, so a lost wakeup, a send that sleeps, a refused full backlog or a lock both kinds of call see shows on Linux
 - [endpoints.c](../../../../test/wire/endpoints.c) - fresh endpoints, sessions, listening, and a raw connection that speaks no handshake
 - [endpoints.h](../../../../test/wire/endpoints.h) - the transport tests' shared helpers
 - [engine_couple.c](../../../../test/wire/engine_couple.c) - two engines joined on one thread, a call's steps in one known order

@@ -66,23 +66,6 @@ int __wrap_connect(int descriptor, const struct sockaddr *address, socklen_t len
     return connected;
 }
 
-int __real_getsockopt(int descriptor, int level, int name, void *value, socklen_t *length);
-
-/** getsockopt as macOS's getpeereid answers: the user of a side that hung up is not told, where Linux remembers it. */
-int __wrap_getsockopt(int descriptor, int level, int name, void *value, socklen_t *length);
-
-int __wrap_getsockopt(int descriptor, int level, int name, void *value, socklen_t *length) {
-    struct pollfd watched;
-    watched.fd = descriptor;
-    watched.events = 0;
-    watched.revents = 0;
-    if (level == SOL_SOCKET && name == SO_PEERCRED && poll(&watched, 1, 0) > 0) {
-        errno = ENOTCONN;
-        return -1;
-    }
-    return __real_getsockopt(descriptor, level, name, value, length);
-}
-
 int __real_fcntl(int descriptor, int command, ...);
 
 /**

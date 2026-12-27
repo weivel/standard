@@ -90,7 +90,11 @@ typedef enum weivel_standard_wire_outcome {
 #define WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE 5000u
 /** The most connections a listener holds whose handshake has not ended. */
 #define WEIVEL_STANDARD_WIRE_PENDING_LIMIT 8u
-/** The most connections a listener holds at once; on Windows, the pipe instances it makes. */
+/**
+ * The most connections a listener holds at once; on Windows, the pipe instances it makes. A Windows listener keeps at
+ * least 32 instances for as long as it lives, by which a connect tells it from a closed one: the number may grow, never
+ * fall.
+ */
 #define WEIVEL_STANDARD_WIRE_CONNECTION_LIMIT 32u
 /**
  * How long, in milliseconds, a listener's close on Windows waits for the other side to read what was written before
@@ -172,8 +176,8 @@ WEIVEL_STANDARD_API weivel_standard_wire_outcome weivel_standard_wire_handshake(
 /**
  * Connects to `endpoint`, checks the other side's user and runs the connecting side of the handshake within the
  * session's deadline, holding one reference for the caller. A listener that is alive and takes no connection within the
- * deadline is REFUSED, its queue full or its pipe busy, on every system. So is one that hangs up each time before its
- * user could be read, which is tried again until then.
+ * deadline is REFUSED, its queue full or its pipe busy, on every system. So is a Windows one that hangs up each time
+ * before its user could be read, which is tried again until then.
  *
  * @return DONE; NO_ENDPOINT when nothing listens, though a connection a closed listener accepted may still be open, or
  * the system refused the endpoint; NOT_TRUSTED for another user at the endpoint, a pipe that does not even let this user

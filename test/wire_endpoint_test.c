@@ -1027,8 +1027,8 @@ static void an_endpoint_that_is_another_users_or_open_to_one_is_not_trusted(void
     remove_untrusted_endpoint(&untrusted);
 }
 
-/** Whether the system no longer says who listened once that side hung up; darwin_sockets.c shows macOS on Linux. */
-#if defined(_WIN32) || defined(__APPLE__) || defined(WIRE_TEST_DARWIN_SOCKETS)
+/** Whether the system no longer says who listened once that side hung up. */
+#if defined(_WIN32)
 #define LEAVING_HIDES_THE_USER 1
 #else
 #define LEAVING_HIDES_THE_USER 0
@@ -1049,8 +1049,8 @@ static void leave_in_the_window(int point) {
 }
 
 /**
- * A listener that leaves once a connect opened its endpoint, before its user was read, is no other user's: Linux still
- * says who it was, and elsewhere the connect looks again and finds nobody.
+ * A listener that leaves once a connect opened its endpoint, before its user was read, is no other user's: Linux and
+ * macOS still say who it was, and on Windows the connect looks again and finds nobody.
  */
 static void a_listener_that_leaves_before_its_user_is_read_is_not_foreign(void) {
     char endpoint[600];
