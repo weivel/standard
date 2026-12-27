@@ -1523,6 +1523,7 @@ static void check_a_stop_is_told_apart_from_the_other_sides_end(void) {
     char endpoint[512];
     uint64_t export_id = 0;
     uint64_t connection = 0;
+    pump_pause_at = await_the_end_in_the_stop;
     CHECK(make_pump_host(&exporter, 1, NULL));
     CHECK(make_pump_host(&importer, 1, NULL));
     fresh_endpoint(endpoint, sizeof endpoint);
@@ -1530,7 +1531,6 @@ static void check_a_stop_is_told_apart_from_the_other_sides_end(void) {
     connect_importer(&importer, endpoint, &connection);
     CHECK(await_field(&importer, &importer.entry));
     host_that_stops = &exporter;
-    pump_pause_at = await_the_end_in_the_stop;
     exporter.pumping->stop(exporter.pump);
     CHECK(await_field(&importer, &importer.ended));
     CHECK(exporter.ended_why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST);
