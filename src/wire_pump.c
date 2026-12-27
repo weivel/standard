@@ -445,7 +445,7 @@ static void close_when_read(pump_connection *connection) {
 static void end_reading(pump_connection *connection) {
     weivel_standard_wire_pump *pump = connection->pump;
     close_when_read(connection);
-    pump->api->end(pump->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+    pump->api->end(pump->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED, NULL);
     weivel_standard_lock_acquire(connection->lock);
     connection->reading_ended = 1;
     connection->reading_held = 0;
@@ -620,20 +620,22 @@ static weivel_standard_wire_engine_outcome open_connection(weivel_standard_wire_
     weivel_standard_wire_engine_outcome outcome;
     uint64_t opened = 0;
     int started = 0;
-    if (connection == NULL || (connection->lock = weivel_standard_lock_create()) == NULL) {
-        weivel_standard_memory_release(connection);
+    if (connection == NULL || (connection->lock = weivel_standard_lock_create()) == NULL ||
+        (connection->chunk = weivel_standard_memory_allocate(READ_CHUNK)) == NULL) {
+        if (connection != NULL) {
+            free_connection_record(connection);
+        }
         weivel_standard_wire_connection_close(transport);
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
     if (!weivel_standard_wire_stream_random(nonce, sizeof nonce)) {
         free_connection_record(connection);
         weivel_standard_wire_connection_close(transport);
-        return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
+        return WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT;
     }
     connection->pump = pump;
     connection->transport = transport;
     connection->export_id = export_id;
-    connection->chunk = weivel_standard_memory_allocate(READ_CHUNK);
     fill_opening(&opening, connection, role, secret, secret_length, nonce);
     weivel_standard_lock_acquire(pump->lock);
     outcome = pump->stopping || (role == (uint32_t)WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED && pump->connects_stopped)
@@ -743,7 +745,7 @@ static void accept_connections(void *argument) {
         if (outcome == WEIVEL_STANDARD_WIRE_DONE) {
             open_connection(listener->pump, transport, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, listener->export_id,
                             listener->secret, listener->secret_length, NULL);
-        } else if (outcome != WEIVEL_STANDARD_WIRE_REFUSED) {
+        } else if (outcome != WEIVEL_STANDARD_WIRE_REFUSED && outcome != WEIVEL_STANDARD_WIRE_NOT_TRUSTED) {
             weivel_standard_thread_sleep(ACCEPT_RETRY_MILLISECONDS);
         }
     }
@@ -754,8 +756,16 @@ static int secret_is_usable(const uint8_t *secret, size_t length) {
 }
 
 static weivel_standard_wire_engine_outcome engine_outcome_of(weivel_standard_wire_outcome outcome) {
-    return outcome == WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY ? WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY
-                                                         : WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
+    switch (outcome) {
+    case WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY:
+        return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
+    case WEIVEL_STANDARD_WIRE_REFUSED:
+        return WEIVEL_STANDARD_WIRE_ENGINE_REFUSED;
+    case WEIVEL_STANDARD_WIRE_NOT_TRUSTED:
+        return WEIVEL_STANDARD_WIRE_ENGINE_NOT_TRUSTED;
+    default:
+        return WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT;
+    }
 }
 
 /** Starts the listener's accepting thread and lists it under the pump's lock, so a stop begun meanwhile sees it. */
@@ -981,6 +991,7 @@ static void stop_listeners(weivel_standard_wire_pump *pump) {
     }
 }
 
+/** Ends each connection in the engine before its transport is interrupted, as pump_end does. */
 static void stop_connections(weivel_standard_wire_pump *pump) {
     for (;;) {
         pump_connection *connection;
@@ -993,8 +1004,10 @@ static void stop_connections(weivel_standard_wire_pump *pump) {
         if (connection == NULL) {
             return;
         }
-        interrupt_transport(connection);
         pump->api->end(pump->engine, connection->id, WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST, NULL);
+        if (pump_pause_at != NULL) {
+            pump_pause_at(pump, PUMP_PAUSE_STOPPED);
+        }
         stop_connection_threads(connection);
         weivel_standard_lock_acquire(pump->lock);
         connection->next = pump->stopped;

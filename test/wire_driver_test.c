@@ -3822,7 +3822,7 @@ static void check_a_driver_that_stopped_connecting_answers_ended(void) {
     CHECK(make_host(&importer));
     fresh_endpoint(endpoint, sizeof endpoint);
     CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+          WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT);
     weivel_standard_wire_driver_stop_connecting(NULL);
     weivel_standard_wire_driver_stop_connecting(importer.driver);
     CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
