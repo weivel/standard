@@ -44,7 +44,6 @@ static void serving_unlink(engine_run *run) {
 }
 
 void engine_run_free(engine_run *run) {
-    size_t at;
     if (run == NULL) {
         return;
     }
@@ -52,6 +51,15 @@ void engine_run_free(engine_run *run) {
         serving_unlink(run);
     }
     give_back_handles(run);
+    engine_run_discard(run);
+}
+
+void engine_run_discard(engine_run *run) {
+    size_t at;
+    if (run->serving) {
+        serving_unlink(run);
+    }
+    weivel_standard_memory_release(run->held_handles);
     for (at = 0; at < run->block_count; at++) {
         weivel_standard_memory_release(run->blocks[at]);
     }

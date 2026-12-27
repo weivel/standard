@@ -36,6 +36,8 @@ typedef struct spool_shop {
     int opened;
     int released;
     int released_while_wound;
+    /** The spool opened last. */
+    spool *last;
 } spool_shop;
 
 typedef struct standing {
@@ -102,6 +104,7 @@ static weivel_status shop_open(void *context, const listener *heard, spool **ope
     (*opened)->heard = heard;
     weivel_standard_lock_acquire(shop->lock);
     shop->opened++;
+    shop->last = *opened;
     weivel_standard_lock_release(shop->lock);
     return WEIVEL_STATUS_OK;
 }
@@ -466,6 +469,37 @@ static void check_a_release_inside_the_call_with_the_handle_returns(void) {
     take_down(&stood);
 }
 
+/** The host's pool stopped with the call in its queue: destroying the engine hands that pool nothing more. */
+static void check_an_engine_destroyed_with_a_call_never_made_submits_no_release(void) {
+    standing stood;
+    listener quiet = quiet_listener();
+    winding call;
+    started_thread thread;
+    pair_side *exporter;
+    CHECK(stand(&stood, NULL));
+    exporter = &stood.made.exporter;
+    call.stood = &stood;
+    call.way = WIND_IN_AN_ARRAY;
+    call.wound = opened_spool(&stood, &quiet);
+    weivel_standard_lock_acquire(exporter->lock);
+    exporter->drops_runs = 1;
+    weivel_standard_lock_release(exporter->lock);
+    CHECK(thread_start(&thread, wind_on_thread, &call));
+    CHECK(pair_await_dropped(exporter, 1));
+    stood.made.importer.api->mark_thread(stood.made.importer.engine, 1);
+    release_across(&stood, call.wound);
+    stood.made.importer.api->mark_thread(stood.made.importer.engine, 0);
+    CHECK(pair_await_held_back(exporter, 1));
+    pair_cut(&stood.made);
+    thread_join(&thread);
+    CHECK(call.status == WEIVEL_STATUS_OUTCOME_UNKNOWN);
+    pair_free(&stood.made);
+    CHECK(stood.shop.entered == 0 && stood.shop.released == 0 && exporter->dropped_runs == 1);
+    CHECK(exporter->calls_while_destroying == 0);
+    free(stood.shop.last);
+    weivel_standard_lock_destroy(stood.shop.lock);
+}
+
 int main(void) {
     RUN_CASE(check_a_release_waits_for_calls_with_the_handle);
     RUN_CASE(check_a_release_waits_for_calls_with_the_handle_in_a_struct);
@@ -476,5 +510,6 @@ int main(void) {
     RUN_CASE(check_a_withdrawn_provider_is_idle_only_after_a_waiting_release);
     RUN_CASE(check_a_drop_releases_once_what_a_call_still_holds);
     RUN_CASE(check_a_release_inside_the_call_with_the_handle_returns);
+    RUN_CASE(check_an_engine_destroyed_with_a_call_never_made_submits_no_release);
     return check_summary("wire_served_handles_test");
 }

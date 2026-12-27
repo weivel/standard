@@ -947,7 +947,14 @@ engine_outcome engine_read_call(engine_connection *connection, const weivel_stan
                                 const uint8_t *payload, size_t length, int into_definition);
 engine_outcome engine_read_one_way(engine_connection *connection, const weivel_standard_wire_header *header,
                                    const uint8_t *payload, size_t length, int into_definition);
+/** Frees a run and gives back the handles it holds, which submits or records each release that waited for it. */
 void engine_run_free(engine_run *run);
+/**
+ * Frees a run nothing will finish, as the engine is destroyed: its handles stay unreleased.
+ *
+ * @implNote The host's pool has stopped and the queue's records are freed by then, so a release has nowhere to go.
+ */
+void engine_run_discard(engine_run *run);
 /**
  * The binding released a handle `lending_call` answered: every SERVE record still queued for a definition in `lent`
  * is dropped and its call refused, and calls into them are refused while the other side holds them for that call.
