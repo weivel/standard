@@ -217,14 +217,14 @@ typedef struct weivel_standard_host_next {
 
 /**
  * The provider a host program runs, served under WEIVEL_STANDARD_SERVICE_HOST. The program calls `start` once, then
- * opens each plugin's scope and activates the plugin, as the plan says, then calls `started` once with every
- * plugin's outcome. In SERVE mode it then calls `tick` at once and again whenever the time it answered comes, until a
- * stop request. In ACTION mode it never calls `tick`: it runs the action and tells `finished` how it ended. Once
- * `start` has answered OK, the program calls `stop` last, once, whatever happened, including after a REFUSED from
- * `started` or `tick`, after an action, and on a stop request, and exits with the code `stop` answered, which is 0 to
- * 255; when `stop` does not answer OK, the program exits 1. When `start` does not answer OK, the program calls nothing
- * else and exits non-zero. Before it calls `stop`, the program deactivates every plugin it activated and releases
- * every scope it opened; it unloads the libraries after `stop`.
+ * opens each plugin's scope and activates the plugin, as the plan says, then calls `started` once with every plugin's
+ * outcome. In SERVE mode it then calls `tick` at once and again whenever the time it answered comes, until a stop
+ * request. In ACTION mode it never calls `tick`: it runs the action and tells `finished` how it ended. Once `start` has
+ * answered OK, the program calls `stop` last, once, whatever happened, including after a REFUSED from `started` or
+ * `tick`, after an action, and on a stop request, unless its process ends first, as below, and exits with the code
+ * `stop` answered, which is 0 to 255; when `stop` does not answer OK, the program exits 1. When `start` does not answer
+ * OK, the program calls nothing else and exits non-zero. Before it calls `stop`, the program deactivates every plugin
+ * it activated and releases every scope it opened; it unloads the libraries after `stop`.
  *
  * A stop request is how a program is asked to end a run: a program takes it through its own interface, and a
  * program's command line takes it from its platform's terminate signals (SIGINT and SIGTERM on POSIX systems, SIGINT
@@ -233,7 +233,14 @@ typedef struct weivel_standard_host_next {
  * of every plugin of the plan, each one attempted, and the program then calls `stop`, with no `tick` and no action.
  * One that arrives during a later call, as during a blocking `tick`, takes effect once that call returns: the program
  * calls `stop` next, and no further `tick`. One that arrives while an ACTION run's action runs takes effect once
- * `finished` has been told how it ended. First shape ends at `release_refusal`.
+ * `finished` has been told how it ended.
+ *
+ * A program whose process is its own may end it once a time of its choice has passed since the stop request, or since
+ * the run left its plan without one. An activation or an action that outlasts that time ends with the process, as does
+ * a plugin that never leaves, and `started`, `finished` and `stop` are not called any more: a provider saves what must
+ * outlive the run before `stop`. The time counts during an action too, so a program whose actions run on for long after
+ * a stop request is given a longer one. Once the run has ended, a further stop request may end the process at once.
+ * First shape ends at `release_refusal`.
  *
  * @revision 1
  */
