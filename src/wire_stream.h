@@ -29,7 +29,7 @@ typedef struct wire_stream_error {
 weivel_standard_wire_outcome weivel_standard_wire_stream_listen(const char *endpoint, wire_stream_listener **listener,
                                                                 wire_stream_error *error);
 
-/** Waits for a connection from the listener's own user; REFUSED, the connection closed, for another user. */
+/** Waits for a connection from the listener's own user; NOT_TRUSTED, the connection closed, for another user. */
 weivel_standard_wire_outcome weivel_standard_wire_stream_accept(wire_stream_listener *listener, wire_stream **stream,
                                                                 wire_stream_error *error);
 
@@ -44,7 +44,8 @@ typedef struct wire_stream_stop {
 
 /**
  * Connects within `milliseconds`: REFUSED when a listener that is alive took no connection in that time, its queue full
- * or its pipe busy, BROKEN when none listens, END_OF_STREAM once `stop`, NULL for none, asked it to give up.
+ * or its pipe busy, NO_ENDPOINT when none listens, NOT_TRUSTED when another user does, BROKEN when it left before its
+ * user could be read, END_OF_STREAM once `stop`, NULL for none, asked it to give up.
  */
 weivel_standard_wire_outcome weivel_standard_wire_stream_connect(const char *endpoint, uint32_t milliseconds,
                                                                  const wire_stream_stop *stop, wire_stream **stream,
@@ -87,6 +88,12 @@ void weivel_standard_wire_stream_listener_close(wire_stream_listener *listener);
 
 /** Milliseconds from a fixed point, never going back, for the handshake's deadline. */
 uint64_t weivel_standard_wire_stream_now(void);
+
+/** Where a connect calls `wire_stream_pause_at`: the endpoint opened, its listener's user not read yet. */
+#define WIRE_STREAM_PAUSE_OPENED 1
+
+/** NULL unless a test sets it, while nothing connects: called at each pause point, to act inside its window. */
+extern void (*wire_stream_pause_at)(int point);
 
 /** Fills `bytes` from the operating system's random source; 0 when it cannot. */
 int weivel_standard_wire_stream_random(void *bytes, size_t length);
