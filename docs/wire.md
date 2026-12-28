@@ -246,17 +246,20 @@ a withdrawn provider's importers ended after 30 seconds. A served call keeps its
 answer is written, so a peer that stops reading stops being served.
 
 What ended is let go. A connection leaves the engine's list once its end completed and its last call returned, and its
-memory goes with its last holder. A call the host never ran or never answered is dropped as the engine is destroyed,
-which releases nothing it held back: neither `submit` nor `wake` is called from there. A stand-in whose holdings reach 0
-under its contract's rules (a borrowed definition once its call answers, any definition once the last holding is
-released) is retired, at once or when the last call into it returns, and its memory stands in again for a definition of
-the same shape: the contract forbids calling it after. Only a stand-in a connection's end or a withdrawal revoked stays,
-answering REFUSED until destroy, since its holder may still hold the pointer until it hears revoked; those are bounded
-per program, which also bounds what spec 9.7 asks per export. A mirror is freed once forgotten, and a received
-description once no stand-in uses it. One copy per distinct answer kept (rev 26) is not built: a later equal answer
-would need what the first decode wrote into its answers handed to the consumer member by member, which costs what the
-decode saves; the bounds hold an operation polled again and again instead. A refused answer part ends its connection,
-since the answering side counted what the part handed across and no frame says it was refused.
+memory goes with its last holder. A call the host never ran or never answered is dropped as the engine is destroyed, and
+neither `submit` nor `wake` is called from there. The end of its connection never finishes then: no handle and no kept
+answer of that whole connection is released, neither ENDED nor PROVIDER_IDLE comes, and a HOST provider is not told of
+the handles the other side had released while the call held them. A binding that wants its handles back therefore
+answers or refuses every SERVE before it destroys the engine. A stand-in whose holdings reach 0 under its contract's
+rules (a borrowed definition once its call answers, any definition once the last holding is released) is retired, at
+once or when the last call into it returns, and its memory stands in again for a definition of the same shape: the
+contract forbids calling it after. Only a stand-in a connection's end or a withdrawal revoked stays, answering REFUSED
+until destroy, since its holder may still hold the pointer until it hears revoked; those are bounded per program, which
+also bounds what spec 9.7 asks per export. A mirror is freed once forgotten, and a received description once no stand-in
+uses it. One copy per distinct answer kept (rev 26) is not built: a later equal answer would need what the first decode
+wrote into its answers handed to the consumer member by member, which costs what the decode saves; the bounds hold an
+operation polled again and again instead. A refused answer part ends its connection, since the answering side counted
+what the part handed across and no frame says it was refused.
 
 A host names a provider by the id one `provide` call answers, which carries every capability of that provider; the
 export refuses a second provider of the same import name, whatever its identity, until the first is withdrawn, and

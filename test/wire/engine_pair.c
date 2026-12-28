@@ -98,8 +98,8 @@ static int submit(void *context, uint64_t run, uint32_t blocking) {
     int started = 0;
     int drops;
     (void)blocking;
-    side->calls_while_destroying += (uint32_t)side->destroying;
     weivel_standard_lock_acquire(side->lock);
+    side->calls_while_destroying += (uint32_t)side->destroying;
     drops = side->drops_runs;
     side->dropped_runs += (uint32_t)drops;
     weivel_standard_lock_release(side->lock);
@@ -128,8 +128,8 @@ static int submit(void *context, uint64_t run, uint32_t blocking) {
 
 static void wake(void *context) {
     pair_side *side = context;
-    side->calls_while_destroying += (uint32_t)side->destroying;
     weivel_standard_lock_acquire(side->lock);
+    side->calls_while_destroying += (uint32_t)side->destroying;
     side->woken = 1;
     weivel_standard_lock_wake_waiters(side->lock);
     weivel_standard_lock_release(side->lock);
@@ -452,13 +452,19 @@ void pair_end(pair *made) {
     pair_await_records(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED, 1);
 }
 
+static void mark_destroying(pair_side *side) {
+    weivel_standard_lock_acquire(side->lock);
+    side->destroying = 1;
+    weivel_standard_lock_release(side->lock);
+}
+
 void pair_free(pair *made) {
     pipe_close(&made->to_importer);
     pipe_close(&made->to_exporter);
     stop_side(&made->exporter);
     stop_side(&made->importer);
-    made->exporter.destroying = 1;
-    made->importer.destroying = 1;
+    mark_destroying(&made->exporter);
+    mark_destroying(&made->importer);
     made->exporter.api->destroy(made->exporter.engine);
     made->importer.api->destroy(made->importer.engine);
     weivel_standard_lock_destroy(made->exporter.lock);
