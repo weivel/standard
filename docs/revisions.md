@@ -48,4 +48,5 @@ see it find nothing broken, then replace the record in a commit that holds nothi
 
 The record holds no offset and no size, so one is right on every platform. The standard holds its own services to one,
 `contracts/recorded.contracts`, from the declaration beside it. `weivel.scope` and `weivel.host` are not in it, since each
-library serving one carries that contract itself.
+library serving one carries that contract itself. `weivel.host` has a record of its own, `test/hosting/recorded.contracts`,
+beside a library of the tests that serves it and nothing else; `weivel.scope` has none yet.

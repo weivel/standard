@@ -105,6 +105,8 @@ add_test(NAME record_program
         -P ${CMAKE_CURRENT_SOURCE_DIR}/record/program_check.cmake)
 set_tests_properties(record_program PROPERTIES TIMEOUT 60)
 weivel_test_contracts(weivel_standard_described DECLARATION described/library.json RECORD described/recorded.contracts)
+add_subdirectory(hosting)
+standard_strict_warnings(weivel_standard_hosting)
 add_subdirectory(misnamed)
 standard_strict_warnings(weivel_standard_misnamed)
 weivel_test_contracts(weivel_standard_shared

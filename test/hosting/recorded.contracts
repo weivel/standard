@@ -1,0 +1,99 @@
+weivel-contracts 1
+contract weivel.host 1
+  answered-by hosting_definition
+definition weivel_standard_host 8
+operation weivel_standard_host start status
+  parameter context context input none - - -
+  parameter arguments texts input none - argument_count -
+  parameter argument_count size input none - - -
+  parameter plan pointer answer struct weivel_standard_host_plan - release_plan
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host started status
+  parameter context context input none - - -
+  parameter outcomes array input struct weivel_standard_host_outcome outcome_count -
+  parameter outcome_count size input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host tick status
+  parameter context context input none - - -
+  parameter now i64 input none - - -
+  parameter next pointer answer struct weivel_standard_host_next - release_next
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+  blocks
+operation weivel_standard_host finished status
+  parameter context context input none - - -
+  parameter result pointer input value - - -
+  parameter failure text input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host stop status
+  parameter context context input none - - -
+  parameter exit_code u32 answer none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
+operation weivel_standard_host release_plan nothing
+  parameter context context input none - - -
+  parameter plan pointer answer struct weivel_standard_host_plan - -
+operation weivel_standard_host release_next nothing
+  parameter context context input none - - -
+  parameter next pointer answer struct weivel_standard_host_next - -
+operation weivel_standard_host release_refusal nothing
+  parameter context context input none - - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+struct weivel_standard_host weivel_standard_service_refusal sized 4
+  member size u32 none - - -
+  member detail text none - - -
+  member fix text none - - -
+  member storage storage none - - -
+struct weivel_standard_host weivel_standard_host_library unsized 0
+  member binary text none - - -
+  member declaration text none - - -
+struct weivel_standard_host weivel_standard_host_plugin unsized 0
+  member directory text none - - -
+  member manifest text none - - -
+  member entry text none - - -
+struct weivel_standard_host weivel_standard_host_export unsized 0
+  member capabilities texts none - capability_count -
+  member capability_count size none - - -
+  member endpoint text none - - -
+  member secret bytes none - secret_length -
+  member secret_length size none - - -
+struct weivel_standard_host weivel_standard_host_import unsized 0
+  member endpoint text none - - -
+  member secret bytes none - secret_length -
+  member secret_length size none - - -
+struct weivel_standard_host weivel_standard_host_plan sized 10
+  member size u32 none - - -
+  member mode u32 none weivel_standard_host_mode - -
+  member libraries array struct weivel_standard_host_library library_count -
+  member library_count size none - - -
+  member plugins array struct weivel_standard_host_plugin plugin_count -
+  member plugin_count size none - - -
+  member action_plugin text none - - -
+  member action_name text none - - -
+  member action_arguments value none - - -
+  member storage storage none - - -
+  member action_service text none - - -
+  member action_method text none - - -
+  member event_queue_capacity u32 none - - -
+  member exports array struct weivel_standard_host_export export_count -
+  member export_count size none - - -
+  member imports array struct weivel_standard_host_import import_count -
+  member import_count size none - - -
+struct weivel_standard_host weivel_standard_host_outcome unsized 0
+  member manifest text none - - -
+  member state u32 none weivel_standard_host_plugin_state - -
+  member detail text none - - -
+struct weivel_standard_host weivel_standard_host_next sized 4
+  member size u32 none - - -
+  member has_next u32 none - - -
+  member next i64 none - - -
+  member storage storage none - - -
+struct weivel_standard_host weivel_standard_host sized 2
+  member size u32 none - - -
+  member context context none - - -
+enum weivel_standard_host weivel_standard_host_mode
+  entry WEIVEL_STANDARD_HOST_SERVE 1
+  entry WEIVEL_STANDARD_HOST_ACTION 2
+enum weivel_standard_host weivel_standard_host_plugin_state
+  entry WEIVEL_STANDARD_HOST_ACTIVATED 1
+  entry WEIVEL_STANDARD_HOST_REFUSED 2
+  entry WEIVEL_STANDARD_HOST_FAILED 3
+end 98
