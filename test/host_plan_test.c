@@ -1,7 +1,8 @@
 /**
  * @file
- * The plan's exports and imports, appended after its last member: a program reads a plan from a provider compiled
- * before them as naming none, and one compiled with them as they were answered.
+ * What was appended to a plan and to a tick's answer after their last member, the plan's exports and imports and the
+ * tick's joins: a program reads an answer of a provider compiled before them as naming none, and one of a provider
+ * compiled with them as they were answered.
  */
 
 #include "check.h"
@@ -58,7 +59,38 @@ static void the_members_follow_every_earlier_one(void) {
     CHECK(end_of_imports == sizeof(weivel_standard_host_plan));
 }
 
+static weivel_standard_host_next answered_next(uint32_t size) {
+    static const weivel_standard_host_join joins[] = {{7, "/run/c", SECRET, sizeof SECRET}};
+    weivel_standard_host_next next;
+    memset(&next, 0, sizeof next);
+    next.size = size;
+    next.has_next = 1;
+    next.next = 40;
+    next.joins = joins;
+    next.join_count = 1;
+    return next;
+}
+
+static void a_tick_from_before_the_joins_names_none(void) {
+    weivel_standard_host_next answered =
+        answered_next((uint32_t)(offsetof(weivel_standard_host_next, storage) + sizeof(void *)));
+    weivel_standard_host_next read;
+    weivel_standard_sized_read(&read, sizeof read, &answered);
+    CHECK(read.has_next == 1 && read.next == 40);
+    CHECK(read.joins == NULL && read.join_count == 0);
+}
+
+static void a_tick_with_the_joins_names_them(void) {
+    weivel_standard_host_next answered = answered_next((uint32_t)sizeof(weivel_standard_host_next));
+    weivel_standard_host_next read;
+    weivel_standard_sized_read(&read, sizeof read, &answered);
+    CHECK(read.join_count == 1 && read.joins != NULL && read.joins[0].id == 7);
+    CHECK(read.joins != NULL && strcmp(read.joins[0].endpoint, "/run/c") == 0 && read.joins[0].secret_length == 4);
+}
+
 int main(void) {
+    a_tick_from_before_the_joins_names_none();
+    a_tick_with_the_joins_names_them();
     a_plan_from_before_the_members_names_no_export_or_import();
     a_plan_with_the_members_names_them();
     the_members_follow_every_earlier_one();

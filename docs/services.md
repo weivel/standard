@@ -82,8 +82,8 @@ through the scope alone.
 
 An action run calls either an action the plugin's entry offers, by name, or a method of a service the plugin itself
 provides, as the plan names it (`action_service` and `action_method`, both set or both unset; one without the other ends
-the run). In serve mode the program calls `tick` at once and again at the time the provider answered, until a stop
-request. Once `start` has answered ok the program calls `stop` last, once, whatever happened, and exits with the code
+the run). In serve mode the program calls `tick` at once and again at the time the provider answered or once it told a
+join's state ([below](#calls-between-programs)), until a stop request. Once `start` has answered ok the program calls `stop` last, once, whatever happened, and exits with the code
 `stop` answered (0 to 255), or 1 when `stop` does not answer ok. A stop request takes effect once the call it arrived
 during has returned, never in the middle of one. Every plugin the plan named is attempted before a stop that arrived
 during activation takes effect, and each is told as activated, refused or failed with the reason. A program whose
@@ -134,6 +134,24 @@ so a plugin consuming the capability resolves it as any other. Both are appended
 plan from a provider compiled before them names none, and both are the provider's to decide, endpoint and secret
 included, as which plugins to activate already is: a secret of 32 to 256 bytes from the operating system's random
 source, and an endpoint named at random, both new for each session.
+
+An import of the plan is connected before the plugins start, so it holds them up for as long as the other program lets
+it. A **join** does not: `tick` may answer `joins`, each one more import with an `id` the provider chose, and the program
+connects to it while its plugins go on. It tells `joined` how far each is:
+
+| state | what it means |
+|---|---|
+| `CONNECTING` | the program took it |
+| `LISTED` | the other program's list was read and every mirror of it is active or refused; `capabilities` says what now stands |
+| `NOT_OPENED` | this program had no memory or no thread to try, which says nothing of the other one |
+| `ENDED` | the connection is over and its mirror plugins are released, so the same plugin names may stand again; `why` says the reason and `was_listed` whether it had listed before |
+
+The program decides nothing and tries nothing again by itself: a provider that wants another attempt answers another
+join, under another id, since the same endpoint may be tried again. Before a mirror of the new join can take the name of
+an old one, the old join has to be told as `ENDED`, so a provider waits for that word. A stop ends every attempt still
+under way and tells nothing more. `joins` and `joined` came with revision 2 of `weivel.host`, each at the end of a struct
+that carries its size: a program built before them hands `tick` an answer too short to hold `joins`, by which a provider
+that needs them knows it and refuses.
 
 ## The value tree
 

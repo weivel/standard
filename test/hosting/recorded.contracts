@@ -1,5 +1,5 @@
 weivel-contracts 1
-contract weivel.host 1
+contract weivel.host 2
   answered-by hosting_definition
 definition weivel_standard_host 8
 operation weivel_standard_host start status
@@ -37,6 +37,10 @@ operation weivel_standard_host release_next nothing
 operation weivel_standard_host release_refusal nothing
   parameter context context input none - - -
   parameter refusal pointer refusal struct weivel_standard_service_refusal - -
+operation weivel_standard_host joined status
+  parameter context context input none - - -
+  parameter change pointer input struct weivel_standard_host_joined - -
+  parameter refusal pointer refusal struct weivel_standard_service_refusal - release_refusal
 struct weivel_standard_host weivel_standard_service_refusal sized 4
   member size u32 none - - -
   member detail text none - - -
@@ -81,11 +85,27 @@ struct weivel_standard_host weivel_standard_host_outcome unsized 0
   member manifest text none - - -
   member state u32 none weivel_standard_host_plugin_state - -
   member detail text none - - -
+struct weivel_standard_host weivel_standard_host_join unsized 0
+  member id u64 none - - -
+  member endpoint text none - - -
+  member secret bytes none - secret_length -
+  member secret_length size none - - -
+struct weivel_standard_host weivel_standard_host_joined sized 8
+  member size u32 none - - -
+  member state u32 none weivel_standard_host_join_state - -
+  member id u64 none - - -
+  member why u32 none weivel_standard_host_join_why - -
+  member was_listed u32 none - - -
+  member detail text none - - -
+  member capabilities texts none - capability_count -
+  member capability_count size none - - -
 struct weivel_standard_host weivel_standard_host_next sized 4
   member size u32 none - - -
   member has_next u32 none - - -
   member next i64 none - - -
   member storage storage none - - -
+  member joins array struct weivel_standard_host_join join_count -
+  member join_count size none - - -
 struct weivel_standard_host weivel_standard_host sized 2
   member size u32 none - - -
   member context context none - - -
@@ -96,4 +116,17 @@ enum weivel_standard_host weivel_standard_host_plugin_state
   entry WEIVEL_STANDARD_HOST_ACTIVATED 1
   entry WEIVEL_STANDARD_HOST_REFUSED 2
   entry WEIVEL_STANDARD_HOST_FAILED 3
-end 98
+enum weivel_standard_host weivel_standard_host_join_state
+  entry WEIVEL_STANDARD_HOST_JOIN_CONNECTING 1
+  entry WEIVEL_STANDARD_HOST_JOIN_LISTED 2
+  entry WEIVEL_STANDARD_HOST_JOIN_NOT_OPENED 3
+  entry WEIVEL_STANDARD_HOST_JOIN_ENDED 4
+enum weivel_standard_host weivel_standard_host_join_why
+  entry WEIVEL_STANDARD_HOST_JOIN_NO_ENDPOINT 1
+  entry WEIVEL_STANDARD_HOST_JOIN_OTHER_USER 2
+  entry WEIVEL_STANDARD_HOST_JOIN_NOT_TRUSTED 3
+  entry WEIVEL_STANDARD_HOST_JOIN_TOO_LATE 4
+  entry WEIVEL_STANDARD_HOST_JOIN_CLOSED 5
+  entry WEIVEL_STANDARD_HOST_JOIN_BROKEN 6
+  entry WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES 7
+end 131

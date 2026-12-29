@@ -487,7 +487,24 @@ static const expected_member OUTCOME_MEMBERS[] = {
 static const expected_member NEXT_MEMBERS[] = {MEMBER(weivel_standard_host_next, size, U32, NONE, NULL, NULL),
                                                MEMBER(weivel_standard_host_next, has_next, U32, NONE, NULL, NULL),
                                                MEMBER(weivel_standard_host_next, next, I64, NONE, NULL, NULL),
-                                               MEMBER(weivel_standard_host_next, storage, STORAGE, NONE, NULL, NULL)};
+                                               MEMBER(weivel_standard_host_next, storage, STORAGE, NONE, NULL, NULL),
+                                               MEMBER(weivel_standard_host_next, joins, ARRAY, STRUCT,
+                                                      "weivel_standard_host_join", "join_count"),
+                                               MEMBER(weivel_standard_host_next, join_count, SIZE, NONE, NULL, NULL)};
+static const expected_member JOIN_MEMBERS[] = {
+    MEMBER(weivel_standard_host_join, id, U64, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_join, endpoint, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_join, secret, BYTES, NONE, NULL, "secret_length"),
+    MEMBER(weivel_standard_host_join, secret_length, SIZE, NONE, NULL, NULL)};
+static const expected_member JOINED_MEMBERS[] = {
+    MEMBER(weivel_standard_host_joined, size, U32, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_joined, state, U32, NONE, "weivel_standard_host_join_state", NULL),
+    MEMBER(weivel_standard_host_joined, id, U64, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_joined, why, U32, NONE, "weivel_standard_host_join_why", NULL),
+    MEMBER(weivel_standard_host_joined, was_listed, U32, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_joined, detail, TEXT, NONE, NULL, NULL),
+    MEMBER(weivel_standard_host_joined, capabilities, TEXTS, NONE, NULL, "capability_count"),
+    MEMBER(weivel_standard_host_joined, capability_count, SIZE, NONE, NULL, NULL)};
 static const expected_type HOST_TYPES[] = {
     TYPE(weivel_standard_host, FIELD_END(weivel_standard_host, release_refusal), HOST_MEMBERS),
     REFUSAL_TYPE,
@@ -497,15 +514,32 @@ static const expected_type HOST_TYPES[] = {
     TYPE(weivel_standard_host_export, sizeof(weivel_standard_host_export), EXPORT_MEMBERS),
     TYPE(weivel_standard_host_import, sizeof(weivel_standard_host_import), IMPORT_MEMBERS),
     TYPE(weivel_standard_host_outcome, sizeof(weivel_standard_host_outcome), OUTCOME_MEMBERS),
+    TYPE(weivel_standard_host_join, sizeof(weivel_standard_host_join), JOIN_MEMBERS),
+    TYPE(weivel_standard_host_joined, FIELD_END(weivel_standard_host_joined, capability_count), JOINED_MEMBERS),
     TYPE(weivel_standard_host_next, FIELD_END(weivel_standard_host_next, storage), NEXT_MEMBERS)};
 static const weivel_standard_described_enum_entry HOST_MODES[] = {{"WEIVEL_STANDARD_HOST_SERVE", 1},
                                                                   {"WEIVEL_STANDARD_HOST_ACTION", 2}};
 static const weivel_standard_described_enum_entry PLUGIN_STATES[] = {{"WEIVEL_STANDARD_HOST_ACTIVATED", 1},
                                                                      {"WEIVEL_STANDARD_HOST_REFUSED", 2},
                                                                      {"WEIVEL_STANDARD_HOST_FAILED", 3}};
+static const weivel_standard_described_enum_entry JOIN_STATES[] = {
+    {"WEIVEL_STANDARD_HOST_JOIN_CONNECTING", 1},
+    {"WEIVEL_STANDARD_HOST_JOIN_LISTED", 2},
+    {"WEIVEL_STANDARD_HOST_JOIN_NOT_OPENED", 3},
+    {"WEIVEL_STANDARD_HOST_JOIN_ENDED", 4}};
+static const weivel_standard_described_enum_entry JOIN_REASONS[] = {
+    {"WEIVEL_STANDARD_HOST_JOIN_NO_ENDPOINT", 1},
+    {"WEIVEL_STANDARD_HOST_JOIN_OTHER_USER", 2},
+    {"WEIVEL_STANDARD_HOST_JOIN_NOT_TRUSTED", 3},
+    {"WEIVEL_STANDARD_HOST_JOIN_TOO_LATE", 4},
+    {"WEIVEL_STANDARD_HOST_JOIN_CLOSED", 5},
+    {"WEIVEL_STANDARD_HOST_JOIN_BROKEN", 6},
+    {"WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES", 7}};
 static const expected_enum HOST_ENUMS[] = {
     {"weivel_standard_host_mode", HOST_MODES, COUNT(HOST_MODES)},
-    {"weivel_standard_host_plugin_state", PLUGIN_STATES, COUNT(PLUGIN_STATES)}};
+    {"weivel_standard_host_plugin_state", PLUGIN_STATES, COUNT(PLUGIN_STATES)},
+    {"weivel_standard_host_join_state", JOIN_STATES, COUNT(JOIN_STATES)},
+    {"weivel_standard_host_join_why", JOIN_REASONS, COUNT(JOIN_REASONS)}};
 static const expected_parameter HOST_START[] = {
     CONTEXT_PARAMETER, PARAMETER("arguments", TEXTS, INPUT, NONE, NULL, "argument_count", NULL),
     PARAMETER("argument_count", SIZE, INPUT, NONE, NULL, NULL, NULL),
@@ -528,6 +562,9 @@ static const expected_parameter HOST_RELEASE_PLAN[] = {
     CONTEXT_PARAMETER, PARAMETER("plan", POINTER, ANSWER, STRUCT, "weivel_standard_host_plan", NULL, NULL)};
 static const expected_parameter HOST_RELEASE_NEXT[] = {
     CONTEXT_PARAMETER, PARAMETER("next", POINTER, ANSWER, STRUCT, "weivel_standard_host_next", NULL, NULL)};
+static const expected_parameter HOST_JOINED[] = {
+    CONTEXT_PARAMETER, PARAMETER("change", POINTER, INPUT, STRUCT, "weivel_standard_host_joined", NULL, NULL),
+    REFUSAL_PARAMETER};
 static const expected_operation HOST_OPERATIONS[] = {
     OPERATION(weivel_standard_host, start, STATUS, HOST_START),
     OPERATION(weivel_standard_host, started, STATUS, HOST_STARTED),
@@ -536,7 +573,8 @@ static const expected_operation HOST_OPERATIONS[] = {
     OPERATION(weivel_standard_host, stop, STATUS, HOST_STOP),
     OPERATION(weivel_standard_host, release_plan, NOTHING, HOST_RELEASE_PLAN),
     OPERATION(weivel_standard_host, release_next, NOTHING, HOST_RELEASE_NEXT),
-    OPERATION(weivel_standard_host, release_refusal, NOTHING, RELEASE_REFUSAL)};
+    OPERATION(weivel_standard_host, release_refusal, NOTHING, RELEASE_REFUSAL),
+    OPERATION(weivel_standard_host, joined, STATUS, HOST_JOINED)};
 static const char *const HOST_BLOCKING[] = {"tick"};
 static const expected_description HOST = {"weivel_standard_host", HOST_TYPES,      COUNT(HOST_TYPES),
                                           HOST_ENUMS,             COUNT(HOST_ENUMS), HOST_OPERATIONS,
