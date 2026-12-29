@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define WIDE_OPERATIONS 40
@@ -175,6 +176,29 @@ static void every_wide_operation_reaches_the_callback(void) {
     for (operation = 0; operation < WIDE_OPERATIONS; operation++) {
         CHECK(laid_out->operations[operation] != NULL);
         CHECK(call_wide(laid_out, operation, (uint32_t)operation + 1));
+    }
+    weivel_standard_closures_release(made);
+}
+
+static void a_made_definition_reads_nothing_of_its_description(void) {
+    wide_description *described = malloc(sizeof *described);
+    weivel_standard_closures *made = NULL;
+    const void *definition = NULL;
+    size_t operation;
+    CHECK(described != NULL);
+    if (described == NULL) {
+        return;
+    }
+    describe_wide(described);
+    CHECK(weivel_standard_closures_make(&described->description, wide_answer, MADE_CONTEXT, NULL, &made, &definition) ==
+          WEIVEL_STATUS_OK);
+    memset(described, 0xA5, sizeof *described);
+    free(described);
+    if (made == NULL) {
+        return;
+    }
+    for (operation = 0; operation < WIDE_OPERATIONS; operation++) {
+        CHECK(call_wide(definition, operation, (uint32_t)operation + 1));
     }
     weivel_standard_closures_release(made);
 }
@@ -435,6 +459,7 @@ int main(void) {
     const probe *probe_made = NULL;
     weivel_standard_closures *probe_closures = NULL;
     every_wide_operation_reaches_the_callback();
+    a_made_definition_reads_nothing_of_its_description();
     every_probe_operation_reaches_the_callback(&probe_made, &probe_closures);
     if (probe_made != NULL) {
         calls_from_many_threads_at_once(probe_made);

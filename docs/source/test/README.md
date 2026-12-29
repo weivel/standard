@@ -13,7 +13,7 @@ The standard's tests and the fixtures they plant, registered by this folder's CM
 - [check.h](../../../test/check.h) - the `CHECK` macro and the summary every test ends with
 - [closures_forbidden_test.c](../../../test/closures_forbidden_test.c) - on Windows, a make under Arbitrary Code Guard refused with PLATFORM_REFUSED, not out of memory
 - [closures_memory_test.c](../../../test/closures_memory_test.c) - making a definition with each allocation failing in turn, and every closure freed by its release
-- [closures_test.c](../../../test/closures_test.c) - definitions made from the probe's description and a forty-operation one of twelve doubles, called through their structs, from eight threads at once
+- [closures_test.c](../../../test/closures_test.c) - definitions made from the probe's description and a forty-operation one of twelve doubles, called through their structs, from eight threads at once and once the description is gone
 - [contracts_fingerprints_test.c](../../../test/contracts_fingerprints_test.c) - the fingerprint of every contract of `contracts/` against the one recorded
 - [contracts_limits_test.c](../../../test/contracts_limits_test.c) - each limit of the reader reached and passed by one, on a small stack
 - [contracts_memory_test.c](../../../test/contracts_memory_test.c) - reading a text with each allocation failing in turn
