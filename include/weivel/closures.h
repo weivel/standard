@@ -46,8 +46,8 @@ typedef weivel_status (*weivel_standard_closures_call)(void *context, size_t ope
  * closure calling `call` with the operation's index. Runs weivel_standard_description_check first.
  *
  * The definition is valid, and may be handed to any C code as the definition the description describes, until
- * weivel_standard_closures_release. `description` must outlive it. The made definition holds no lock and starts no
- * thread. Its closures are libffi's, as the platform's libffi build makes them: Linux on x86-64, x86, and AArch64 with
+ * weivel_standard_closures_release. `description` must live until this returns, and nothing of it is read after. The
+ * made definition holds no lock and starts no thread. Its closures are libffi's, as the platform's libffi build makes them: Linux on x86-64, x86, and AArch64 with
  * 4 KB or 16 KB pages maps no page both writable and executable (static trampolines), nor does macOS arm64 (the
  * trampoline table); Windows and every other platform map closure pages writable and executable
  * (`docs/closures.md`). Where the system forbids that, as Windows' Arbitrary Code Guard does, make is REFUSED; a policy

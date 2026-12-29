@@ -54,8 +54,9 @@ A made definition is called from any thread, concurrently, and each call runs th
 closures read only what make wrote, and hold no lock. The callback is the language's, so it is as thread-safe as the
 language makes it.
 
-The definition lives until `weivel_standard_closures_release`, and the description must outlive it. Release frees the
-closures' code, so no call may be running into the definition or start after it: libffi cannot tell a closure called
+The definition lives until `weivel_standard_closures_release`. The description must live only until
+`weivel_standard_closures_make` returns, which copies what the calls need, so a definition may outlive the library its
+description lies in. Release frees the closures' code, so no call may be running into the definition or start after it: libffi cannot tell a closure called
 after its release from one still held, and the call runs freed memory. A language therefore ends its holders' use of
 the definition first, as it would before freeing any C definition it served, and only then releases. The standard does
 not count calls in flight for it, since counting could not stop a call that starts after the count reads 0.
