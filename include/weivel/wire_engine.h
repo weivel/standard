@@ -428,7 +428,10 @@ typedef struct weivel_standard_wire_engine_functions {
                                                   weivel_standard_wire_engine **engine);
     /**
      * Frees the engine and its stand-ins' closures: every connection ended, every provider idle, nothing in flight.
-     * A run never made or answered is dropped, what it held is not released, and no callback is called.
+     * A run never made or answered is dropped, and no callback is called. While a connection has such a run its end
+     * never finishes: no handle and no kept answer of that whole connection is released, those the other side
+     * released before that the run held back included, and neither ENDED nor its provider's PROVIDER_IDLE comes. A
+     * binding that wants its handles back answers or refuses every SERVE first.
      */
     weivel_standard_wire_engine_outcome (*destroy)(weivel_standard_wire_engine *engine);
     /** Takes the time, ending what ran past its deadline; `pending` the records queued after. */

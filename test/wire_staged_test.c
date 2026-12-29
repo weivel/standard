@@ -880,6 +880,7 @@ static void check_an_engine_destroyed_under_a_call_makes_no_release_it_held_back
     CHECK(call.status == WEIVEL_STATUS_OUTCOME_UNKNOWN);
     pair_free(&made);
     CHECK(made.exporter.record_counts[WEIVEL_STANDARD_WIRE_ENGINE_RECORD_RELEASE] == 0);
+    CHECK(made.exporter.record_counts[WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED] == 0);
     CHECK(made.exporter.calls_while_destroying == 0);
 }
 
