@@ -146,7 +146,7 @@ typedef struct weivel_standard_wire_pump_functions {
     void (*stop_connecting)(weivel_standard_wire_pump *pump);
 } weivel_standard_wire_pump_functions;
 
-/** The pump's calls for a binding built against engine `version`: NULL for a version above the library's or below 11. */
+/** The pump's calls for a binding built against engine `version`: NULL for any version but the library's. */
 WEIVEL_STANDARD_API const weivel_standard_wire_pump_functions *weivel_standard_wire_pump_api(uint32_t version);
 
 #endif

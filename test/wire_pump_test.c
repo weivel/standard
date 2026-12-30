@@ -673,7 +673,7 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     const weivel_standard_wire_pump_functions *pumping =
         weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     CHECK(weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION + 1) == NULL);
-    CHECK(weivel_standard_wire_pump_api(10) == NULL);
+    CHECK(weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1) == NULL);
     CHECK(pumping != NULL && pumping->size == sizeof *pumping);
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;

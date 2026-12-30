@@ -12,7 +12,6 @@
  */
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_pool_options, thread_ceiling) + sizeof(uint32_t))
-#define OLDEST_POOL_VERSION 11u
 
 typedef struct pool_worker {
     struct pool_worker *next;
@@ -241,7 +240,7 @@ static const weivel_standard_wire_pool_functions FUNCTIONS = {
 };
 
 const weivel_standard_wire_pool_functions *weivel_standard_wire_pool_api(uint32_t version) {
-    if (version < OLDEST_POOL_VERSION || version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
+    if (version != WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
         return NULL;
     }
     return &FUNCTIONS;

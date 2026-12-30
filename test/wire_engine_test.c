@@ -1025,22 +1025,23 @@ static void check_entering_no_serve_leaves_the_thread_its_cause(void) {
     api->destroy(engine);
 }
 
-/** The version that reshaped the staged `call`, the oldest a binding may be built at. */
-#define CALL_RESHAPED_VERSION 11u
-
-/** A binding built before the staged `call` took the SERVE it is made within is served no table and no engine. */
-static void check_a_binding_older_than_the_staged_call_is_refused(void) {
+static void check_version_is_refused(uint32_t version) {
     const weivel_standard_wire_engine_functions *api =
         weivel_standard_wire_engine_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     weivel_standard_wire_engine_options options;
     weivel_standard_wire_engine *engine = NULL;
-    CHECK(weivel_standard_wire_engine_api(CALL_RESHAPED_VERSION - 1) == NULL);
-    CHECK(weivel_standard_wire_engine_api(CALL_RESHAPED_VERSION) != NULL);
+    CHECK(weivel_standard_wire_engine_api(version) == NULL);
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
-    options.version = CALL_RESHAPED_VERSION - 1;
+    options.version = version;
     options.submit = refuse_runs;
     CHECK(api->create(&options, &engine) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED && engine == NULL);
+}
+
+/** A binding built for another version, older or newer, is served no table and no engine. */
+static void check_a_binding_of_another_version_is_refused(void) {
+    check_version_is_refused(WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1);
+    check_version_is_refused(WEIVEL_STANDARD_WIRE_ENGINE_VERSION + 1);
 }
 
 static uint64_t open_bare(const weivel_standard_wire_engine_functions *api, weivel_standard_wire_engine *engine,
@@ -2580,7 +2581,7 @@ int main(void) {
     RUN(check_a_second_provider_of_one_name_is_refused);
     RUN(check_a_wrong_secret_is_refused);
     RUN(check_nonces_are_refused_when_zero_or_repeated);
-    RUN(check_a_binding_older_than_the_staged_call_is_refused);
+    RUN(check_a_binding_of_another_version_is_refused);
     RUN(check_an_answered_definition_is_called_and_handed_back);
     RUN(check_a_held_answer_releases_its_definition_across);
     RUN(check_entering_no_serve_leaves_the_thread_its_cause);

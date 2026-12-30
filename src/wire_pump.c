@@ -25,7 +25,6 @@
 #define READ_CHUNK ((size_t)64 * 1024)
 #define ACCEPT_RETRY_MILLISECONDS 50u
 #define FED_RUNS 64u
-#define OLDEST_PUMP_VERSION 11u
 
 struct pump_reading;
 
@@ -1067,7 +1066,7 @@ static const weivel_standard_wire_pump_functions FUNCTIONS = {
 };
 
 const weivel_standard_wire_pump_functions *weivel_standard_wire_pump_api(uint32_t version) {
-    if (version < OLDEST_PUMP_VERSION || version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
+    if (version != WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
         return NULL;
     }
     return &FUNCTIONS;

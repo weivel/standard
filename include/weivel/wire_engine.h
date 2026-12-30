@@ -47,12 +47,12 @@
 /**
  * The version of the engine's surface, apart from WEIVEL_STANDARD_WIRE_VERSION, the bytes'. It rises with each call,
  * field, record kind, staged kind or outcome appended, and with each record or call that changes shape. While the
- * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
- * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
- * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits. Version
- * 14 appends the pump's `stop_connecting`, the outcomes NO_ENDPOINT and NOT_TRUSTED and the reason WHY_CLOSED.
- * Version 15 appends the reason WHY_VERSION, which WHY_HANDSHAKE told before, and the export to an ENDED record. A
- * version 11 binding is still served.
+ * engine is pre-release only this version is served (spec 10.10): a binding built for an older or a newer one gets no
+ * table of the engine, the pump or the pool, and no engine. Version 11 gave the staged `call` the SERVE it is made
+ * within. Version 12 appends `enter_serve` and `leave_serve`, and version 13 lets `answer` take
+ * WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits. Version 14 appends the pump's `stop_connecting`,
+ * the outcomes NO_ENDPOINT and NOT_TRUSTED and the reason WHY_CLOSED. Version 15 appends the reason WHY_VERSION, which
+ * WHY_HANDSHAKE told before, and the export to an ENDED record and to the driver's `ended`.
  */
 #define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 15u
 
@@ -314,7 +314,10 @@ typedef struct weivel_standard_wire_engine_adoption {
     const char *handle_type;
 } weivel_standard_wire_engine_adoption;
 
-/** The records a binding drains (spec 10.4). Kinds are never reused; 4 is no kind. */
+/**
+ * The records a binding drains (spec 10.4). Kinds are never reused; 4 is no kind. A record may grow at its end, so a
+ * reader takes the fields it knows and ignores what follows them within the record's length.
+ */
 typedef enum weivel_standard_wire_engine_record_kind {
     /**
      * `u64` call, `u32` status, then on OK a `u64` reference for each answer that crosses with a held id, in order (the
@@ -399,7 +402,10 @@ typedef enum weivel_standard_wire_engine_mirror_outcome {
     WEIVEL_STANDARD_WIRE_ENGINE_MIRROR_REFUSED = 2
 } weivel_standard_wire_engine_mirror_outcome;
 
-/** Why a connection ended, an ENDED record's `why`. */
+/**
+ * Why a connection ended, an ENDED record's `why`. A published reason keeps its number, and none is reused. A reader
+ * takes one it does not know as it takes WHY_PROTOCOL: the connection is over, and the detail says the rest for a log.
+ */
 typedef enum weivel_standard_wire_engine_why {
     /** This side ended it: its host, or the driver or pump that stops. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST = 1,
@@ -580,8 +586,8 @@ typedef struct weivel_standard_wire_engine_functions {
 } weivel_standard_wire_engine_functions;
 
 /**
- * The engine's calls, for a binding built against `version`: NULL for a version above the library's or below 2, so
- * one standard serves the process and nothing resolves it by path a second time.
+ * The engine's calls, for a binding built against `version`: NULL for any version but the library's
+ * own.
  */
 WEIVEL_STANDARD_API const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version);
 
