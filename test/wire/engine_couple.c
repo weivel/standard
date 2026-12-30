@@ -61,7 +61,12 @@ static size_t write_across(void *context, const uint8_t *bytes, size_t length) {
     return length;
 }
 
-static void make_side(side *own, side *other, const couple_served *served,
+static void hand_in_once(side *own, const couple_served *served) {
+    CHECK(own->api->contract(own->engine, served->capability, served->description, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+}
+
+static void make_side(side *own, side *other, const couple_served *served, couple_hand_in hand_in,
                       const weivel_standard_wire_engine_bounds *bounds) {
     weivel_standard_wire_engine_options options;
     memset(own, 0, sizeof *own);
@@ -75,8 +80,7 @@ static void make_side(side *own, side *other, const couple_served *served,
     options.submit_context = own;
     options.bounds = bounds;
     CHECK(own->api->create(&options, &own->engine) == WEIVEL_STANDARD_WIRE_ENGINE_DONE);
-    CHECK(own->api->contract(own->engine, served->capability, served->description, NULL) ==
-          WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    hand_in(own, served);
 }
 
 static void open_side(side *own, uint32_t role, uint64_t export_id, uint8_t seed) {
@@ -241,11 +245,11 @@ uint64_t couple_provide_again(couple *made, const char *import_name) {
     return provide(made, &served, import_name);
 }
 
-static couple *join(couple *made, const couple_served *served,
+static couple *join(couple *made, const couple_served *served, couple_hand_in hand_in,
                     const weivel_standard_wire_engine_bounds *exporter_bounds,
                     const weivel_standard_wire_engine_bounds *importer_bounds) {
-    make_side(&made->exporter, &made->importer, served, exporter_bounds);
-    make_side(&made->importer, &made->exporter, served, importer_bounds);
+    make_side(&made->exporter, &made->importer, served, hand_in, exporter_bounds);
+    make_side(&made->importer, &made->exporter, served, hand_in, importer_bounds);
     export_served(made, served);
     open_side(&made->exporter, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_ACCEPTED, made->export_id, 0x41);
     open_side(&made->importer, WEIVEL_STANDARD_WIRE_ENGINE_ROLE_CONNECTED, 0, 0x42);
@@ -260,15 +264,24 @@ static couple *join(couple *made, const couple_served *served,
 
 couple *couple_make_serving(const couple_served *served, const weivel_standard_wire_engine_bounds *exporter_bounds,
                             const weivel_standard_wire_engine_bounds *importer_bounds) {
-    return join(calloc(1, sizeof(couple)), served, exporter_bounds, importer_bounds);
+    return join(calloc(1, sizeof(couple)), served, hand_in_once, exporter_bounds, importer_bounds);
+}
+
+static couple *join_the_probe(couple_hand_in hand_in, const weivel_standard_wire_engine_bounds *exporter_bounds,
+                              const weivel_standard_wire_engine_bounds *importer_bounds) {
+    couple *made = calloc(1, sizeof *made);
+    couple_served served = served_probe(made);
+    made->provider = provider_of(made);
+    return join(made, &served, hand_in, exporter_bounds, importer_bounds);
 }
 
 couple *couple_make(const weivel_standard_wire_engine_bounds *exporter_bounds,
                     const weivel_standard_wire_engine_bounds *importer_bounds) {
-    couple *made = calloc(1, sizeof *made);
-    couple_served served = served_probe(made);
-    made->provider = provider_of(made);
-    return join(made, &served, exporter_bounds, importer_bounds);
+    return join_the_probe(hand_in_once, exporter_bounds, importer_bounds);
+}
+
+couple *couple_make_handing_in(couple_hand_in hand_in) {
+    return join_the_probe(hand_in, NULL, NULL);
 }
 
 void couple_hold(side *own) {

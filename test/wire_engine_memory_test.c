@@ -168,6 +168,42 @@ static void check_a_call_comes_back_whatever_allocation_fails(const tried_call *
     CHECK(failing > 1 && failing < MOST_ALLOCATIONS);
 }
 
+static uint64_t the_failing_allocation;
+static int a_hand_in_failed;
+
+/** Hands the contract in with one allocation failing and, once refused for it, a second time. */
+static void hand_in_past_a_failure(side *own, const couple_served *served) {
+    weivel_standard_wire_engine_outcome outcome;
+    int failed;
+    weivel_standard_memory_fail_at(the_failing_allocation);
+    outcome = own->api->contract(own->engine, served->capability, served->description, NULL);
+    failed = weivel_standard_memory_failed();
+    weivel_standard_memory_fail_at(0);
+    CHECK(outcome == (failed ? WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY : WEIVEL_STANDARD_WIRE_ENGINE_DONE));
+    if (failed) {
+        a_hand_in_failed = 1;
+        CHECK(own->api->contract(own->engine, served->capability, served->description, NULL) ==
+              WEIVEL_STANDARD_WIRE_ENGINE_DONE);
+    }
+}
+
+/** A contract refused for want of memory leaves nothing a second one would find freed. */
+static void check_a_contract_handed_in_again_serves(void) {
+    the_failing_allocation = 0;
+    the_answered = WEIVEL_STATUS_OK;
+    do {
+        couple *made;
+        a_hand_in_failed = 0;
+        the_failing_allocation++;
+        made = couple_make_handing_in(hand_in_past_a_failure);
+        CHECK(call_scalars(made) == WEIVEL_STATUS_OK && made->provider_calls == 1);
+        CHECK(call_find(made) == WEIVEL_STATUS_OK);
+        couple_free(made);
+        CHECK(weivel_standard_memory_live_blocks() == 0);
+    } while (a_hand_in_failed && the_failing_allocation < MOST_ALLOCATIONS);
+    CHECK(the_failing_allocation > 1 && the_failing_allocation < MOST_ALLOCATIONS);
+}
+
 int main(void) {
     static const tried_call CALLS[] = {
         {"a call", call_scalars, WEIVEL_STATUS_OK},
@@ -184,5 +220,6 @@ int main(void) {
     for (at = 0; at < sizeof CALLS / sizeof *CALLS; at++) {
         check_a_call_comes_back_whatever_allocation_fails(&CALLS[at]);
     }
+    check_a_contract_handed_in_again_serves();
     return check_summary("wire_engine_memory_test");
 }
