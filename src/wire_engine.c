@@ -8,9 +8,6 @@
 
 #define OPTIONS_FIRST_SHAPE (offsetof(weivel_standard_wire_engine_options, seed) + sizeof(uint64_t))
 
-/** The oldest binding version served: version 11 reshaped the staged `call`, and nothing older is kept (spec 10.10). */
-#define OLDEST_VERSION 11u
-
 static WEIVEL_STANDARD_THREAD_LOCAL uint64_t thread_cause;
 static WEIVEL_STANDARD_THREAD_LOCAL engine *thread_marked;
 static WEIVEL_STANDARD_THREAD_LOCAL engine_connection *thread_run_connection;
@@ -151,7 +148,7 @@ static engine_outcome engine_create(const weivel_standard_wire_engine_options *o
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     weivel_standard_sized_read(&read, sizeof read, options);
-    if (read.version < OLDEST_VERSION || read.version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION || read.submit == NULL) {
+    if (read.version != WEIVEL_STANDARD_WIRE_ENGINE_VERSION || read.submit == NULL) {
         return WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     }
     made = weivel_standard_memory_allocate_zeroed(1, sizeof *made);
@@ -774,7 +771,7 @@ static const weivel_standard_wire_engine_functions FUNCTIONS = {
 };
 
 const weivel_standard_wire_engine_functions *weivel_standard_wire_engine_api(uint32_t version) {
-    if (version < OLDEST_VERSION || version > WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
+    if (version != WEIVEL_STANDARD_WIRE_ENGINE_VERSION) {
         return NULL;
     }
     return &FUNCTIONS;

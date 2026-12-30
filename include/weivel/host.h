@@ -203,28 +203,131 @@ typedef struct weivel_standard_host_outcome {
 } weivel_standard_host_outcome;
 
 /**
+ * One more import of a running program, an element of what `tick` answers: no size, and it never grows. The program
+ * connects to `endpoint` with `secret` while it serves and stands a mirror plugin for each provider listed there, as
+ * for an import of the plan, and tells what became of it through `joined`. It copies the endpoint and the secret, and
+ * overwrites its copy of the secret once it has connected or given up. The provider's own copy, which `release_next`
+ * gives back, is the provider's to overwrite.
+ */
+typedef struct weivel_standard_host_join {
+    /**
+     * The provider's name for this one attempt, never 0 and never used twice in a run, since the same endpoint may be
+     * tried again. A program refuses one of a join that has not ended, and need not notice one used again after its
+     * ENDED.
+     */
+    uint64_t id;
+    /** Where the exporting program listens. */
+    const char *endpoint;
+    /** The secret that program checks, 32 to 256 bytes. */
+    const uint8_t *secret;
+    size_t secret_length;
+} weivel_standard_host_join;
+
+/**
+ * How far a join is. 0 is no state. The states are append-only: a published state keeps its number, and none is
+ * reused.
+ */
+typedef enum weivel_standard_host_join_state {
+    /** The program took it and connects. */
+    WEIVEL_STANDARD_HOST_JOIN_CONNECTING = 1,
+    /**
+     * The other program's list was read whole and each mirror of it is active or refused. Told once: what that program
+     * provides or withdraws later on the same connection changes no state.
+     */
+    WEIVEL_STANDARD_HOST_JOIN_LISTED = 2,
+    /**
+     * The last state of a join this program could not even try, for want of memory or of a thread or because it cannot
+     * carry calls between programs at all; the detail says which. It says nothing of the other program.
+     */
+    WEIVEL_STANDARD_HOST_JOIN_NOT_OPENED = 3,
+    /**
+     * The last state of every other join: its connection is over, or none came about, and each of its mirror plugins is
+     * released, so plugins of the same names may stand again.
+     */
+    WEIVEL_STANDARD_HOST_JOIN_ENDED = 4
+} weivel_standard_host_join_state;
+
+/**
+ * Why a join was not opened or ended. 0 is no reason. The reasons are append-only: a published reason keeps its number,
+ * none is reused, and a provider takes one it does not know as it takes BROKEN.
+ */
+typedef enum weivel_standard_host_join_why {
+    /** Nobody listens at the endpoint, or the platform takes no such name. */
+    WEIVEL_STANDARD_HOST_JOIN_NO_ENDPOINT = 1,
+    /** Another user listens at the endpoint, or can reach it. */
+    WEIVEL_STANDARD_HOST_JOIN_OTHER_USER = 2,
+    /** The handshake was refused: another secret, or no handshake this wire knows. */
+    WEIVEL_STANDARD_HOST_JOIN_NOT_TRUSTED = 3,
+    /** The other program took no connection, sent no list or no longer answered in time. */
+    WEIVEL_STANDARD_HOST_JOIN_TOO_LATE = 4,
+    /** The other program closed the connection or died. */
+    WEIVEL_STANDARD_HOST_JOIN_CLOSED = 5,
+    /** The connection broke, or the other program sent what the wire refuses or passed a bound of it. */
+    WEIVEL_STANDARD_HOST_JOIN_BROKEN = 6,
+    /**
+     * This program had no memory or no thread for it, or, for NOT_OPENED alone, cannot carry calls between programs at
+     * all.
+     */
+    WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES = 7,
+    /**
+     * The other program speaks another version of the wire, so the two never connect until one is replaced. It is told
+     * before the listener has proved the secret, so it is no proof of who listens.
+     */
+    WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION = 8
+} weivel_standard_host_join_why;
+
+/** The state one join reached, as the program tells `joined`. First shape ends at `capability_count`. */
+typedef struct weivel_standard_host_joined {
+    uint32_t size;
+    /** A weivel_standard_host_join_state. */
+    uint32_t state;
+    /** The join's own `id`. */
+    uint64_t id;
+    /** A weivel_standard_host_join_why for NOT_OPENED and ENDED, else 0. */
+    uint32_t why;
+    /** For ENDED, 1 when the join had been listed, told or not, else 0. */
+    uint32_t was_listed;
+    /** What happened, English UTF-8 for a log and never for a decision, or NULL for none. */
+    const char *detail;
+    /** For LISTED, each capability an active mirror of the join provides, named once; NULL beside a count of 0. */
+    const char *const *capabilities;
+    size_t capability_count;
+} weivel_standard_host_joined;
+
+/**
  * When the program ticks next, as host's `tick` answers it: at `next`, milliseconds since the Unix epoch, when
- * `has_next` is 1. When `has_next` is 0, `tick` is never called again, and the program serves until a stop request.
- * Any other `has_next` is a malformed answer, which ends the run: the program calls `stop` next. First shape ends at
- * `storage`.
+ * `has_next` is 1. When `has_next` is 0, `tick` is called again only after a `joined`, and the program serves until a
+ * stop request. Any other `has_next` is a malformed answer, which ends the run: the program calls `stop` next. First
+ * shape ends at `storage`.
  */
 typedef struct weivel_standard_host_next {
     uint32_t size;
     uint32_t has_next;
     int64_t next;
     void *storage;
+    /**
+     * What the program is to connect to as well, NULL when `join_count` is 0. A join is handed out once, and goes on
+     * when a later answer does not name it. NULL beside a count above 0, an `id` that is 0, given twice or of a join
+     * that has not ended, an endpoint that is NULL, a secret that is NULL or not 32 to 256 bytes, and any join from a
+     * provider without `joined` make a malformed answer, which ends the run with none of them connected. A provider
+     * whose run needs joins and is handed a `size` that cannot hold them, from a program compiled before them, refuses
+     * `tick`, its detail saying the program is too old for the run.
+     */
+    const weivel_standard_host_join *joins;
+    size_t join_count;
 } weivel_standard_host_next;
 
 /**
  * The provider a host program runs, served under WEIVEL_STANDARD_SERVICE_HOST. The program calls `start` once, then
  * opens each plugin's scope and activates the plugin, as the plan says, then calls `started` once with every plugin's
- * outcome. In SERVE mode it then calls `tick` at once and again whenever the time it answered comes, until a stop
- * request. In ACTION mode it never calls `tick`: it runs the action and tells `finished` how it ended. Once `start` has
- * answered OK, the program calls `stop` last, once, whatever happened, including after a REFUSED from `started` or
- * `tick`, after an action, and on a stop request, unless its process ends first, as below, and exits with the code
- * `stop` answered, which is 0 to 255; when `stop` does not answer OK, the program exits 1. When `start` does not answer
- * OK, the program calls nothing else and exits non-zero. Before it calls `stop`, the program deactivates every plugin
- * it activated and releases every scope it opened; it unloads the libraries after `stop`.
+ * outcome. In SERVE mode it then calls `tick` at once and again whenever the time it answered comes or a `joined` was
+ * told, until a stop request. In ACTION mode it never calls `tick`: it runs the action and tells `finished` how it
+ * ended. Once `start` has answered OK, the program calls `stop` last, once, whatever happened, including after a
+ * REFUSED from `started`, `tick` or `joined`, after an action, and on a stop request, unless its process ends first, as
+ * below, and exits with the code `stop` answered, which is 0 to 255; when `stop` does not answer OK, the program exits
+ * 1. When `start` does not answer OK, the program calls nothing else and exits non-zero. Before it calls `stop`, the
+ * program deactivates every plugin it activated and releases every scope it opened; it unloads the libraries after
+ * `stop`.
  *
  * A stop request is how a program is asked to end a run: a program takes it through its own interface, and a
  * program's command line takes it from its platform's terminate signals (SIGINT and SIGTERM on POSIX systems, SIGINT
@@ -232,8 +335,8 @@ typedef struct weivel_standard_host_next {
  * arrives before `start` answered OK, which the program keeps, takes effect once `started` has been told the outcome
  * of every plugin of the plan, each one attempted, and the program then calls `stop`, with no `tick` and no action.
  * One that arrives during a later call, as during a blocking `tick`, takes effect once that call returns: the program
- * calls `stop` next, and no further `tick`. One that arrives while an ACTION run's action runs takes effect once
- * `finished` has been told how it ended.
+ * calls `stop` next, and no further `tick` or `joined`; a join still connecting is given up. One that arrives while an
+ * ACTION run's action runs takes effect once `finished` has been told how it ended.
  *
  * A program whose process is its own may end it once a time of its choice has passed since the stop request, or since
  * the run left its plan without one. An activation or an action that outlasts that time ends with the process, as does
@@ -242,7 +345,7 @@ typedef struct weivel_standard_host_next {
  * a stop request is given a longer one. Once the run has ended, a further stop request may end the process at once.
  * First shape ends at `release_refusal`.
  *
- * @revision 1
+ * @revision 2
  */
 typedef struct weivel_standard_host {
     uint32_t size;
@@ -304,6 +407,18 @@ typedef struct weivel_standard_host {
     void (*release_plan)(void *context, weivel_standard_host_plan *plan);
     void (*release_next)(void *context, weivel_standard_host_next *next);
     void (*release_refusal)(void *context, weivel_standard_service_refusal *refusal);
+    /**
+     * Tells the state a join reached, once per state and in their order. A state left again before it could be told is
+     * passed over, but CONNECTING, which only NOT_OPENED comes without. Called on any thread, but never during another
+     * call into the provider, each call seeing what the one before wrote, nor before `started` or after `stop`; once
+     * every state that waits is told, a `tick` follows at once. NULL for a provider that hands out no joins.
+     *
+     * @param change the state, read during the call only. Required.
+     * @param refusal the consumer's empty refusal, or NULL for none.
+     * @return OK; REFUSED when the provider will not run on, and the program calls `stop`.
+     */
+    weivel_status (*joined)(void *context, const weivel_standard_host_joined *change,
+                            weivel_standard_service_refusal *refusal);
 } weivel_standard_host;
 
 #endif

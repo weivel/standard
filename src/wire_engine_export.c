@@ -105,7 +105,7 @@ engine_outcome engine_contract_call(weivel_standard_wire_engine *handle, const c
         return WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY;
     }
     made->capability = copy_text(capability);
-    made->shape = engine_shape_of(engine, description, wire, 0);
+    made->shape = made->capability == NULL ? NULL : engine_shape_of(engine, description, wire, 0);
     made->operation_count = (uint32_t)description->operation_count;
     if (made->capability == NULL || made->shape == NULL) {
         weivel_standard_memory_release(made->capability);

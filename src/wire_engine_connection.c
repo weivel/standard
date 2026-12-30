@@ -189,6 +189,7 @@ static void handshake_passed(engine_connection *connection) {
 }
 
 static engine_outcome refuse_handshake(engine_connection *connection, const char *detail) {
+    snprintf(connection->handshake_refusal, sizeof connection->handshake_refusal, "%s", detail);
     if (engine_may_log(connection)) {
         engine_log(connection->engine, WEIVEL_STANDARD_WIRE_ENGINE_WARNING, detail);
     }
@@ -201,7 +202,8 @@ static engine_outcome send_mismatch(engine_connection *connection, uint32_t reas
     wire_put_u32(body, reason);
     wire_put_u32(body + 4, WEIVEL_STANDARD_WIRE_VERSION);
     send_step(connection, STEP_MISMATCH, body, sizeof body);
-    if (reason == MISMATCH_VERSION) {
+    connection->other_version = reason == MISMATCH_VERSION;
+    if (connection->other_version) {
         snprintf(detail, sizeof detail, "the connecting side speaks wire version %u and this program %u",
                  (unsigned)peer_version, (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
     } else {
@@ -251,10 +253,11 @@ static engine_outcome check_connector_proof(engine_connection *connection, const
 
 static engine_outcome refuse_mismatch(engine_connection *connection, const uint8_t *body, size_t length) {
     char detail[160];
-    if (length == 8 && wire_get_u32(body) == MISMATCH_VERSION) {
+    connection->other_version = length >= 4 && wire_get_u32(body) == MISMATCH_VERSION;
+    if (connection->other_version && length == 8) {
         snprintf(detail, sizeof detail, "the listener speaks wire version %u and this program %u",
                  (unsigned)wire_get_u32(body + 4), (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
-    } else if (length >= 4 && wire_get_u32(body) == MISMATCH_VERSION) {
+    } else if (connection->other_version) {
         snprintf(detail, sizeof detail, "the listener speaks another wire version than this program's %u",
                  (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
     } else {
@@ -550,6 +553,9 @@ static uint32_t why_of_feed(engine_connection *connection, engine_outcome outcom
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY) {
         return WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY;
     }
+    if (connection->other_version) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_WHY_VERSION;
+    }
     return engine_state_of(connection) < STATE_AWAITING_LIST ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE
                                                    : WEIVEL_STANDARD_WIRE_ENGINE_WHY_PROTOCOL;
 }
@@ -601,7 +607,8 @@ engine_outcome engine_feed_call(weivel_standard_wire_engine *handle, uint64_t id
                                                                                  WEIVEL_STANDARD_WIRE_ENGINE_ENDED
                                   ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_BOUND
                                   : why_of_feed(connection, outcome),
-                              "the other side sent bytes this wire refuses");
+                              connection->handshake_refusal[0] != '\0' ? connection->handshake_refusal
+                                                                       : "the other side sent bytes this wire refuses");
         outcome = WEIVEL_STANDARD_WIRE_ENGINE_ENDED;
     } else {
         outcome = engine_is_paused(connection) ? WEIVEL_STANDARD_WIRE_ENGINE_PAUSE : WEIVEL_STANDARD_WIRE_ENGINE_DONE;
@@ -754,7 +761,9 @@ engine_outcome engine_end_call(weivel_standard_wire_engine *handle, uint64_t id,
         return engine_no_connection(engine, id);
     }
     outcome = engine_end_connection(engine, connection, why == 0 ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST : why,
-                                    "the host ended the connection or its transport closed");
+                                    why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED
+                                        ? "the other side closed the connection, or it broke"
+                                        : "this side ended the connection");
     engine_connection_release(connection);
     if (pending != NULL) {
         *pending = engine_pending(engine);

@@ -864,6 +864,18 @@ static const published_number PUBLISHED[] = {
     {"HOST_ACTIVATED", WEIVEL_STANDARD_HOST_ACTIVATED, 1},
     {"HOST_REFUSED", WEIVEL_STANDARD_HOST_REFUSED, 2},
     {"HOST_FAILED", WEIVEL_STANDARD_HOST_FAILED, 3},
+    {"HOST_JOIN_CONNECTING", WEIVEL_STANDARD_HOST_JOIN_CONNECTING, 1},
+    {"HOST_JOIN_LISTED", WEIVEL_STANDARD_HOST_JOIN_LISTED, 2},
+    {"HOST_JOIN_NOT_OPENED", WEIVEL_STANDARD_HOST_JOIN_NOT_OPENED, 3},
+    {"HOST_JOIN_ENDED", WEIVEL_STANDARD_HOST_JOIN_ENDED, 4},
+    {"HOST_JOIN_NO_ENDPOINT", WEIVEL_STANDARD_HOST_JOIN_NO_ENDPOINT, 1},
+    {"HOST_JOIN_OTHER_USER", WEIVEL_STANDARD_HOST_JOIN_OTHER_USER, 2},
+    {"HOST_JOIN_NOT_TRUSTED", WEIVEL_STANDARD_HOST_JOIN_NOT_TRUSTED, 3},
+    {"HOST_JOIN_TOO_LATE", WEIVEL_STANDARD_HOST_JOIN_TOO_LATE, 4},
+    {"HOST_JOIN_CLOSED", WEIVEL_STANDARD_HOST_JOIN_CLOSED, 5},
+    {"HOST_JOIN_BROKEN", WEIVEL_STANDARD_HOST_JOIN_BROKEN, 6},
+    {"HOST_JOIN_NO_RESOURCES", WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES, 7},
+    {"HOST_JOIN_OTHER_VERSION", WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION, 8},
     {"config size", offsetof(weivel_standard_config, size), 0},
     {"secrets size", offsetof(weivel_standard_secrets, size), 0},
     {"paths size", offsetof(weivel_standard_paths, size), 0},
@@ -878,6 +890,7 @@ static const published_number PUBLISHED[] = {
     {"host size", offsetof(weivel_standard_host, size), 0},
     {"host plan size", offsetof(weivel_standard_host_plan, size), 0},
     {"host next size", offsetof(weivel_standard_host_next, size), 0},
+    {"host joined size", offsetof(weivel_standard_host_joined, size), 0},
 };
 
 static void the_published_numbers_and_shapes_hold(void) {

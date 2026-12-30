@@ -1,7 +1,10 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <time.h>
@@ -61,4 +64,42 @@ int __wrap_connect(int descriptor, const struct sockaddr *address, socklen_t len
         errno = ECONNREFUSED;
     }
     return connected;
+}
+
+int __real_fcntl(int descriptor, int command, ...);
+
+/**
+ * fcntl's F_GETLK as macOS answers it: it sees the lock flock holds on the file too, where Linux keeps the two kinds
+ * apart.
+ */
+static int fcntl_seeing_flocks(int descriptor, int command, void *argument) {
+    if (command != F_GETLK) {
+        return __real_fcntl(descriptor, command, argument);
+    }
+    if (flock(descriptor, LOCK_EX | LOCK_NB) == 0) {
+        flock(descriptor, LOCK_UN);
+        ((struct flock *)argument)->l_type = F_UNLCK;
+    }
+    return 0;
+}
+
+int __wrap_fcntl(int descriptor, int command, ...);
+int __wrap_fcntl64(int descriptor, int command, ...);
+
+int __wrap_fcntl(int descriptor, int command, ...) {
+    va_list rest;
+    void *argument;
+    va_start(rest, command);
+    argument = va_arg(rest, void *);
+    va_end(rest);
+    return fcntl_seeing_flocks(descriptor, command, argument);
+}
+
+int __wrap_fcntl64(int descriptor, int command, ...) {
+    va_list rest;
+    void *argument;
+    va_start(rest, command);
+    argument = va_arg(rest, void *);
+    va_end(rest);
+    return fcntl_seeing_flocks(descriptor, command, argument);
 }

@@ -553,6 +553,10 @@ struct engine_connection {
     uint32_t references;
     uint32_t why_ended;
     char detail_ended[160];
+    /** Why this side refused the handshake, empty until it did; only the feeding thread uses it. */
+    char handshake_refusal[160];
+    /** 1 when it refused the handshake for the other side's version; only the feeding thread uses it. */
+    int other_version;
 };
 
 /** A call the pool makes. */

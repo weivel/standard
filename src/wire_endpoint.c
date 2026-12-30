@@ -90,6 +90,8 @@ static weivel_standard_wire_outcome refuse(weivel_standard_refusal *refusal, wei
     return outcome;
 }
 
+void (*wire_stream_pause_at)(int point);
+
 static weivel_standard_wire_outcome refuse_stream(weivel_standard_refusal *refusal,
                                                   weivel_standard_wire_outcome outcome,
                                                   const wire_stream_error *error) {
@@ -366,9 +368,9 @@ static weivel_standard_wire_outcome send_step(weivel_standard_wire_connection *c
 }
 
 /**
- * Receives one handshake frame of `step`, its body exactly `body_length` bytes into `body`. A peer leaving, running
- * past the deadline, or sending anything else is REFUSED with the reason, never END_OF_STREAM, so a listener's loop
- * never reads a peer's departure as its own interrupt.
+ * Receives one handshake frame of `step`, its body exactly `body_length` bytes into `body`. A peer that runs past the
+ * deadline is REFUSED, one that sends anything else NOT_TRUSTED and one that leaves BROKEN, never END_OF_STREAM, so a
+ * listener's loop never reads a peer's departure as its own interrupt.
  */
 static weivel_standard_wire_outcome receive_step(weivel_standard_wire_connection *connection,
                                                  const handshake_terms *terms, handshake_step step, uint8_t *body,
@@ -408,10 +410,10 @@ static weivel_standard_wire_outcome receive_step(weivel_standard_wire_connection
         return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the other side did not finish its handshake in time",
                       0);
     }
-    return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED,
-                  outcome == WEIVEL_STANDARD_WIRE_MALFORMED ? "the other side sent no handshake this wire knows"
-                                                            : "the other side left during its handshake",
-                  0);
+    return outcome == WEIVEL_STANDARD_WIRE_MALFORMED
+               ? refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
+                        "the other side sent no handshake this wire knows", 0)
+               : refuse(refusal, WEIVEL_STANDARD_WIRE_BROKEN, "the other side left during its handshake", 0);
 }
 
 static void prove(const handshake_terms *terms, const char *label, const uint8_t *connector_nonce,
@@ -476,7 +478,7 @@ static weivel_standard_wire_outcome send_mismatch(weivel_standard_wire_connectio
     if (send_step(connection, STEP_MISMATCH, body, sizeof body) == WEIVEL_STANDARD_WIRE_DONE) {
         await_departure(connection, terms);
     }
-    return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED,
+    return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
                   reason == MISMATCH_VERSION ? "the connecting side speaks another wire version"
                                              : "the connecting side crosses other contracts",
                   0);
@@ -497,7 +499,7 @@ static weivel_standard_wire_outcome answer_challenge(weivel_standard_wire_connec
         return outcome;
     }
     if (arrived != STEP_CHALLENGE) {
-        return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the other side sent no handshake this wire knows", 0);
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the other side sent no handshake this wire knows", 0);
     }
     if (wire_get_u32(challenge) != terms->version) {
         return send_mismatch(connection, terms, MISMATCH_VERSION, refusal);
@@ -514,7 +516,7 @@ static weivel_standard_wire_outcome answer_challenge(weivel_standard_wire_connec
     outcome = send_step(connection, STEP_LISTENER_PROOF, answer, sizeof answer);
     return outcome == WEIVEL_STANDARD_WIRE_DONE
                ? outcome
-               : refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the other side left during its handshake", 0);
+               : refuse(refusal, WEIVEL_STANDARD_WIRE_BROKEN, "the other side left during its handshake", 0);
 }
 
 static weivel_standard_wire_outcome check_connector_proof(weivel_standard_wire_connection *connection,
@@ -534,14 +536,14 @@ static weivel_standard_wire_outcome check_connector_proof(weivel_standard_wire_c
     prove(terms, CONNECTOR_LABEL, connector_nonce, listener_nonce, expected);
     if (arrived != STEP_CONNECTOR_PROOF ||
         !weivel_standard_bytes_equal_in_constant_time(given, expected, sizeof expected)) {
-        return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the other side could not prove the session's secret",
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the other side could not prove the session's secret",
                       0);
     }
     wire_put_u32(version, terms->version);
     outcome = send_step(connection, STEP_WELCOME, version, sizeof version);
     return outcome == WEIVEL_STANDARD_WIRE_DONE
                ? outcome
-               : refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the other side left during its handshake", 0);
+               : refuse(refusal, WEIVEL_STANDARD_WIRE_BROKEN, "the other side left during its handshake", 0);
 }
 
 static weivel_standard_wire_outcome run_listener_side(weivel_standard_wire_connection *connection,
@@ -622,7 +624,7 @@ weivel_standard_wire_outcome weivel_standard_wire_accept(weivel_standard_wire_li
 }
 
 static weivel_standard_wire_outcome refuse_mismatch(const uint8_t *body, weivel_standard_refusal *refusal) {
-    return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED,
+    return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
                   wire_get_u32(body) == MISMATCH_VERSION ? "the listener says it speaks another wire version"
                                                          : "the listener says it crosses other contracts",
                   0);
@@ -640,7 +642,7 @@ static weivel_standard_wire_outcome send_challenge(weivel_standard_wire_connecti
     memcpy(challenge + 4 + WEIVEL_STANDARD_WIRE_FINGERPRINT_BYTES, connector_nonce, NONCE_BYTES);
     return send_step(connection, STEP_CHALLENGE, challenge, sizeof challenge) == WEIVEL_STANDARD_WIRE_DONE
                ? WEIVEL_STANDARD_WIRE_DONE
-               : refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the listener closed before the handshake began", 0);
+               : refuse(refusal, WEIVEL_STANDARD_WIRE_BROKEN, "the listener closed before the handshake began", 0);
 }
 
 /** Checks the listener's proof before this side sends anything that depends on the secret. */
@@ -662,7 +664,7 @@ static weivel_standard_wire_outcome check_listener_proof(weivel_standard_wire_co
     memcpy(listener_nonce, answer, NONCE_BYTES);
     prove(terms, LISTENER_LABEL, connector_nonce, listener_nonce, expected);
     if (!weivel_standard_bytes_equal_in_constant_time(answer + NONCE_BYTES, expected, sizeof expected)) {
-        return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED,
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED,
                       "the listener could not prove the session's secret: it is not the program this session started",
                       0);
     }
@@ -673,20 +675,12 @@ static weivel_standard_wire_outcome await_welcome(weivel_standard_wire_connectio
                                                   const handshake_terms *terms, weivel_standard_refusal *refusal) {
     uint8_t version[4];
     handshake_step arrived = STEP_WELCOME;
-    weivel_standard_refusal ignored;
-    weivel_standard_wire_outcome outcome;
-    memset(&ignored, 0, sizeof ignored);
-    ignored.size = (uint32_t)sizeof ignored;
-    outcome = receive_step(connection, terms, STEP_WELCOME, version, sizeof version, &arrived, &ignored);
-    weivel_standard_refusal_release(&ignored);
-    if (outcome == WEIVEL_STANDARD_WIRE_OUT_OF_MEMORY) {
-        return outcome;
+    weivel_standard_wire_outcome outcome =
+        receive_step(connection, terms, STEP_WELCOME, version, sizeof version, &arrived, refusal);
+    if (outcome == WEIVEL_STANDARD_WIRE_DONE && arrived != STEP_WELCOME) {
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_NOT_TRUSTED, "the listener did not welcome this side's proof", 0);
     }
-    if (outcome != WEIVEL_STANDARD_WIRE_DONE || arrived != STEP_WELCOME) {
-        return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED,
-                      "the listener did not welcome this side's proof: the secrets differ", 0);
-    }
-    return WEIVEL_STANDARD_WIRE_DONE;
+    return outcome;
 }
 
 static weivel_standard_wire_outcome run_connector_side(weivel_standard_wire_connection *connection,
@@ -704,7 +698,7 @@ static weivel_standard_wire_outcome run_connector_side(weivel_standard_wire_conn
     }
     prove(terms, CONNECTOR_LABEL, connector_nonce, listener_nonce, proof);
     if (send_step(connection, STEP_CONNECTOR_PROOF, proof, sizeof proof) != WEIVEL_STANDARD_WIRE_DONE) {
-        return refuse(refusal, WEIVEL_STANDARD_WIRE_REFUSED, "the listener left during the handshake", 0);
+        return refuse(refusal, WEIVEL_STANDARD_WIRE_BROKEN, "the listener left during the handshake", 0);
     }
     return await_welcome(connection, terms, refusal);
 }
@@ -728,7 +722,7 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_speaking(const char *e
     if (!read_terms(session, version, &terms)) {
         return refuse_session(refusal);
     }
-    outcome = weivel_standard_wire_stream_connect(endpoint, terms.wait, &stream, &error);
+    outcome = weivel_standard_wire_stream_connect(endpoint, terms.wait, NULL, &stream, &error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return refuse_stream(refusal, outcome == WIRE_STREAM_TIMED_OUT ? WEIVEL_STANDARD_WIRE_REFUSED : outcome,
                              &error);
@@ -757,6 +751,7 @@ weivel_standard_wire_outcome weivel_standard_wire_connect(const char *endpoint,
 }
 
 weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *endpoint, uint32_t milliseconds,
+                                                                   const wire_stream_stop *stop,
                                                                    weivel_standard_wire_connection **connection,
                                                                    weivel_standard_refusal *refusal) {
     wire_stream_error error = {NULL, 0};
@@ -770,7 +765,8 @@ weivel_standard_wire_outcome weivel_standard_wire_connect_unproven(const char *e
     }
     *connection = NULL;
     outcome = weivel_standard_wire_stream_connect(
-        endpoint, milliseconds == 0 ? WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE : milliseconds, &stream, &error);
+        endpoint, milliseconds == 0 ? WEIVEL_STANDARD_WIRE_HANDSHAKE_DEADLINE : milliseconds, stop,
+        &stream, &error);
     if (outcome != WEIVEL_STANDARD_WIRE_DONE) {
         return refuse_stream(refusal, outcome == WIRE_STREAM_TIMED_OUT ? WEIVEL_STANDARD_WIRE_REFUSED : outcome,
                              &error);

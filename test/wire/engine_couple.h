@@ -56,6 +56,9 @@ typedef struct couple_served {
     const void *definition;
 } couple_served;
 
+/** Hands the contract `served` describes to the engine of `own`, which holds it once this returned. */
+typedef void (*couple_hand_in)(side *own, const couple_served *served);
+
 typedef struct couple {
     side exporter;
     side importer;
@@ -71,6 +74,9 @@ typedef struct couple {
 /** Joins both engines, the importer's mirror of the probe active; `bounds` NULL for C's defaults. */
 couple *couple_make(const weivel_standard_wire_engine_bounds *exporter_bounds,
                     const weivel_standard_wire_engine_bounds *importer_bounds);
+
+/** Joins both engines as couple_make does, each given the contract by `hand_in`. */
+couple *couple_make_handing_in(couple_hand_in hand_in);
 
 couple *couple_make_serving(const couple_served *served, const weivel_standard_wire_engine_bounds *exporter_bounds,
                             const weivel_standard_wire_engine_bounds *importer_bounds);

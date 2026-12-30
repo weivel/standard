@@ -6,6 +6,7 @@
 #include "lock.h"
 #include "thread.h"
 #include "wire/endpoints.h"
+#include "wire/filled_listener.h"
 #include "wire/probe.h"
 #include "wire_bytes.h"
 #include "weivel/wire_pump.h"
@@ -18,6 +19,9 @@
 #include <string.h>
 #if defined(__linux__)
 #include <sys/socket.h>
+#endif
+#if !defined(_WIN32)
+#include <fcntl.h>
 #endif
 
 /**
@@ -75,6 +79,7 @@ typedef struct pump_host {
     uint64_t ended;
     /** What `ended` answered for the first ENDED handed back. */
     uint32_t ended_outcome;
+    uint32_t ended_why;
     uint64_t answered_call;
     uint32_t answered_status;
     uint64_t answered_count;
@@ -268,6 +273,7 @@ static void act_on_record(pump_host *host, const uint8_t *record, size_t length)
         weivel_standard_lock_acquire(host->lock);
         if (host->ended == 0) {
             host->ended_outcome = outcome;
+            host->ended_why = wire_get_u32(record + 16);
             host->ended = subject;
         }
         weivel_standard_lock_release(host->lock);
@@ -667,7 +673,7 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     const weivel_standard_wire_pump_functions *pumping =
         weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION);
     CHECK(weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION + 1) == NULL);
-    CHECK(weivel_standard_wire_pump_api(10) == NULL);
+    CHECK(weivel_standard_wire_pump_api(WEIVEL_STANDARD_WIRE_ENGINE_VERSION - 1) == NULL);
     CHECK(pumping != NULL && pumping->size == sizeof *pumping);
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
@@ -675,6 +681,7 @@ static void check_the_table_refuses_what_it_cannot_serve(void) {
     CHECK(pumping->create(NULL, &pump) == WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED);
     CHECK(pumping->engine(NULL) == NULL);
     pumping->stop(NULL);
+    pumping->stop_connecting(NULL);
     pumping->destroy(NULL);
 }
 
@@ -724,7 +731,7 @@ static void check_a_connect_reads_nothing_of_a_connection_ended_while_it_returns
         set_field(&importer, &importer.ended, 0);
         outcome = importer.pumping->connect(importer.pump, endpoint, TEST_SECRET, 32, &connection, NULL);
         weivel_standard_thread_join(acceptor);
-        CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_REFUSED);
+        CHECK(outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE || outcome == WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT);
         opened = outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE;
         if (opened) {
             CHECK(field_of(&importer, &importer.ended) == connection);
@@ -1418,6 +1425,247 @@ static void check_a_stopped_pump_refuses_a_listen(void) {
     free_pump_host(&host);
 }
 
+#define STOP_ROUNDS 10
+#define LET_THE_CONNECT_WAIT 20u
+#define MOST_AFTER_A_STOP 100u
+
+typedef struct waiting_connect {
+    pump_host *host;
+    const char *endpoint;
+    weivel_standard_wire_engine_outcome outcome;
+    weivel_standard_refusal refusal;
+} waiting_connect;
+
+static void connect_to_busy(void *argument) {
+    waiting_connect *waiting = argument;
+    uint64_t connection = 0;
+    waiting->outcome = waiting->host->pumping->connect(waiting->host->pump, waiting->endpoint, TEST_SECRET, 32,
+                                                       &connection, &waiting->refusal);
+}
+
+/** How long a connect that waits at `endpoint` goes on once its pump stops connecting, in milliseconds. */
+static unsigned long long wait_after_a_stop(const char *endpoint) {
+    pump_host host;
+    waiting_connect waiting;
+    weivel_standard_thread *connecting;
+    unsigned long long stopped;
+    CHECK(make_pump_host(&host, 0, NULL));
+    memset(&waiting, 0, sizeof waiting);
+    waiting.host = &host;
+    waiting.endpoint = endpoint;
+    waiting.refusal.size = (uint32_t)sizeof waiting.refusal;
+    connecting = weivel_standard_thread_start(connect_to_busy, &waiting, 0);
+    CHECK(connecting != NULL);
+    sleep_milliseconds(LET_THE_CONNECT_WAIT);
+    stopped = milliseconds_now();
+    host.pumping->stop_connecting(host.pump);
+    weivel_standard_thread_join(connecting);
+    stopped = milliseconds_now() - stopped;
+    CHECK(waiting.outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED && waiting.refusal.storage == NULL);
+    free_pump_host(&host);
+    return stopped;
+}
+
+/** The fastest round is judged, as a computer under load may hold any of them back. */
+static void check_a_connect_that_waits_ends_soon_after_a_stop(void) {
+    char endpoint[512];
+    filled_listener filled;
+    unsigned long long fastest = WATCH_MILLISECONDS;
+    int round;
+    fresh_endpoint(endpoint, sizeof endpoint);
+    fill_listener_at(endpoint, &filled);
+    for (round = 0; round < STOP_ROUNDS; round++) {
+        unsigned long long took = wait_after_a_stop(endpoint);
+        fastest = took < fastest ? took : fastest;
+    }
+    CHECK(fastest <= MOST_AFTER_A_STOP);
+    empty_listener(&filled);
+}
+
+static void check_a_pump_that_stopped_connecting_keeps_what_it_has(void) {
+    pump_host exporter;
+    pump_host importer;
+    probe provider = a_provider();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t provider_id;
+    uint64_t connection = 0;
+    uint64_t late = 0;
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 0, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provider_id = provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &connection);
+    CHECK(drain_until(&importer, &importer.entry));
+    importer.pumping->stop_connecting(importer.pump);
+    CHECK(importer.pumping->connect(importer.pump, endpoint, TEST_SECRET, 32, &late, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    CHECK(late == 0 && call_scalars_staged(&importer, 1));
+    withdraw(&exporter, provider_id, &importer, 1);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+}
+
+static pump_host *host_that_stops;
+
+/** Holds a stop between its two steps until the connection's end was drained, so a reading that ends first is seen. */
+static void await_the_end_in_the_stop(weivel_standard_wire_pump *pump, int point) {
+    if (point == PUMP_PAUSE_STOPPED && pump == host_that_stops->pump) {
+        CHECK(await_field(host_that_stops, &host_that_stops->ended));
+    }
+}
+
+/** The side that stops ends as its host's doing, however soon its reading runs; the other hears that it was closed. */
+static void check_a_stop_is_told_apart_from_the_other_sides_end(void) {
+    pump_host exporter;
+    pump_host importer;
+    probe provider = a_provider();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint64_t connection = 0;
+    pump_pause_at = await_the_end_in_the_stop;
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    CHECK(make_pump_host(&importer, 1, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    connect_importer(&importer, endpoint, &connection);
+    CHECK(await_field(&importer, &importer.entry));
+    host_that_stops = &exporter;
+    exporter.pumping->stop(exporter.pump);
+    CHECK(await_field(&importer, &importer.ended));
+    CHECK(exporter.ended_why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST);
+    CHECK(importer.ended_why == WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED);
+    free_pump_host(&importer);
+    free_pump_host(&exporter);
+    pump_pause_at = NULL;
+    host_that_stops = NULL;
+}
+
+static void check_an_endpoint_answers_why_it_cannot_be_used(void) {
+    pump_host host;
+    char endpoint[512];
+    untrusted_endpoint untrusted;
+    uint64_t connection = 0;
+    weivel_standard_wire_listener *taking;
+    CHECK(make_pump_host(&host, 0, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    CHECK(host.pumping->connect(host.pump, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT);
+    taking = listen_at(endpoint);
+    CHECK(host.pumping->listen(host.pump, 1, endpoint, TEST_SECRET, 32, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT);
+    weivel_standard_wire_listener_close(taking);
+    CHECK(make_untrusted_endpoint(&untrusted));
+    CHECK(host.pumping->connect(host.pump, untrusted.endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_NOT_TRUSTED);
+    remove_untrusted_endpoint(&untrusted);
+    free_pump_host(&host);
+}
+
+#define RACING_CONNECTS 8
+#define RACE_ROUNDS 12
+
+/** The handles or descriptors this process holds. */
+static unsigned long open_handles(void) {
+#if defined(_WIN32)
+    DWORD count = 0;
+    CHECK(GetProcessHandleCount(GetCurrentProcess(), &count));
+    return count;
+#else
+    unsigned long count = 0;
+    int descriptor;
+    for (descriptor = 0; descriptor < 1024; descriptor++) {
+        count += fcntl(descriptor, F_GETFD) != -1;
+    }
+    return count;
+#endif
+}
+
+typedef struct racing_connect {
+    pump_host *host;
+    const char *endpoint;
+    weivel_standard_thread *thread;
+    uint32_t done;
+    uint32_t ended;
+    uint32_t other;
+} racing_connect;
+
+/**
+ * Connects until it is answered ENDED, ending every connection it was handed. The listener lives, so it is never
+ * NO_ENDPOINT, though on Windows it hangs up on some before their connect read its user.
+ */
+static void connect_until_ended(void *argument) {
+    racing_connect *racing = argument;
+    while (racing->ended == 0 && racing->other == 0) {
+        uint64_t connection = 0;
+        weivel_standard_wire_engine_outcome outcome = racing->host->pumping->connect(
+            racing->host->pump, racing->endpoint, TEST_SECRET, 32, &connection, NULL);
+        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+            racing->done++;
+            CHECK(connection != 0);
+            racing->host->pumping->end(racing->host->pump, connection);
+        } else if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_ENDED) {
+            racing->ended++;
+            CHECK(connection == 0);
+        } else {
+            racing->other = (uint32_t)outcome;
+        }
+    }
+}
+
+/** One stop, `after` milliseconds into eight threads' connects to a live listener; how many of them answered DONE. */
+static uint32_t race_a_stop(const char *endpoint, unsigned after) {
+    pump_host importer;
+    racing_connect racing[RACING_CONNECTS];
+    uint32_t done = 0;
+    size_t at;
+    CHECK(make_pump_host(&importer, 1, NULL));
+    memset(racing, 0, sizeof racing);
+    for (at = 0; at < RACING_CONNECTS; at++) {
+        racing[at].host = &importer;
+        racing[at].endpoint = endpoint;
+        racing[at].thread = weivel_standard_thread_start(connect_until_ended, &racing[at], 0);
+        CHECK(racing[at].thread != NULL);
+    }
+    sleep_milliseconds(after);
+    importer.pumping->stop_connecting(importer.pump);
+    for (at = 0; at < RACING_CONNECTS; at++) {
+        weivel_standard_thread_join(racing[at].thread);
+        CHECK(racing[at].ended == 1 && racing[at].other == 0);
+        done += racing[at].done;
+    }
+    free_pump_host(&importer);
+    return done;
+}
+
+/** Every connect a stop races is answered DONE or ENDED, and what both leave behind is given back. */
+static void check_a_stop_races_connects_to_a_live_listener(void) {
+    pump_host exporter;
+    probe provider = a_provider();
+    char endpoint[512];
+    uint64_t export_id = 0;
+    uint32_t done = 0;
+    unsigned long before;
+    unsigned long long began;
+    unsigned round;
+    CHECK(make_pump_host(&exporter, 1, NULL));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    provide_probe(&exporter, &provider, endpoint, &export_id);
+    race_a_stop(endpoint, 5);
+    sleep_milliseconds(200);
+    before = open_handles();
+    for (round = 0; round < RACE_ROUNDS; round++) {
+        done += race_a_stop(endpoint, round);
+    }
+    CHECK(done > 0);
+    began = milliseconds_now();
+    while (open_handles() > before && milliseconds_now() - began < WATCH_MILLISECONDS) {
+        sleep_milliseconds(10);
+    }
+    CHECK(open_handles() <= before);
+    free_pump_host(&exporter);
+}
+
 int main(void) {
     CHECK(endpoints_begin());
     RUN_CASE(check_the_table_refuses_what_it_cannot_serve);
@@ -1437,6 +1685,11 @@ int main(void) {
     RUN_CASE(check_two_full_transports_drain_once_one_host_does);
     RUN_CASE(check_a_stop_with_calls_in_flight);
     RUN_CASE(check_a_stopped_pump_refuses_a_listen);
+    RUN_CASE(check_a_connect_that_waits_ends_soon_after_a_stop);
+    RUN_CASE(check_a_pump_that_stopped_connecting_keeps_what_it_has);
+    RUN_CASE(check_a_stop_is_told_apart_from_the_other_sides_end);
+    RUN_CASE(check_an_endpoint_answers_why_it_cannot_be_used);
+    RUN_CASE(check_a_stop_races_connects_to_a_live_listener);
     endpoints_end();
     return check_summary("wire_pump_test");
 }

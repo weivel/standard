@@ -107,6 +107,8 @@ typedef struct host {
     int (*count_cancels)(void *watched);
     void *watched;
     int cancels_when_ran;
+    /** The export the last ENDED named. */
+    uint64_t ended_export;
 } host;
 
 /** 1 while the gated release has not returned, the gate set: what comes then overtook it. Under the host's lock. */
@@ -207,7 +209,7 @@ static void on_idle(void *context, uint64_t provider) {
     weivel_standard_lock_release(seen->lock);
 }
 
-static void on_ended(void *context, uint64_t connection, uint32_t why, const char *detail) {
+static void on_ended(void *context, uint64_t connection, uint64_t export_id, uint32_t why, const char *detail) {
     host *seen = context;
     unsigned milliseconds;
     const subscriptions *mirror = NULL;
@@ -215,6 +217,7 @@ static void on_ended(void *context, uint64_t connection, uint32_t why, const cha
     (void)why;
     (void)detail;
     weivel_standard_lock_acquire(seen->lock);
+    seen->ended_export = export_id;
     milliseconds = seen->ended_milliseconds;
     seen->overtook_gated_release |= connection == seen->gated_connection && gated_release_pending(seen);
     if (seen->held_subscription != NULL && connection == seen->drop_on_end) {
@@ -2629,7 +2632,7 @@ static void check_a_blocked_release_holds_ended_but_not_cancels_ran(void) {
 
 /**
  * `accepted` lists the connection an export accepted until the driver hears it end, and none for an import's export 0;
- * it counts past its capacity and refuses NULL ids with one.
+ * it counts past its capacity and refuses NULL ids with one. The end names that export to its own side alone.
  */
 static void check_accepted_lists_an_exports_connections(void) {
     cancellable_pair made;
@@ -2655,6 +2658,9 @@ static void check_accepted_lists_an_exports_connections(void) {
         CHECK(count == 0);
         weivel_standard_wire_driver_end(made.exporter.driver, connection);
         CHECK(await_ended(&made.exporter, 1));
+        CHECK(await_ended(&made.importer, 1));
+        CHECK(read_seen(&made.exporter, &made.exporter.ended_export) == export_id);
+        CHECK(read_seen(&made.importer, &made.importer.ended_export) == 0);
         CHECK(weivel_standard_wire_driver_accepted(made.exporter.driver, export_id, ids, 4, &count) ==
               WEIVEL_STANDARD_WIRE_ENGINE_DONE);
         CHECK(count == 0);
@@ -3815,6 +3821,21 @@ static void check_a_release_with_no_reading_thread_returns_and_logs(void) {
 }
 #endif
 
+static void check_a_driver_that_stopped_connecting_answers_ended(void) {
+    host importer;
+    char endpoint[512];
+    uint64_t connection = 0;
+    CHECK(make_host(&importer));
+    fresh_endpoint(endpoint, sizeof endpoint);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_NO_ENDPOINT);
+    weivel_standard_wire_driver_stop_connecting(NULL);
+    weivel_standard_wire_driver_stop_connecting(importer.driver);
+    CHECK(weivel_standard_wire_driver_connect(importer.driver, endpoint, TEST_SECRET, 32, &connection, NULL) ==
+          WEIVEL_STANDARD_WIRE_ENGINE_ENDED);
+    free_host(&importer);
+}
+
 int main(int argument_count, char **arguments) {
     if (!endpoints_begin()) {
         fprintf(stderr, "wire_driver_test: no directory for endpoints\n");
@@ -3833,6 +3854,7 @@ int main(int argument_count, char **arguments) {
     check_a_call_crosses_two_drivers_over_the_transport();
     check_an_export_ends_a_connection_it_accepted();
     check_a_wrong_secret_never_lists();
+    check_a_driver_that_stopped_connecting_answers_ended();
     check_connections_past_the_listeners_census_are_served();
     check_failed_handshakes_give_their_place_back();
     check_long_names_reach_the_host_whole();

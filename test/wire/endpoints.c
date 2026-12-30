@@ -19,6 +19,7 @@
 #else
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -88,6 +89,29 @@ weivel_standard_wire_buffer empty_buffer(void) {
 
 #if defined(_WIN32)
 
+int make_untrusted_endpoint(untrusted_endpoint *made) {
+    wchar_t name[600];
+    SECURITY_DESCRIPTOR lets_nobody_in;
+    SECURITY_ATTRIBUTES attributes;
+    BYTE access[64];
+    fresh_endpoint(made->endpoint, sizeof made->endpoint);
+    MultiByteToWideChar(CP_UTF8, 0, made->endpoint, -1, name, 600);
+    if (!InitializeAcl((PACL)access, sizeof access, ACL_REVISION) ||
+        !InitializeSecurityDescriptor(&lets_nobody_in, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorDacl(&lets_nobody_in, TRUE, (PACL)access, FALSE)) {
+        return 0;
+    }
+    attributes.nLength = sizeof attributes;
+    attributes.lpSecurityDescriptor = &lets_nobody_in;
+    attributes.bInheritHandle = FALSE;
+    made->pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, &attributes);
+    return made->pipe != INVALID_HANDLE_VALUE;
+}
+
+void remove_untrusted_endpoint(untrusted_endpoint *made) {
+    CloseHandle(made->pipe);
+}
+
 int raw_connect(const char *endpoint, raw_connection *connection) {
     wchar_t name[600];
     MultiByteToWideChar(CP_UTF8, 0, endpoint, -1, name, 600);
@@ -128,6 +152,16 @@ void raw_close(raw_connection *connection) {
 }
 
 #else
+
+int make_untrusted_endpoint(untrusted_endpoint *made) {
+    snprintf(made->directory, sizeof made->directory, "%s/reached%u", directory, counter++);
+    snprintf(made->endpoint, sizeof made->endpoint, "%s/e", made->directory);
+    return mkdir(made->directory, 0700) == 0 && chmod(made->directory, 0755) == 0;
+}
+
+void remove_untrusted_endpoint(untrusted_endpoint *made) {
+    rmdir(made->directory);
+}
 
 int raw_connect(const char *endpoint, raw_connection *connection) {
     struct sockaddr_un address;

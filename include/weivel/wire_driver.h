@@ -103,9 +103,10 @@ typedef struct weivel_standard_wire_driver_callbacks {
     void (*provider_idle)(void *context, uint64_t provider);
     /**
      * On the release thread, without blocking: a connection ended, after every release of its holdings queued before
-     * it returned; the driver already closed its transport.
+     * it returned; the driver already closed its transport. An accepted one comes with the export it served, an import
+     * with 0, so a host knows an import's end that comes before its connect answered from an accepted one's.
      */
-    void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
+    void (*ended)(void *context, uint64_t connection, uint64_t export_id, uint32_t why, const char *detail);
     /** On the drain thread: an engine's LOG record, or what the driver itself warns of. */
     void (*log)(void *context, uint32_t level, const char *text);
     /**
@@ -201,8 +202,9 @@ WEIVEL_STANDARD_API const weivel_standard_wire_engine_functions *weivel_standard
 /**
  * Listens at `endpoint` and serves `export_id` on every connection accepted, each proving `secret`.
  *
- * @return DONE; the engine's MALFORMED for a NULL argument or a secret not 32 to 256 bytes; REFUSED with `refusal`
- * filled when the transport refused the listen; OUT_OF_MEMORY.
+ * @return DONE; MALFORMED for a NULL argument or a secret not 32 to 256 bytes; NO_ENDPOINT when the endpoint is taken,
+ * no name the platform takes, or refused by the system, NOT_TRUSTED when it is another user's or one can reach it, each
+ * with `refusal` filled; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_listen(
     weivel_standard_wire_driver *driver, uint64_t export_id, const char *endpoint, const uint8_t *secret,
@@ -212,11 +214,22 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
  * Connects to `endpoint` as an import proving `secret`; the handshake and the list follow on the driver's threads,
  * and each entry listed reaches `mirror`.
  *
- * @return DONE with `*connection`; MALFORMED; REFUSED with `refusal` filled when the transport refused; OUT_OF_MEMORY.
+ * @return DONE with `*connection`; MALFORMED; NO_ENDPOINT when nobody listens or the platform takes no such name,
+ * NOT_TRUSTED when another user listens, REFUSED when the listener took no connection in time, each with `refusal`
+ * filled; ENDED once weivel_standard_wire_driver_stop_connecting was called, `refusal` left empty; OUT_OF_MEMORY.
  */
 WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_driver_connect(
     weivel_standard_wire_driver *driver, const char *endpoint, const uint8_t *secret, size_t secret_length,
     uint64_t *connection, weivel_standard_refusal *refusal);
+
+/**
+ * Has every weivel_standard_wire_driver_connect answer ENDED from now on: one that waits for a busy endpoint within 50
+ * milliseconds, one that starts later at once. It returns without waiting for them and leaves the connections made as
+ * they are, so a host that stops calls it before it joins the threads its connects run on, and destroys the driver
+ * after that. A connect that had opened just before still answers DONE, its connection the caller's to end. It takes a
+ * lock, so it is never called from a POSIX signal handler. A no-op for NULL.
+ */
+WEIVEL_STANDARD_API void weivel_standard_wire_driver_stop_connecting(weivel_standard_wire_driver *driver);
 
 /**
  * Ends a connection, an import's or one an export accepted: its transport is closed and the engine ends it in spec
@@ -240,9 +253,10 @@ WEIVEL_STANDARD_API weivel_standard_wire_engine_outcome weivel_standard_wire_dri
 
 /**
  * Stops listening, ends every connection, waits for every thread and destroys the engine. Every provider must have
- * been withdrawn and every mirror forgotten first; no call may be in flight, and no `serve` may still be running or
- * unanswered. The releases the ending of the connections causes still reach the host, in order, before it returns.
- * A no-op for NULL.
+ * been withdrawn and every mirror forgotten first, and every weivel_standard_wire_driver_connect and
+ * weivel_standard_wire_driver_stop_connecting must have returned; no
+ * call may be in flight, and no `serve` may still be running or unanswered. The releases the ending of the connections
+ * causes still reach the host, in order, before it returns. A no-op for NULL.
  */
 WEIVEL_STANDARD_API void weivel_standard_wire_driver_destroy(weivel_standard_wire_driver *driver);
 
