@@ -322,4 +322,5 @@ enum weivel_standard_host weivel_standard_host_join_why
   entry WEIVEL_STANDARD_HOST_JOIN_CLOSED 5
   entry WEIVEL_STANDARD_HOST_JOIN_BROKEN 6
   entry WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES 7
-end 324
+  entry WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION 8
+end 325

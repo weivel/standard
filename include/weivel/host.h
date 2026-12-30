@@ -205,12 +205,15 @@ typedef struct weivel_standard_host_outcome {
 /**
  * One more import of a running program, an element of what `tick` answers: no size, and it never grows. The program
  * connects to `endpoint` with `secret` while it serves and stands a mirror plugin for each provider listed there, as
- * for an import of the plan, and tells what became of it through `joined`. It copies the endpoint and the secret.
+ * for an import of the plan, and tells what became of it through `joined`. It copies the endpoint and the secret, and
+ * overwrites its copy of the secret once it has connected or given up. The provider's own copy, which `release_next`
+ * gives back, is the provider's to overwrite.
  */
 typedef struct weivel_standard_host_join {
     /**
      * The provider's name for this one attempt, never 0 and never used twice in a run, since the same endpoint may be
-     * tried again.
+     * tried again. A program refuses one of a join that has not ended, and need not notice one used again after its
+     * ENDED.
      */
     uint64_t id;
     /** Where the exporting program listens. */
@@ -253,7 +256,7 @@ typedef enum weivel_standard_host_join_why {
     WEIVEL_STANDARD_HOST_JOIN_NO_ENDPOINT = 1,
     /** Another user listens at the endpoint, or can reach it. */
     WEIVEL_STANDARD_HOST_JOIN_OTHER_USER = 2,
-    /** The handshake was refused: another secret, or another version of the wire. */
+    /** The handshake was refused: another secret, or no handshake this wire knows. */
     WEIVEL_STANDARD_HOST_JOIN_NOT_TRUSTED = 3,
     /** The other program took no connection, sent no list or no longer answered in time. */
     WEIVEL_STANDARD_HOST_JOIN_TOO_LATE = 4,
@@ -262,7 +265,9 @@ typedef enum weivel_standard_host_join_why {
     /** The connection broke, or the other program sent what the wire refuses or passed a bound of it. */
     WEIVEL_STANDARD_HOST_JOIN_BROKEN = 6,
     /** This program had no memory or no thread for it. */
-    WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES = 7
+    WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES = 7,
+    /** The other program speaks another version of the wire, so the two never connect until one is replaced. */
+    WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION = 8
 } weivel_standard_host_join_why;
 
 /** The state one join reached, as the program tells `joined`. First shape ends at `capability_count`. */

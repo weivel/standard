@@ -875,6 +875,7 @@ static const published_number PUBLISHED[] = {
     {"HOST_JOIN_CLOSED", WEIVEL_STANDARD_HOST_JOIN_CLOSED, 5},
     {"HOST_JOIN_BROKEN", WEIVEL_STANDARD_HOST_JOIN_BROKEN, 6},
     {"HOST_JOIN_NO_RESOURCES", WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES, 7},
+    {"HOST_JOIN_OTHER_VERSION", WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION, 8},
     {"config size", offsetof(weivel_standard_config, size), 0},
     {"secrets size", offsetof(weivel_standard_secrets, size), 0},
     {"paths size", offsetof(weivel_standard_paths, size), 0},

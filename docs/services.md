@@ -149,9 +149,10 @@ connects to it while its plugins go on. It tells `joined` how far each is:
 The program decides nothing and tries nothing again by itself: a provider that wants another attempt answers another
 join, under another id, since the same endpoint may be tried again. Before a mirror of the new join can take the name of
 an old one, the old join has to be told as `ENDED`, so a provider waits for that word. A stop ends every attempt still
-under way and tells nothing more. `joins` and `joined` came with revision 2 of `weivel.host`, each at the end of a struct
-that carries its size: a program built before them hands `tick` an answer too short to hold `joins`, by which a provider
-that needs them knows it and refuses.
+under way and tells nothing more. The program overwrites its copy of a join's secret once it has connected or given up;
+the provider's own copy is the provider's to overwrite. `joins` and `joined` came with revision 2 of `weivel.host`, each
+at the end of a struct that carries its size: a program built before them hands `tick` an answer too short to hold
+`joins`, by which a provider that needs them knows it and refuses.
 
 ## The value tree
 

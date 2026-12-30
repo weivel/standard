@@ -534,7 +534,8 @@ static const weivel_standard_described_enum_entry JOIN_REASONS[] = {
     {"WEIVEL_STANDARD_HOST_JOIN_TOO_LATE", 4},
     {"WEIVEL_STANDARD_HOST_JOIN_CLOSED", 5},
     {"WEIVEL_STANDARD_HOST_JOIN_BROKEN", 6},
-    {"WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES", 7}};
+    {"WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES", 7},
+    {"WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION", 8}};
 static const expected_enum HOST_ENUMS[] = {
     {"weivel_standard_host_mode", HOST_MODES, COUNT(HOST_MODES)},
     {"weivel_standard_host_plugin_state", PLUGIN_STATES, COUNT(PLUGIN_STATES)},
