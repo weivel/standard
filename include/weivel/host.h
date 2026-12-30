@@ -236,8 +236,8 @@ typedef enum weivel_standard_host_join_state {
      */
     WEIVEL_STANDARD_HOST_JOIN_LISTED = 2,
     /**
-     * The last state of a join this program could not even try, for want of memory or of a thread. It says nothing of
-     * the other program.
+     * The last state of a join this program could not even try, for want of memory or of a thread or because it cannot
+     * carry calls between programs at all; the detail says which. It says nothing of the other program.
      */
     WEIVEL_STANDARD_HOST_JOIN_NOT_OPENED = 3,
     /**
@@ -264,7 +264,10 @@ typedef enum weivel_standard_host_join_why {
     WEIVEL_STANDARD_HOST_JOIN_CLOSED = 5,
     /** The connection broke, or the other program sent what the wire refuses or passed a bound of it. */
     WEIVEL_STANDARD_HOST_JOIN_BROKEN = 6,
-    /** This program had no memory or no thread for it. */
+    /**
+     * This program had no memory or no thread for it, or, for NOT_OPENED alone, cannot carry calls between programs at
+     * all.
+     */
     WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES = 7,
     /**
      * The other program speaks another version of the wire, so the two never connect until one is replaced. It is told
@@ -406,9 +409,9 @@ typedef struct weivel_standard_host {
     void (*release_refusal)(void *context, weivel_standard_service_refusal *refusal);
     /**
      * Tells the state a join reached, once per state and in their order. A state left again before it could be told is
-     * passed over, but CONNECTING, which only NOT_OPENED comes without. Called on the thread that calls `tick`, never
-     * during another call, before `started` or after `stop`; once every state that waits is told, a `tick` follows at
-     * once. NULL for a provider that hands out no joins.
+     * passed over, but CONNECTING, which only NOT_OPENED comes without. Called on any thread, but never during another
+     * call into the provider, each call seeing what the one before wrote, nor before `started` or after `stop`; once
+     * every state that waits is told, a `tick` follows at once. NULL for a provider that hands out no joins.
      *
      * @param change the state, read during the call only. Required.
      * @param refusal the consumer's empty refusal, or NULL for none.
