@@ -202,7 +202,8 @@ static engine_outcome send_mismatch(engine_connection *connection, uint32_t reas
     wire_put_u32(body, reason);
     wire_put_u32(body + 4, WEIVEL_STANDARD_WIRE_VERSION);
     send_step(connection, STEP_MISMATCH, body, sizeof body);
-    if (reason == MISMATCH_VERSION) {
+    connection->other_version = reason == MISMATCH_VERSION;
+    if (connection->other_version) {
         snprintf(detail, sizeof detail, "the connecting side speaks wire version %u and this program %u",
                  (unsigned)peer_version, (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
     } else {
@@ -252,10 +253,11 @@ static engine_outcome check_connector_proof(engine_connection *connection, const
 
 static engine_outcome refuse_mismatch(engine_connection *connection, const uint8_t *body, size_t length) {
     char detail[160];
-    if (length == 8 && wire_get_u32(body) == MISMATCH_VERSION) {
+    connection->other_version = length >= 4 && wire_get_u32(body) == MISMATCH_VERSION;
+    if (connection->other_version && length == 8) {
         snprintf(detail, sizeof detail, "the listener speaks wire version %u and this program %u",
                  (unsigned)wire_get_u32(body + 4), (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
-    } else if (length >= 4 && wire_get_u32(body) == MISMATCH_VERSION) {
+    } else if (connection->other_version) {
         snprintf(detail, sizeof detail, "the listener speaks another wire version than this program's %u",
                  (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
     } else {
@@ -550,6 +552,9 @@ void engine_cancel_finished(engine_connection *connection) {
 static uint32_t why_of_feed(engine_connection *connection, engine_outcome outcome) {
     if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_OUT_OF_MEMORY) {
         return WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY;
+    }
+    if (connection->other_version) {
+        return WEIVEL_STANDARD_WIRE_ENGINE_WHY_VERSION;
     }
     return engine_state_of(connection) < STATE_AWAITING_LIST ? WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE
                                                    : WEIVEL_STANDARD_WIRE_ENGINE_WHY_PROTOCOL;

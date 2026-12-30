@@ -1124,7 +1124,7 @@ static void count_naming_both(void *context, const uint8_t *record) {
     memcpy(detail, record + 24, length < sizeof detail ? length : sizeof detail - 1);
     snprintf(own, sizeof own, "this program %u", (unsigned)WEIVEL_STANDARD_WIRE_VERSION);
     snprintf(other, sizeof other, "wire version %u", (unsigned)LAST_VERSION_WITHOUT_AN_UNKNOWN_OUTCOME);
-    named->naming_both += wire_get_u32(record + 16) == WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE &&
+    named->naming_both += wire_get_u32(record + 16) == WEIVEL_STANDARD_WIRE_ENGINE_WHY_VERSION &&
                           strstr(detail, own) != NULL && strstr(detail, other) != NULL;
 }
 

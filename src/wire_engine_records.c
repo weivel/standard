@@ -46,6 +46,7 @@ void engine_record_ended(engine *engine, engine_connection *connection, uint32_t
     engine_put_u64(&maker.buffer, connection->id);
     engine_put_u32(&maker.buffer, why);
     engine_put_text(&maker.buffer, detail == NULL ? "" : detail);
+    engine_put_u64(&maker.buffer, connection->export == NULL ? 0 : connection->export->id);
     finish(engine, &maker, NULL);
 }
 

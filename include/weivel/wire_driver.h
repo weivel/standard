@@ -103,9 +103,10 @@ typedef struct weivel_standard_wire_driver_callbacks {
     void (*provider_idle)(void *context, uint64_t provider);
     /**
      * On the release thread, without blocking: a connection ended, after every release of its holdings queued before
-     * it returned; the driver already closed its transport.
+     * it returned; the driver already closed its transport. An accepted one comes with the export it served, an import
+     * with 0, so a host knows an import's end that comes before its connect answered from an accepted one's.
      */
-    void (*ended)(void *context, uint64_t connection, uint32_t why, const char *detail);
+    void (*ended)(void *context, uint64_t connection, uint64_t export_id, uint32_t why, const char *detail);
     /** On the drain thread: an engine's LOG record, or what the driver itself warns of. */
     void (*log)(void *context, uint32_t level, const char *text);
     /**

@@ -268,11 +268,12 @@ names the provider once every capability of it is idle. The importer reports one
 capability with the entry its stand-in is asked by, and a LISTED record with the number of providers once a
 connection's list was read whole, an empty list included, so a host waits for that record and never for a time. A
 mirror the host reports refused is forgotten at once: its stand-ins answer REFUSED without crossing. The engine's
-surface is version 14; while the engine is pre-release a reshape serves only the version it lands in, and version 11
+surface is version 15; while the engine is pre-release a reshape serves only the version it lands in, and version 11
 gave the staged `call` the SERVE it is made within, so no binding below version 11 is served; version 12 appends
 `enter_serve` and `leave_serve`, and version 13 lets `answer` take `WEIVEL_STATUS_OUTCOME_UNKNOWN` and `take` drop what
 waits; version 14 appends the pump's `stop_connecting`, the outcomes NO_ENDPOINT and NOT_TRUSTED, and
-the reason WHY_CLOSED, which tells the other side's end from this side's own.
+the reason WHY_CLOSED, which tells the other side's end from this side's own; version 15 appends the reason WHY_VERSION,
+for two sides that speak different versions of the wire, and to an ENDED record the export its connection served.
 
 A binding's own values cross in the staged form, which the engine reads and writes by the wire's own walk over the
 contract, so the two forms cannot drift: they differ only in a NULL TEXT, TEXTS or BYTES (the length `0xFFFFFFFF` in

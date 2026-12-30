@@ -140,7 +140,7 @@ typedef struct lane_item {
     uint32_t number;
     /** LET_GO: the token. PROVIDER_IDLE: the provider. ENDED: the connection. */
     uint64_t first;
-    /** LET_GO: the reference. */
+    /** LET_GO: the reference. ENDED: the export the connection served, 0 for an import. */
     uint64_t second;
     /** LET_GO: the generation. */
     uint64_t third;
@@ -654,7 +654,7 @@ static void run_lane_item(weivel_standard_wire_driver *driver, lane_item *item) 
         callbacks->provider_idle(callbacks->context, item->first);
         break;
     case LANE_ENDED:
-        callbacks->ended(callbacks->context, item->first, item->number, item->detail);
+        callbacks->ended(callbacks->context, item->first, item->second, item->number, item->detail);
         break;
     case LANE_CANCELS_RAN:
         callbacks->cancels_ran(callbacks->context, item->first);
@@ -887,6 +887,7 @@ static int act_on_ended(weivel_standard_wire_driver *driver, const uint8_t *reco
     reader.at = record + 20;
     reader.left = length - 20;
     read_text(&reader, item.detail, sizeof item.detail);
+    item.second = reader.left >= 8 ? wire_get_u64(reader.at) : 0;
     return lane_push(driver, &item);
 }
 

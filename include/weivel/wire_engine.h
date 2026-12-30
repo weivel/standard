@@ -50,10 +50,11 @@
  * engine is pre-release a reshape serves only the version it lands in (spec 10.10): version 11 gave the staged `call`
  * the SERVE it is made within, so no binding below version 11 is served. Version 12 appends `enter_serve` and
  * `leave_serve`, and version 13 lets `answer` take WEIVEL_STATUS_OUTCOME_UNKNOWN and `take` drop what waits. Version
- * 14 appends the pump's `stop_connecting`, the outcomes NO_ENDPOINT and NOT_TRUSTED and the reason WHY_CLOSED. A
+ * 14 appends the pump's `stop_connecting`, the outcomes NO_ENDPOINT and NOT_TRUSTED and the reason WHY_CLOSED.
+ * Version 15 appends the reason WHY_VERSION, which WHY_HANDSHAKE told before, and the export to an ENDED record. A
  * version 11 binding is still served.
  */
-#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 14u
+#define WEIVEL_STANDARD_WIRE_ENGINE_VERSION 15u
 
 /**
  * A bit of `submit`'s `flags`: the run is a release, which is never refused (spec 9.3), so a pool takes it past its
@@ -351,7 +352,10 @@ typedef enum weivel_standard_wire_engine_record_kind {
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_WITHDRAWN = 6,
     /** `u64` token, `u64` reference, `u64` generation. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_LET_GO = 7,
-    /** `u64` connection, `u32` why, the detail, a refused handshake's own with both versions when they differ. */
+    /**
+     * `u64` connection, `u32` why, the detail, a refused handshake's own with both versions when they differ, `u64` the
+     * export an accepted connection served, 0 for an import.
+     */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_ENDED = 8,
     /** `u64` provider. */
     WEIVEL_STANDARD_WIRE_ENGINE_RECORD_PROVIDER_IDLE = 9,
@@ -399,7 +403,7 @@ typedef enum weivel_standard_wire_engine_mirror_outcome {
 typedef enum weivel_standard_wire_engine_why {
     /** This side ended it: its host, or the driver or pump that stops. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_HOST = 1,
-    /** The handshake refused the peer. */
+    /** The handshake refused the peer, for anything but its version. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_HANDSHAKE = 2,
     /** The peer sent bytes the wire refuses. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_PROTOCOL = 3,
@@ -410,7 +414,9 @@ typedef enum weivel_standard_wire_engine_why {
     /** Memory ran out for bytes the peer sent or for a frame it waits for, so no call waits for a lost answer. */
     WEIVEL_STANDARD_WIRE_ENGINE_WHY_MEMORY = 6,
     /** The other side closed the transport, or it broke. */
-    WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED = 7
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_CLOSED = 7,
+    /** The two sides speak different versions of the wire. */
+    WEIVEL_STANDARD_WIRE_ENGINE_WHY_VERSION = 8
 } weivel_standard_wire_engine_why;
 
 /** A LOG record's level. */
