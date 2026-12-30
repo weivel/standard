@@ -266,7 +266,10 @@ typedef enum weivel_standard_host_join_why {
     WEIVEL_STANDARD_HOST_JOIN_BROKEN = 6,
     /** This program had no memory or no thread for it. */
     WEIVEL_STANDARD_HOST_JOIN_NO_RESOURCES = 7,
-    /** The other program speaks another version of the wire, so the two never connect until one is replaced. */
+    /**
+     * The other program speaks another version of the wire, so the two never connect until one is replaced. It is told
+     * before the listener has proved the secret, so it is no proof of who listens.
+     */
     WEIVEL_STANDARD_HOST_JOIN_OTHER_VERSION = 8
 } weivel_standard_host_join_why;
 
