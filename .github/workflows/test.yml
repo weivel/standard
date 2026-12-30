@@ -48,9 +48,9 @@ jobs:
       cmake_test: 'ctest --test-dir build --output-on-failure -C Debug'
 
   neutral:
-    uses: intisy/workflows/.github/workflows/neutral-core.yml@8d541b061de56d8065952f8b975f619a4eec4ee1
+    uses: intisy/workflows/.github/workflows/neutral-core.yml@27cc9c0dbccc2d268eed136a60343823eaae2dbf
     with:
-      commit: 8d541b061de56d8065952f8b975f619a4eec4ee1
+      commit: 27cc9c0dbccc2d268eed136a60343823eaae2dbf
 
   promote:
     needs: [test, windows-x86, linux-i686, sanitizers, neutral]
