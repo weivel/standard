@@ -1359,7 +1359,8 @@ weivel_standard_wire_engine_outcome weivel_standard_wire_driver_connect(weivel_s
 
 void weivel_standard_wire_driver_stop_connecting(weivel_standard_wire_driver *driver) {
     if (driver != NULL) {
-        driver->pumping->stop_connecting(driver->pump);
+        const weivel_standard_wire_pump_functions *pumping = driver->pumping;
+        pumping->stop_connecting(driver->pump);
     }
 }
 
