@@ -18,7 +18,7 @@ jobs:
       draft: true
       submodules: 'false'
       configure: >-
-        jq -r '.dependencies[] | [.path, (.at[0] | ltrimstr("github:")), .commit] | @tsv' repo.json | tr -d '\r' > pins.tsv &&
+        jq -r '.dependencies[] | [.path, (.at[0].number | ltrimstr("github:")), .commit] | @tsv' repo.json | tr -d '\r' > pins.tsv &&
         [ -s pins.tsv ] &&
         while read -r path repository commit; do
         url=$(curl -fsSL -H "$(git config http.https://github.com/.extraheader)"
