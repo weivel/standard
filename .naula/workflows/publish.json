@@ -1,0 +1,22 @@
+{
+  "jobs": {
+    "promote": {
+      "on": {
+        "push": [
+          "development"
+        ]
+      },
+      "needs": [
+        "test",
+        "sanitizers",
+        "windows-x86",
+        "linux-i686",
+        "neutral"
+      ],
+      "marks": [
+        "neutral"
+      ],
+      "does": "promote"
+    }
+  }
+}
